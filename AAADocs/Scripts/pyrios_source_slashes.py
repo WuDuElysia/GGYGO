@@ -512,6 +512,18 @@ def slash_material(system_name, emitter, source):
         scalars={'_PowerAlpha': 1.12 if opening else .95, '_AlphaFade': fade * (.36 if opening else .68)})
 
 
+def show_slash_surface(system_name, emitter):
+    # 空间斩起手只读三道世界空间切口。保留投影、折射和光源，避免再叠一圈旋转刀面。
+    if system_name.startswith('NS_Pyrios_Normal03_') and emitter[:3] in SPACE_SWINGS:
+        return False
+    # 纵向弧由刃缘、纹理和泛光显形，宽烟底在连续运动中会填满弧心。
+    if system_name.startswith('NS_Pyrios_Normal02_'):
+        return not emitter.endswith(('Smoke_trail', 'Smoke_Head'))
+    if system_name.startswith('NS_Pyrios_Normal03_') and emitter.startswith('M14_'):
+        return not emitter.endswith(('Smoke_trail_UEFX', 'Smoke_Head_UEFX'))
+    return True
+
+
 def restore_source_surfaces(system):
     """恢复原发射器的颜色绘制；扰动场、地面贴花各走自己的渲染器。"""
     surfaces = SOURCE_SURFACES.get(system.get_name(), {})
@@ -554,9 +566,10 @@ def restore_source_surfaces(system):
             renderer.set_editor_property('meshes', [mesh_slot])
             changed = True
         path = slash_material(system.get_name(), emitter, material).get_path_name()
-        if props.get('bIsEnabled', True) and props.get('bOverrideMaterials') and slots[0].get('explicitMat', {}).get('refPath') == path:
+        enabled = show_slash_surface(system.get_name(), emitter)
+        if props.get('bIsEnabled', True) == enabled and props.get('bOverrideMaterials') and slots[0].get('explicitMat', {}).get('refPath') == path:
             continue
-        update = dict(bIsEnabled=True, bOverrideMaterials=True, OverrideMaterials=[dict(ExplicitMat=path)])
+        update = dict(bIsEnabled=enabled, bOverrideMaterials=True, OverrideMaterials=[dict(ExplicitMat=path)])
         result = LIB.authoring_set_renderer_data(system, emitter, index, json.dumps(update))
         if not result.succeeded:
             raise RuntimeError(result.error)

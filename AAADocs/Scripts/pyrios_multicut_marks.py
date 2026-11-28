@@ -13,7 +13,7 @@ from zzz_fx_niagara_ue import EMPTY_EMITTER, NiagaraBuilder
 
 SCARS = 'Pyrios_AftercutMarks'
 VERSION = 'reference-diagonals-ground-7'
-SURFACE_VERSION = 'etched-ridge-8'
+SURFACE_VERSION = 'etched-ridge-9'
 # Normal03 的 03/09_MeleeTrail 原 andi_main 刀面，以及三次 MeleeTrail 共用的 light_edge 与高光遮罩。
 TEXTURES = {'Face': 'Eff_MeleeTrail_239_4f346e732ad4', 'Edge': 'Eff_MeleeTrail_089_LYX_01_2d474876c2a0',
             'Highlight': 'Eff_MeleeTrail_116_YZ_06_f2c948b7ce36'}
@@ -49,19 +49,19 @@ color += rim*(.22+.78*wake)*(.33+.67*wall)*(.71+.29*gloss)*float3(.045,.36,1.42)
 color += edgeLip*(.12+.88*wake)*float3(.12,.66,2.15);
 color += (edgeLip+.27*rim)*head*(.55+.45*grazing)*float3(4.9,6.7,8.8);
 color += head*back*(1-gouge)*float3(.36,.82,1.65);
-// 原弧面提供刃腹。世界空间的切口只补一条带刻纹的脊线，入刀和出刃处自然收尖。
+// 锋线两侧共享带刻纹的刃腹，入刀和出刃处收尖。
 float taper = saturate(4.0*u*(1.0-u));
 float spineDist = abs(UV.y-.5-.038*(profile-.5)-.023*(gouge-.5));
-float spine = exp2(-pow(spineDist/(.024+.08*taper),2));
-float shoulder = exp2(-pow(spineDist/(.06+.14*taper),2));
+float spine = exp2(-pow(spineDist/(.030+.10*taper),2));
+float shoulder = exp2(-pow(spineDist/(.085+.20*taper),2));
 float grain = .38+.62*saturate(.65*profile+.35*gloss);
 float ridge = spine*grain*(.62+.38*wall);
 float glint = ridge*head*(.52+.48*grazing);
-Coverage = cut*taper*saturate(.89*spine+.30*shoulder*mass+.12*rim);
+Coverage = cut*taper*saturate(.91*spine+.67*shoulder*(.42+.58*mass)+.16*rim);
 // 光晕随笔锋掠过，刃心仍保留刻纹和暗槽。
 float halo = max(shoulder-spine,0)*grain*(.35+.65*head);
 return cut*taper*(halo*float3(.16,.68,2.8)+color*(.40*shoulder+.31*spine)
-    +ridge*float3(.13,.52,2.65)+glint*float3(2.55,3.45,4.4));
+    +ridge*float3(.12,.35,2.4)+glint*float3(2.55,3.45,4.4));
 """
 
 
@@ -72,6 +72,18 @@ def scar_material(directory):
     if editor.does_asset_exist(path):
         mat = ue.load_asset(path)
         if editor.get_metadata_tag(mat,'Pyrios.Aftercut') == SURFACE_VERSION:
+            return mat
+        if editor.get_metadata_tag(mat,'Pyrios.Aftercut') == 'etched-ridge-8':
+            # 仅更新原切面的发光和覆盖率，保留现有贴图、材质接线与参数。
+            node = edit.get_material_property_input_node(mat, ue.MaterialProperty.MP_EMISSIVE_COLOR)
+            if not isinstance(node, ue.MaterialExpressionCustom) or node.get_editor_property('description') != '源纹理切面与刃口':
+                raise RuntimeError('现有斩痕的材质接线与制作记录不符')
+            node.set_editor_property('code', SHADE)
+            if edit.recompile_material(mat):
+                raise RuntimeError('斩痕刃心编译失败')
+            editor.set_metadata_tag(mat,'Pyrios.Aftercut',SURFACE_VERSION)
+            if not editor.save_loaded_asset(mat,False):
+                raise RuntimeError('斩痕材质保存失败')
             return mat
         if editor.get_metadata_tag(mat,'Pyrios.Aftercut') not in ('etched-ridge-7', 'painted-spine-6', 'three-incisions-1', 'source-edge-1', 'refracted-edge-1', 'refracted-edge-2', 'source-lamella-1', 'source-lamella-2', 'fluted-scar-1','rift-facets-2','slow-reference-edge-1','slow-reference-edge-2','three-incisions-2','reference-spine-1','travelling-spine-2','brushed-spine-3','brushed-spine-4','painted-spine-5','reference-diagonals-5', VERSION):
             raise RuntimeError('已有未识别的斩痕材质 '+path)

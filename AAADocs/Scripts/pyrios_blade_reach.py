@@ -8,9 +8,9 @@ from zzz_fx_niagara_ue import NiagaraBuilder, NS
 # 前三道空间斩已有 1.32 的刀面底尺；贴地宽光与独立光晕不在此表中。
 COMBO_RADIUS = {
     'Normal01': {'M00': (1.0, 1.0)},
-    'Normal02': {'M00': (1.83, 1.83)},
-    'Normal03': {'M00': (1.52, 1.15), 'M04': (1.52, 1.15), 'M09': (1.52, 1.15),
-                 'M11': (1.34, 1.34), 'M12': (1.38, 1.38), 'M14': (1.25, 1.25)},
+    'Normal02': {'M00': (1.29, 1.29)},
+    'Normal03': {'M00': (1.52, .42), 'M04': (1.52, .42), 'M09': (1.52, .42),
+                 'M11': (1.34, 1.34), 'M12': (1.38, 1.38), 'M14': (1.12, 1.12)},
 }
 # 模型坐标系不同：原刀面在 XY，锥形折射面在 XZ。直线刻痕只拉长 X。
 MESH_AXES = {
@@ -20,7 +20,7 @@ MESH_AXES = {
 }
 # 原长切口长度同时驱动网格和沿刃移动的光。地面的扫光有独立宽度和范围。
 CUT_LENGTH = 'Particles.UniqueID==0 ? 612.0 : (Particles.UniqueID==1 ? 567.0 : 470.0)'
-# 实机逐帧取刃身 55% 处，按每次穿切的整段位移定向。用招式坐标系在出生时落笔，
+# 三刀按原录像的低扫、斜切和反向高斩分开。用招式坐标系在出生时落笔，
 # 避免较长的游戏帧跨过两次穿切，把后一刀的方向画在前一道切痕上。
 CUT_BURSTS = (.044, .088, .138)
 
@@ -34,7 +34,7 @@ def stroke_vector(vectors):
 
 
 CUT_CENTER = 'Engine.Owner.Position + ' + stroke_vector(((-106, 52, 72), (-59, 12, 50), (70, -4, 101)))
-CUT_AXIS = 'normalize(' + stroke_vector(((-.60, .60, -.54), (.91, .41, .08), (-.88, -.48, -.06))) + ')'
+CUT_AXIS = 'normalize(' + stroke_vector(((-.87, .47, -.12), (.88, .44, .26), (-.72, -.34, .60))) + ')'
 CUT_LOCK = '!Particles.CutFixed && Particles.HasContact'
 CUT_POSITION = 'Particles.CutLockNow ? Particles.CutStart : Particles.Position'
 # 锁定后由网格自身的朝向还原世界轴，灯光、地面反射和折射沿同一次入刀走。

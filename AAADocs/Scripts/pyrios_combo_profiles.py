@@ -15,8 +15,8 @@ FIRST_CENTER = 'Particles.Position + float3(-28,54,2)'
 FIRST_SCALE = ('Particles.Scale * (.70 + .13*saturate((Particles.Age-.005)/.015)'
                ' + .16*saturate((Particles.Age-.045)/.025))')
 FIRST_SWING = (
-    (0, 120), (.009, 137), (.018, 171), (.030, 230), (.037, 279),
-    (.054, 414), (.062, 468), (.065, 480), (.087, 497), (.112, 506),
+    (0, 292), (.017, 308), (.034, 347), (.051, 398),
+    (.068, 445), (.085, 480), (.102, 500), (.120, 506),
 )
 
 
@@ -80,14 +80,13 @@ def apply_combo_profile(system, tool, assign):
     first = key.startswith('NS_Pyrios_Normal01_')
     second = key.startswith('NS_Pyrios_Normal02_')
     source = {*SOURCE_SURFACES.get(key, {}), *SOURCE_FIELDS.get(key, ())}
-    stamp = 'film-combo-5' if first else 'film-combo-1'
+    stamp = 'film-combo-6' if first else 'film-combo-1'
     previous = ue.EditorAssetLibrary.get_metadata_tag(system, tag)
     if previous == stamp:
         return False
-    if first and previous in ('film-combo-1', 'film-combo-2', 'film-combo-3', 'film-combo-4'):
+    if first and previous in ('film-combo-1', 'film-combo-2', 'film-combo-3', 'film-combo-4', 'film-combo-5'):
         targets = {'Particles.FilmBladeCenter': FIRST_CENTER, 'Particles.FilmBladeScale': FIRST_SCALE}
-        if previous in ('film-combo-1', 'film-combo-2'):
-            targets['Particles.FilmBladeRotation'] = first_blade_rotation()
+        targets['Particles.FilmBladeRotation'] = first_blade_rotation()
         for emitter in sorted(source):
             if previous in ('film-combo-1', 'film-combo-2'):
                 set_slash_burst(system, emitter, tool, FIRST_BURST)

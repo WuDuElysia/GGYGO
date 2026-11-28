@@ -36,6 +36,7 @@ class Run:
         self.queue = os.environ.get("GGYGO_ACTION_FX_SCENARIOS", "Combo,Special,ExSpecial").replace(",", " ").split()
         if any(s not in NAMES for s in self.queue):
             raise ValueError("未知动作场景")
+        self.continuous = os.environ.get("GGYGO_ACTION_FX_CONTINUOUS") == "1"
         self.last_combo_step = int(os.environ.get("GGYGO_ACTION_FX_LAST_COMBO_STEP", "2"))
         if self.last_combo_step not in (1, 2):
             raise ValueError("普攻观察只接受第二或第三段自然结束")
@@ -240,6 +241,8 @@ class Run:
         s["trace"] = True
         s["started"] = time.monotonic()
         self.key(True)
+        if self.continuous:
+            self.capture("continuous")
         s["requested"].add(0)
         self.state = "running"
         ue.log("[ActionFX] 已触发：" + s["name"])
@@ -333,7 +336,7 @@ class Run:
                         raise RuntimeError("原 GA 观察未能安装")
                     s["observers"].append(obs)
                     s["observed_steps"].add(index)
-                if section == "Main":
+                if section == "Main" and not self.continuous:
                     for threshold in CAPTURE_TIMES:
                         key = (index, threshold)
                         if position >= threshold and key not in s["captures"]:
@@ -357,6 +360,7 @@ class Run:
                 s["requested"].add(index + 1)
         elif s["ability"]:
             s.setdefault("ended", now)
+            s.setdefault("end_frame", frame)
         elif now > 30:
             raise RuntimeError("触发后没有观察到生产 GA 激活")
         if now - s["sample_time"] >= 0.05:
@@ -367,7 +371,7 @@ class Run:
             row["fx"] = self.components(ue.NiagaraComponent, s["niagara"], now)
             row["audio"] = self.components(ue.AudioComponent, s["audio"], now)
             tail_system = os.environ.get("GGYGO_ACTION_FX_CAPTURE_TAIL_SYSTEM")
-            if tail_system:
+            if tail_system and not self.continuous:
                 game_seconds = ue.GameplayStatics.get_time_seconds(s["world"])
                 row["game_seconds"] = game_seconds
                 row["world_paused"] = ue.GameplayStatics.is_game_paused(s["world"])
@@ -383,6 +387,9 @@ class Run:
                             s["captures"].add(key)
                             self.capture("tail_" + str(round(elapsed, 3)))
                             break
+        if self.continuous and ("end_frame" not in s or frame < s["end_frame"] + 30):
+            self.capture("continuous")
+        if self.continuous or "fx" in row:
             s["frames"].append(row)
         if "ended" in s and now - s["ended"] > 4:
             s["remaining_fx"] = self.components(ue.NiagaraComponent, {}, now)
@@ -473,6 +480,16 @@ class Run:
             "screenshots_written": bool(s["images"]) and all(i.get("verified") for i in s["images"]),
             "fx_components_released": "remaining_fx" in s and not s["remaining_fx"],
         }
+        if self.continuous:
+            rendered = [int(item["render_frame"]) for item in s["images"] if item.get("verified")]
+            first_press = next((e["frame"] for e in s["events"] if e.get("key") is True), None)
+            s["checks"]["continuous_render_frames"] = (
+                bool(rendered) and len(rendered) == len(s["images"])
+                and s["images"][0]["frame"] == first_press
+                and 0 <= rendered[0] - s["images"][0]["frame"] <= 1
+                and all(b == a + 1 for a, b in zip(rendered, rendered[1:]))
+                and "end_frame" in s and rendered[-1] >= s["end_frame"]
+            )
         if self.cancel_seconds >= 0:
             # 自然结束场景仍完整保留上述断言；取消场景独立核原终止事实与本段立即清理。
             s["checks"].pop("natural_end")

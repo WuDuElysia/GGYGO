@@ -7,7 +7,7 @@ import unreal as ue
 PROJECT = Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_dir()))
 sys.path.insert(0, str(PROJECT / 'AAADocs/Scripts'))
 from pyrios_authored_arc import ARC, ground_sweep
-from pyrios_blade_reach import fit_blade_meshes, update_locked_cuts
+from pyrios_blade_reach import fit_blade_meshes, update_locked_cuts, update_slash_inputs
 from pyrios_combo_profiles import align_followup_swings, apply_combo_profile
 from pyrios_source_slashes import SOURCE_SURFACES, align_slash_directions, disable_replaced_surface, restore_source_surfaces, set_project_surface_enabled
 from pyrios_normal03_finisher import refine_normal03
@@ -26,6 +26,7 @@ STAMP = 'Pyrios.EmberglowBrush'
 VERSION = 'live-v1'
 SYSTEM_VERSION = 'weapon-filament-v6'
 FINISHER_BLADE = 'Pyrios_FinalSweep'
+UPPERCUT_TRAIL_LIFETIME = '0.050'
 SYSTEMS = (
     ('NS_Pyrios_Normal01_MainComposition_2a7c90937cab', 0.23),
     ('NS_Pyrios_Normal02_MainComposition_d7bd1888f9a7', 0.245),
@@ -174,7 +175,7 @@ float phase = Emitter.Age;
     num=NiagaraBuilder.num
     lifetime = '0.18' if combo_finisher else '0.107'
     if accents:
-        lifetime = '0.166'
+        lifetime = UPPERCUT_TRAIL_LIFETIME
     # 第二次挥刀先绕到角色另一侧蓄势。只在正式上挑时生成轨迹采样。
     first_sample = .134 if accents else (.40 if combo_finisher else .060)
     work=[module(eu,'/Niagara/Modules/Emitter/EmitterState',emitter=emitter,**{
@@ -319,6 +320,10 @@ def bind_animated_shape(system, emitter, work, indices, bindings):
 
 def apply_blade_volume(system, emitter, field):
     installed = add_refraction_shell(system,emitter,field)
+    if emitter == EMITTER and system.get_name() == SYSTEMS[1][0]:
+        # 只在正在运动的剑锋旁留光，举剑停住后由外弧独自收笔。
+        script = dict(system=ref(system), emitterName=emitter, scriptName='ParticleSpawnScript')
+        installed = update_slash_inputs(tool, script, {'Particles.Lifetime': UPPERCUT_TRAIL_LIFETIME}) or installed
     tag = 'Pyrios.BladeTrailTaper'
     if EDITOR.get_metadata_tag(system,tag)=='tip-anchored-1':
         return installed
