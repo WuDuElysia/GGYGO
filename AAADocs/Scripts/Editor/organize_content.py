@@ -68,7 +68,7 @@ def build():
     group("Pyrios技能直接引用", linked, effects)
     group("Pyrios其余系统", systems - linked, effects)
     group("Kevin粒子系统", assets("Characters/Boss", classes=("NiagaraSystem",)), effects)
-    study = assets("Characters/Player/055_kuhara/FX/Study", classes=("NiagaraSystem", "World"))
+    study = assets("Characters/Player/055_kuhara/FX/Study", classes=("NiagaraSystem", "World", "LevelSequence"))
     if study:
         group("055分层研究", study, effects)
 
