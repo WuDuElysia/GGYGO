@@ -19,7 +19,7 @@ $arguments=@($project,'-unattended','-NoSplash','-NoLiveCoding','-SCCProvider=No
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.EditorLoadingSavingSettings]:bAutoSaveEnable=False')
 if ($Mode -in @('Build','Lighting','Optimize')) {
     $binary=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
-    $arguments+=@('-d3d12','-AllowCommandletRendering','-RenderOffScreen','-run=pythonscript',('-script="'+$PSScriptRoot+'/build_lunar_station.py"'))
+    $arguments+=@('-d3d12','-AllowCommandletRendering','-RenderOffScreen','-run=pythonscript',('-script="'+$PSScriptRoot+'/Levels/LunarStation/build_lunar_station.py"'))
 } else {
     $binary=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $entryMap=if ($Mode -eq 'P3Control') {'/Game/Map/BH3/L_KevinBoss_P3'} else {'/Game/Map/LunarStation/L_LunarStation'}
@@ -30,7 +30,7 @@ if ($Mode -in @('Build','Lighting','Optimize')) {
         '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.LevelEditorPlaySettings]:PlayNumberOfClients=1',
         '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.LevelEditorPlaySettings]:NewWindowWidth=1280',
         '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.LevelEditorPlaySettings]:NewWindowHeight=720',
-        ('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/walk_lunar_station.py"'))
+        ('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/Levels/LunarStation/walk_lunar_station.py"'))
 }
 $process=Start-Process -FilePath $binary -ArgumentList $arguments -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru
 [pscustomobject]@{Id=$process.Id;Mode=$Mode;Output=$output} | ConvertTo-Json

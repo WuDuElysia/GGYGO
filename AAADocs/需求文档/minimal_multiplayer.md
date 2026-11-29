@@ -17,7 +17,7 @@
 
 ## 验证入口与环境约束
 
-入口是 `AAADocs/Scripts/run_minimal_multiplayer.ps1`、`observe_minimal_multiplayer.py`、`verify_minimal_multiplayer.py`；断言、原输入、状态通信分别位于对应的 `minimal_multiplayer_checks.py`、`minimal_multiplayer_input.py`、`minimal_multiplayer_status.py`。
+入口是 `AAADocs/Scripts/run_minimal_multiplayer.ps1`，观察、回读和辅助模块在 `AAADocs/Scripts/Network/` 下，包括 `observe_minimal_multiplayer.py`、`verify_minimal_multiplayer.py`；断言、原输入、状态通信分别位于对应的 `minimal_multiplayer_checks.py`、`minimal_multiplayer_input.py`、`minimal_multiplayer_status.py`。
 
 运行使用自有两个 D3D12 离屏 Editor：同进程监听服务器和预测 owner，加独立观察客户端。脚本走原生产数字键装配，网络配置读回只允许 lag，FrameDelay／Bloat／Loss 为零。输出与 UserDir 隔离；启动前检查 Editor／UBT 冲突和实际物理／提交余量。不开 SaveAll，不改用户资产。
 

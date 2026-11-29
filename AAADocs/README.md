@@ -2,6 +2,22 @@
 
 先看[看板](Coordination/Board.md)找到自己的需求记录，再按需要查接口。历史与 Validation 只按需查相关段落，不作为续接默认输入。Obsidian架构Markdown及Canvas仍在`F:\Obsidian\Doc\lyra学习笔记\GGYGO架构规划`；这里保存项目执行、配置、工具及验证记录。
 
+## 在工程里找什么
+
+在 UE 内容浏览器的「集合」展开 **GGYGO_工程入口**。试玩从「可玩地图」进入月坑环站或 Kevin 场地，移动测试图另放。「输入与相机」可分别打开动作映射、改键界面和相机模式。「角色制作」放骨架、动画蓝图和角色技能配置。「特效制作」按角色及技能实际引用区分 Niagara。
+
+| 想做的事 | 工程位置 |
+| --- | --- |
+| 改默认体验、角色装配或玩家控制器 | `Content/System/Experiences`、`Content/BP/Character`、`Content/BP/GamePlay` |
+| 改键位、菜单、镜头 | `Content/Input/Actions`、`Mappings`、`Widgets`，以及 `Content/Camera/Modes` |
+| 调角色技能、伤害或 Boss 选招 | `Content/Characters` 下的对应角色、`Content/GameplayEffects`、`Content/GameplayCues`、`Content/AI/Boss` |
+| 改关卡或布景 | `Content/Map/LunarStation`、`Content/Map/BH3` 和 `Content/Environments/BH3/Stage` |
+| 查通用机制或编辑器工具 | `Source/GGYGO` 按 AbilitySystem、Combat、Character 等职责分目录，编辑器专用工具在 `Source/GGYGOEditor` |
+| 制作关卡、检查动画、验证联机 | [关卡工具](Scripts/Levels)、[动画检查](Scripts/Animation/Inspection)、[联机工具](Scripts/Network)。现有单机和联机 PowerShell 入口均在 `Scripts` |
+| 拆看 NTE 055 的特效 | `Content/Characters/Player/055_kuhara/FX/Study`，从 `L_055_FXStudy` 或集合「055分层研究」进入。[制作与覆盖范围](需求文档/工程整理与055特效.md) |
+
+`Content/Player` 和 `Content/Characters/Player` 都有历史导入的同名角色资源。修改前以资产的完整包路径与引用查看器为准。World Partition 的 `__ExternalActors__` 与 `__ExternalObjects__` 由引擎维护。
+
 ## 目录职责
 
 | 目录 | 放什么 | 主要入口 |

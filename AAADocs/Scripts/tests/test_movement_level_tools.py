@@ -8,7 +8,7 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import Mock, patch
 
-SCRIPTS = Path(__file__).resolve().parents[1]
+SCRIPTS = Path(__file__).resolve().parents[1] / 'Levels' / 'MovementTest'
 SESSION = '_ggygo_movement_level_probe_session'
 MAP = '/Game/Map/L_Movement_Test'
 GRID = '/Game/Map/Materials/M_MovementGrid'

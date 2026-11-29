@@ -16,7 +16,7 @@ import unreal as ue
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import minimal_multiplayer_checks as check
+from Network import minimal_multiplayer_checks as check
 
 OUT = Path(os.environ['GGYGO_KEVIN_NETWORK_OUT'])
 

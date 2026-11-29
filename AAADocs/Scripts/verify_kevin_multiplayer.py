@@ -5,7 +5,7 @@ import argparse
 import json
 import math
 from pathlib import Path
-from minimal_multiplayer_checks import require, fx_reached
+from Network.minimal_multiplayer_checks import require, fx_reached
 
 
 def verify(folder):
