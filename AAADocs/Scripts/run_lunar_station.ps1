@@ -1,5 +1,5 @@
 # 在副本项目启动独立的制作或试玩实例，输出保存在本次试次目录。
-param([ValidateSet('Build','Lighting','Lower','Upper','P3Control')][string]$Mode='Build',
+param([ValidateSet('Build','Lighting','Optimize','Lower','Upper','P3Control')][string]$Mode='Build',
       [string]$Engine='F:/UE5.9/UE_5.9',
       [string]$FFmpeg,[switch]$CheckReturn)
 $ErrorActionPreference='Stop'
@@ -17,7 +17,7 @@ $arguments=@($project,'-unattended','-NoSplash','-NoLiveCoding','-SCCProvider=No
     ('-UserDir="'+$output+'/Editor"'),('-AbsLog="'+$output+'/editor.log"'),'-LogFlushInterval=0.05',
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.EditorLoadingSavingSettings]:LoadLevelAtStartup=None',
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.EditorLoadingSavingSettings]:bAutoSaveEnable=False')
-if ($Mode -in @('Build','Lighting')) {
+if ($Mode -in @('Build','Lighting','Optimize')) {
     $binary=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
     $arguments+=@('-d3d12','-AllowCommandletRendering','-RenderOffScreen','-run=pythonscript',('-script="'+$PSScriptRoot+'/build_lunar_station.py"'))
 } else {

@@ -225,6 +225,68 @@ class Station:
         lamp = self.actor(ue.PointLight,"闸门检修灯",(34.4,1.8,6.3))
         self.actor(ue.PlayerStart,"南站出生点",(0,0,5.0))
 
+
+    def batch_scenery(self):
+        """将制作器生成的无碰撞装饰合并为可编辑的实例，保留世界变换。"""
+        groups = {
+            "路缘": ("Chalk", {ramp + " 路缘 " + side for ramp in
+                ("Q–O 看台长坡", "V–W2 回落坡", "W1–W2 检修短坡", "W2–I 内院廊", "I–H 前庭坡")
+                for side in ("-1", "1")}),
+            "远景屋顶": ("Basalt", {"东侧远景屋顶"}),
+            "坑壁": ("Frame", {"坑壁台地 " + str(i) for i in range(7)}),
+        }
+        all_actors = self.actors.get_all_level_actors()
+        sources = {}
+        for group, (tone, labels) in groups.items():
+            batch_label = "环境实例_" + group
+            batches = [a for a in all_actors if a.get_actor_label() == batch_label]
+            originals = [a for a in all_actors if a.get_actor_label() in labels]
+            if batches:
+                check(len(batches) == 1 and not originals, "重复实例组 " + group)
+                comp = batches[0].get_component_by_class(ue.InstancedStaticMeshComponent)
+                check(comp and comp.get_instance_count() and comp.static_mesh == self.cube
+                      and comp.get_material(0) == self.palette[tone]
+                      and comp.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION, batch_label)
+                continue
+            check(originals and {a.get_actor_label() for a in originals} == labels, "缺少原装饰 " + group)
+            for actor in originals:
+                check(actor.get_class() == ue.StaticMeshActor.static_class(), actor.get_actor_label())
+                comp = actor.static_mesh_component
+                check(comp.static_mesh == self.cube and comp.get_material(0) == self.palette[tone]
+                      and comp.mobility == ue.ComponentMobility.STATIC
+                      and comp.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION, actor.get_actor_label())
+            sources[group] = originals
+        if not sources:
+            return False
+
+        subsystem = ue.get_engine_subsystem(ue.SubobjectDataSubsystem)
+        library = ue.SubobjectDataBlueprintFunctionLibrary
+        for group, originals in sources.items():
+            tone = groups[group][0]
+            actor = self.actor(ue.Actor, "环境实例_" + group, (0, 0, 0))
+            owner = subsystem.k2_gather_subobject_data_for_instance(actor)[0]
+            params = ue.AddNewSubobjectParams(parent_handle=owner,
+                new_class=ue.InstancedStaticMeshComponent.static_class())
+            handle, reason = subsystem.add_new_subobject(params)
+            comp = check(library.get_object(library.get_data(handle)), str(reason))
+            if actor.root_component != comp:
+                actor.root_component.set_mobility(ue.ComponentMobility.STATIC)
+            comp.set_mobility(ue.ComponentMobility.STATIC)
+            comp.set_collision_profile_name("NoCollision")
+            comp.set_static_mesh(self.cube)
+            comp.set_material(0, self.palette[tone])
+            transforms = [a.get_actor_transform() for a in originals]
+            indices = comp.add_instances(transforms, True, True, False)
+            check(len(indices) == len(originals), group)
+            for i, transform in zip(indices, transforms):
+                actual = comp.get_instance_transform(i, world_space=True)
+                check(ue.MathLibrary.nearly_equal_transform_transform(actual, transform), group)
+            ue.log("LUNAR_SCENERY " + group + " instances=" + str(len(indices)))
+        for originals in sources.values():
+            for actor in originals:
+                check(self.actors.destroy_actor(actor), "移除已转换装饰")
+        return True
+
     def finish_environment(self):
         by_label = {a.get_actor_label(): a for a in self.actors.get_all_level_actors()}
         fill = by_label["天空补光"].light_component
@@ -247,10 +309,11 @@ class Station:
                 self.solid(name,xyz,size,tone,**kw)
 
         insert("坑底岩床",(37,-10,-10.5),(260,260,3),"Basalt",collide=False)
-        for i,(x,y,sx,sy,height) in enumerate([
-                (-19,-54,22,83,8),(15,-79,52,24,8),(70,-84,43,40,12),
-                (105,-65,28,48,16),(116,22,40,92,14),(38,47,100,40,11),(-31,14,36,65,10)]):
-            insert("坑壁台地 "+str(i),(x,y,-9+height/2),(sx,sy,height),"Frame",collide=False)
+        if "环境实例_坑壁" not in by_label:
+            for i,(x,y,sx,sy,height) in enumerate([
+                    (-19,-54,22,83,8),(15,-79,52,24,8),(70,-84,43,40,12),
+                    (105,-65,28,48,16),(116,22,40,92,14),(38,47,100,40,11),(-31,14,36,65,10)]):
+                insert("坑壁台地 "+str(i),(x,y,-9+height/2),(sx,sy,height),"Frame",collide=False)
         # 看台转弯时的制动距离延伸到桥面。护槛沿桥外边缘一直通到折点。
         for name,xyz,size in [("看台转弯拓宽",(61.5,-40,9.45),(3,16,1.1)),
                               ("折点平台外角",(62,-28.5,9.45),(2,7,1.1))]:
@@ -280,13 +343,18 @@ class Station:
 
 
 def build():
-    if os.environ.get("GGYGO_STATION_ROUTE") == "Lighting":
+    route = os.environ.get("GGYGO_STATION_ROUTE")
+    if route in ("Lighting", "Optimize"):
         levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
         check(levels.load_level(MAP), MAP)
         world = ue.get_editor_subsystem(ue.UnrealEditorSubsystem).get_editor_world()
-        Station(world).finish_environment()
-        check(levels.save_current_level(), MAP)
-        ue.log("LUNAR_LIGHTING_OK "+MAP)
+        station = Station(world)
+        if route == "Lighting":
+            station.finish_environment()
+            check(levels.save_current_level(), MAP)
+        elif station.batch_scenery():
+            check(levels.save_current_level(), MAP)
+        ue.log("LUNAR_" + route.upper() + "_OK " + MAP)
         return
     check(not ASSETS.does_asset_exist(MAP), "目标地图已存在，请保留原图")
     check(ASSETS.does_asset_exist(DEST), DEST)
@@ -298,6 +366,7 @@ def build():
     station = Station(world)
     station.layout(plate,passage)
     station.finish_environment()
+    station.batch_scenery()
     check(ue.EditorLoadingAndSavingUtils.save_map(world,MAP), MAP)
     ue.log("LUNAR_BUILD_OK " + MAP)
 
