@@ -7,6 +7,7 @@ import unreal as u
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kuhara_source import ROOT, read
+from kuhara_hunt import build_hunt
 
 CHAR = "/Game/Characters/Player/055_kuhara"
 STUDY = CHAR + "/FX/Study"
@@ -219,12 +220,17 @@ def build():
         if abs(anim.get_play_length() - length) > .04:
             raise ValueError("身体动画时长不匹配 " + action)
         motion(body_track, anim, start, end)
-        # 原片段包含数米根位移。只平移镜头以维持构图，镜头朝向和焦距始终相同。
+        # 情报猎手要同时容纳后跃的角色和靶身；其余镜头沿用原跟拍。
         for local in sorted(set(range(0, end - start, 4)) | {end - start - 1}):
             pose = u.AnimPoseExtensions.get_anim_pose_at_time(anim, local / FPS, u.AnimPoseEvaluationOptions())
             hip = u.AnimPoseExtensions.get_bone_pose(pose, "Bip001", u.AnimPoseSpaces.WORLD).translation
             at = cam_pos + V(hip.x, hip.y, hip.z - 100)
-            for channel, value in zip(cam_channels[:3], (at.x, at.y, at.z)):
+            rotation = cam_rot
+            if action == "skill":
+                center = V(10, (hip.y - 95)*.5, 104)
+                at = center + V(475+.80*abs(hip.y), 328+.52*hip.y, 142+.18*hip.y)
+                rotation = u.MathLibrary.find_look_at_rotation(at, center)
+            for channel, value in zip(cam_channels[:6], (at.x, at.y, at.z, rotation.roll, rotation.pitch, rotation.yaw)):
                 channel.add_key(u.FrameNumber(start + local), value, interpolation=u.MovieSceneKeyInterpolation.LINEAR)
         if action != "packup":
             motion(gun_track, asset(CHAR + "/Weapon/animation/weapon_kuhara_skill_" + action + "_R"), start, end)
@@ -266,6 +272,8 @@ def build():
         section.set_age_update_mode(u.NiagaraAgeUpdateMode.DESIRED_AGE)
         section.set_section_end_behavior(u.NiagaraSystemSpawnSectionEndBehavior.SET_SYSTEM_INACTIVE)
         u.log(f"K055_ACTION {action} frames={start}..{end} trigger={timing:.6f} section={onset}..{onset+lifetime}")
+        if action == "skill":
+            build_hunt(anim, start, end, actor, bind, track, motion, asset, weapons, attach, MUZZLE_LOCAL)
         start = end
     seq.set_playback_start(0)
     seq.set_playback_end(start)
