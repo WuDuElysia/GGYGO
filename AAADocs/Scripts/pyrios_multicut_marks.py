@@ -13,7 +13,7 @@ from zzz_fx_niagara_ue import EMPTY_EMITTER, NiagaraBuilder
 
 SCARS = 'Pyrios_AftercutMarks'
 VERSION = 'reference-diagonals-ground-7'
-SURFACE_VERSION = 'etched-ridge-9'
+SURFACE_VERSION = 'source-edge-11'
 # Normal03 的 03/09_MeleeTrail 原 andi_main 刀面，以及三次 MeleeTrail 共用的 light_edge 与高光遮罩。
 TEXTURES = {'Face': 'Eff_MeleeTrail_239_4f346e732ad4', 'Edge': 'Eff_MeleeTrail_089_LYX_01_2d474876c2a0',
             'Highlight': 'Eff_MeleeTrail_116_YZ_06_f2c948b7ce36'}
@@ -56,12 +56,17 @@ float spine = exp2(-pow(spineDist/(.030+.10*taper),2));
 float shoulder = exp2(-pow(spineDist/(.085+.20*taper),2));
 float grain = .38+.62*saturate(.65*profile+.35*gloss);
 float ridge = spine*grain*(.62+.38*wall);
-float glint = ridge*head*(.52+.48*grazing);
-Coverage = cut*taper*saturate(.91*spine+.67*shoulder*(.42+.58*mass)+.16*rim);
+// 239 形成刃腹的缺口，089 的亮线和 116 的高光决定哪段纹路向两侧发光。
+float3 edgeColor = Edge.rgb / max(gloss,.015);
+float glint = spine*head*(.52+.48*grazing)*(.22+.78*gloss);
+float3 hotEdge = glint*lerp(float3(.30,.66,1.7),float3(3.8,5.0,7.2)*edgeColor,gloss);
+float3 bleed = max(hotEdge-.45,0)*(.25+.75*Highlight.r);
+float inkShoulder = shoulder * saturate(profile) * (.32+.68*mass);
+Coverage = cut*taper*saturate(.95*spine + .84*inkShoulder + .12*rim);
 // 光晕随笔锋掠过，刃心仍保留刻纹和暗槽。
 float halo = max(shoulder-spine,0)*grain*(.35+.65*head);
-return cut*taper*(halo*float3(.16,.68,2.8)+color*(.40*shoulder+.31*spine)
-    +ridge*float3(.12,.35,2.4)+glint*float3(2.55,3.45,4.4));
+return cut*taper*(halo*float3(.054,.15,1.12)*(.22+.78*profile)+bleed*shoulder+color*(.40*shoulder+.31*spine)
+    +ridge*float3(.070,.18,1.42)*(.24+.76*profile)+hotEdge);
 """
 
 
@@ -73,7 +78,7 @@ def scar_material(directory):
         mat = ue.load_asset(path)
         if editor.get_metadata_tag(mat,'Pyrios.Aftercut') == SURFACE_VERSION:
             return mat
-        if editor.get_metadata_tag(mat,'Pyrios.Aftercut') == 'etched-ridge-8':
+        if editor.get_metadata_tag(mat,'Pyrios.Aftercut') in ('etched-ridge-8', 'etched-ridge-9', 'source-edge-10'):
             # 仅更新原切面的发光和覆盖率，保留现有贴图、材质接线与参数。
             node = edit.get_material_property_input_node(mat, ue.MaterialProperty.MP_EMISSIVE_COLOR)
             if not isinstance(node, ue.MaterialExpressionCustom) or node.get_editor_property('description') != '源纹理切面与刃口':

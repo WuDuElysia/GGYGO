@@ -219,9 +219,13 @@ float pulse = smoothstep(.025, .21, Age) * (1 - smoothstep(.37, .76, Age));
 float u = Parameters.TexCoords[0].x;
 float behind = max(0, u - .085);
 float along = exp2(-7.0 * behind);
-float crest = luma * smoothstep(.04, 1.1, luma);
-return Edge * (.18 + .82 * along)
-     + crest * pulse * (along * float3(110, 124, 760) + (1 - along) * float3(.7, 1.1, 23));
+// 先在原刃纹的线性 HDR 颜色上按通道取亮部。白芯与蓝色扩散各自衰减。
+float3 excess = max(Edge - float3(.45,.45,.45), 0);
+float3 shoulder = excess / (1 + excess);
+float peak = pulse * along;
+return Edge * (.24 + .76 * along)
+     + peak * shoulder * float3(94,129,218)
+     + pulse * (1-along) * shoulder * float3(.8,2.8,14);
 """
     origin = editor.get_metadata_tag(mat, 'OpeningEdgeSource')
     dirty = False
@@ -263,7 +267,7 @@ return Edge * (.18 + .82 * along)
                  '_PowerAlpha': 3.46})
 
 
-def set_wake_opacity(mat):
+def set_wake_opacity(mat, trail=False):
     """保留原烟纹遮罩，在锋线经过时短暂透出连续光芯。"""
     from zzz_fx_material_ue import configure_native_custom
     edit = ue.MaterialEditingLibrary
@@ -276,6 +280,18 @@ float tail = smoothstep(.57, .97, u);
 float wind = smoothstep(.002, .072, Age) * (1 - smoothstep(.43, .96, Age));
 float gate = smoothstep(.004, .045, u) * (1 - tail);
 return saturate((.55 + .45 * saturate(Mask)) * gate * wind);
+"""
+    if trail:
+        # 以原透明度裁掉刀纹缺口，在亮色地面上给蓝色刀腹保留透光的暗面。
+        code = """
+float u = saturate(UV.x);
+float age = saturate(Age);
+float dt = UV.y - .092;
+float ridge = exp2(-pow(dt / (.070 + fwidth(dt)),2));
+float flank = exp2(-pow((dt-.09)/.18,2));
+float tail = smoothstep(.004,.06,u) * (1-smoothstep(.62,.97,u));
+float envelope = smoothstep(.002,.07,age) * (1-smoothstep(.36,.93,age));
+return tail*envelope*saturate(.88*ridge + .68*flank*saturate(Mask));
 """
     if isinstance(original, ue.MaterialExpressionCustom) and original.get_editor_property('description') == label:
         if original.get_editor_property('code') == code:
@@ -372,6 +388,16 @@ float behind = max(0, u - .085);
 float lead = exp2(-5.5 * behind);
 float thread = exp2(-pow((behind - .27 + .085 * age) / .16, 2));
 """
+    if layer in ('Trail', 'Halo'):
+        # 116 的 RGB 记录明暗，Alpha 划出笔锋。237 的红通道负责拖尾分叉。
+        code += """
+float2 nibUV = saturate(float2(.94-.81*u, .10+.70*v));
+float4 nib = Texture2DSample(Nib, NibSampler, nibUV);
+float inkCoverage = nib.a * (.40 + .60*brush);
+float3 thresholded = max(SourceRGB - .45, 0);
+float sourcePeak = max(thresholded.r, max(thresholded.g, thresholded.b));
+float bloomSeed = sourcePeak / (1 + sourcePeak);
+"""
     if layer == 'Trail':
         # 原录里迎刃有一小段白芯；蓝紫色沿弧线和刃背向外散开，剑气扫过后能透出角色。
         code += """
@@ -386,9 +412,9 @@ float coreWidth = .015 + .025 * focus;
 float core = exp2(-pow(dv / (aa + coreWidth), 2)) * coreWidth / (aa + coreWidth);
 float band = exp2(-pow(dv / (.082 + .016 * focus), 2));
 float veil = exp2(-max(0, dv) * 9.5 - max(0, -dv) * 23);
-float ink = lerp(.63, 1.12, bristle);
+float ink = lerp(.24, 1.15, inkCoverage) * (.74+.26*bristle);
 float peak = 1 - smoothstep(.27, .72, age);
-float3 ember = float3(6.8, 8.4, 13.2) * core * (.08 + 2.7 * focus * peak);
+float3 ember = float3(7.2, 9.2, 14.0) * core * (.10 + 3.4 * focus * peak) * (.28+.72*nib.a);
 float3 blue = band * float3(.20, .42, 5.4) + veil * float3(.055, .085, 1.05);
 return (ember + blue * (.29 + .95 * focus) * ink) * stroke * release
      + filament * thread * bristle * float3(.15, .09, 1.5) * release;
@@ -403,8 +429,14 @@ float peakU = .115 + .17 * age;
 float focus = exp2(-pow((u - peakU) / .23, 2));
 float hot = (1 - smoothstep(.28, .78, age)) * focus;
 float stroke = exp2(-3.4 * max(0,u-peakU)) * smoothstep(.003,.082,u);
-float3 glow = float3(.065,.15,1.85) * nearGlow + float3(.024,.043,.36) * outerGlow;
-return glow * (.27 + 1.35 * hot) * stroke * release * (.86 + .14 * brush);
+// 将纹理亮部投到近、远两层局部光晕，外层保留低频；场景 Bloom 继续处理最终 HDR。
+float centerUV = .94-.81*u;
+float lowInk = .5*Texture2DSample(Nib,NibSampler,float2(centerUV,.28)).a
+             + .25*Texture2DSample(Nib,NibSampler,float2(saturate(centerUV-.08),.28)).a
+             + .25*Texture2DSample(Nib,NibSampler,float2(saturate(centerUV+.08),.28)).a;
+float nearEnergy = nearGlow * (.20+1.90*hot) * (.25+.75*inkCoverage+.35*bloomSeed);
+float farEnergy = outerGlow * (.12+1.25*hot) * lowInk;
+return (float3(.12,.32,2.7)*nearEnergy + float3(.046,.12,.85)*farEnergy)*stroke*release;
 """
     else:
         code += """
@@ -414,6 +446,14 @@ return (crest * float3(.11, .20, 1.0) * (.12 + .88 * lead)
      + mist * float3(.018, .022, .26) * (.08 + .73 * bristle + .19 * sourceLight)
      * lead * release * release;
 """
+    def nib_input():
+        asset = ue.load_asset('/Game/Characters/Shared/FX/ZZZ/Textures/Eff_MeleeTrail_116_YZ_03_8a06449ff0e4')
+        if not isinstance(asset, ue.Texture2D):
+            raise RuntimeError('缺少首刀原笔锋遮罩 116_YZ_03')
+        texture = edit.create_material_expression(mat, ue.MaterialExpressionTextureObject, 370, 850)
+        texture.set_editor_properties(dict(texture=asset, sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_COLOR))
+        return texture
+
     prop = ue.MaterialProperty.MP_EMISSIVE_COLOR
     if not mat:
         mat = editor.duplicate_asset(source.parent.get_path_name(), path)
@@ -433,6 +473,8 @@ return (crest * float3(.11, .20, 1.0) * (.12 + .88 * lead)
         brush.set_editor_properties(dict(texture=tex, sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_COLOR))
         node = edit.create_material_expression(mat, ue.MaterialExpressionCustom, 850, 240)
         inputs = [(original, pin, 'SourceRGB'), (uv, '', 'UV'), (age, '', 'Age'), (brush, '', 'Brush')]
+        if layer in ('Trail', 'Halo'):
+            inputs.append((nib_input(), '', 'Nib'))
         configure_native_custom(ue, node, [slot for _, _, slot in inputs], code, 'CMOT_Float3',
                                 '随刃散开的气纹', native_sync=lambda _, fn: fn())
         for src, output, slot in inputs:
@@ -449,10 +491,34 @@ return (crest * float3(.11, .20, 1.0) * (.12 + .88 * lead)
         dirty = node.get_editor_property('code') != code
         if dirty:
             node.set_editor_property('code', code)
+    if layer in ('Trail', 'Halo'):
+        pins = list(node.get_editor_property('inputs'))
+        names = [str(pin.get_editor_property('input_name')) for pin in pins]
+        if 'Nib' not in names:
+            if names != ['SourceRGB', 'UV', 'Age', 'Brush']:
+                raise RuntimeError('首刀尾纹材质的原输入不符 ' + path)
+            inputs = list(edit.get_inputs_for_material_expression(mat, node))
+            if len(inputs) != len(names) or not all(inputs):
+                raise RuntimeError('首刀原着色图存在断开的输入 ' + path)
+            outputs = [edit.get_input_node_output_name_for_material_expression(node, src) for src in inputs]
+            nib = nib_input()
+            migrated = edit.create_material_expression(mat, ue.MaterialExpressionCustom, 850, 240)
+            configure_native_custom(ue, migrated, [*names, 'Nib'], code, 'CMOT_Float3',
+                                    '随刃散开的气纹', native_sync=lambda _, fn: fn())
+            for src, output, slot in zip([*inputs, nib], [*outputs, ''], [*names, 'Nib']):
+                if not edit.connect_material_expressions(src, output, migrated, slot):
+                    raise RuntimeError('首刀笔锋接线失败 ' + slot)
+            if not edit.connect_material_property(migrated, '', prop):
+                raise RuntimeError('带原笔锋的材质未接入自发光')
+            edit.delete_material_expression(mat, node)
+            dirty = True
     if layer == 'Halo':
         dirty = set_halo_spread(mat, edit) or dirty
     if layer in ('Trail', 'Halo'):
-        dirty = set_wake_opacity(mat) or dirty
+        dirty = set_wake_opacity(mat, trail=layer == 'Trail') or dirty
+        if layer == 'Trail' and mat.get_editor_property('blend_mode') != ue.BlendMode.BLEND_TRANSLUCENT:
+            mat.set_editor_property('blend_mode', ue.BlendMode.BLEND_TRANSLUCENT)
+            dirty = True
         if not mat.get_editor_property('two_sided'):
             mat.set_editor_property('two_sided', True)
             dirty = True
@@ -504,6 +570,8 @@ def slash_material(system_name, emitter, source):
     fade = ue.MaterialEditingLibrary.get_material_instance_scalar_parameter_value(source, '_AlphaFade')
     brush_uv = ue.LinearColor(.88, 1.05, .035, .016) if opening else ue.LinearColor(.64, 1.05, .13, .016)
     face_tint = ue.LinearColor(.95, 1.55, 5.4, 1) if opening else ue.LinearColor(.59, 2.9, 13, 1)
+    if name == 'MI_Pyrios_UppercutFace':
+        face_tint = ue.LinearColor(.20, .75, 5.8, 1)
     return configure_slash_material(
         source, 'MI_Pyrios_OpeningFace' if opening else name,
         textures={'_MaskTex': brush},

@@ -6,7 +6,7 @@ import unreal as ue
 from zzz_fx_material_ue import configure_native_custom
 
 
-PRISM_VERSION = 'reference-filament-3'
+PRISM_VERSION = 'source-filament-4'
 
 
 # 同一套 UV 跟随实际挥刀曲面。分色由笔触控制，延迟外弦由粒子寿命控制。
@@ -80,16 +80,20 @@ if (Tier < 3.5)
     float inside = smoothstep(.025,.36,v)*(1-smoothstep(.66,.83,v));
     float ridge = saturate(max(SourceEdge.r,max(SourceEdge.g,SourceEdge.b)));
     float facet = pow(saturate(1-abs(dot(N,V))),2);
-    float vein = SourceHighlight.r * (.25+.75*smoked);
+    // 089 的 RGB 有独立色差，116_YZ_06 的纹路在 RGB，Alpha 接近常量。
+    float vein = saturate(SourceHighlight.r) * (.25+.75*smoked);
+    float3 edgeColor = max(SourceEdge.rgb,0) / max(ridge,.015);
     float body = inside * (.33+.67*head) * (.58+.28*smoked+.14*Ink.g);
-    float thread = lerp(.55,1.0,ridge) * filament;
+    float thread = lerp(.22,1.0,ridge) * filament;
     float3 cobalt = float3(.018,.070,.83);
     float3 ice = lerp(float3(.085,.24,1.60),float3(3.3,4.3,7.9),head);
     opacity = saturate(body*.74 + blueHalo*(.33+.18*head) + hotArc*.46 + thread*.58);
     rgb = body * (lerp(float3(.008,.018,.095),cobalt*.47,face)+vein*float3(.06,.14,.42));
     rgb += blueHalo*float3(.018,.048,.62)*(.33+.67*head)
-         + hotArc*lerp(cobalt,float3(.12,.32,2.6),head) + thread*ice;
-    rgb += inside*facet*vein*float3(.08,.19,.66);
+         + hotArc*lerp(cobalt,float3(.12,.32,2.6),head)*(.52+.48*vein)
+         + thread*ice*lerp(float3(1,1,1),edgeColor,.48);
+    float3 brightEdge = max(thread*ice*edgeColor-.45,0);
+    rgb += head*brightEdge*(.24+.76*vein) + inside*facet*vein*float3(.08,.19,.66);
     // 亮弦两端收成一点，蓝晕在几何边缘前消失。长弧的端面不会留下平切白块。
     float along = min(smoothstep(0,.105,u),1-smoothstep(.855,1,u));
     float halfSpan = lerp(.022,1.0,sqrt(along));
@@ -120,6 +124,16 @@ def build_prism_materials(directory):
     material_name = 'M_Pyrios_PrismInlay'
     path = directory + '/' + material_name
     master = ue.load_asset(path) if editor.does_asset_exist(path) else None
+    if master and editor.get_metadata_tag(master, 'Pyrios.PrismArt') == 'reference-filament-3':
+        node = edit.get_material_property_input_node(master, ue.MaterialProperty.MP_EMISSIVE_COLOR)
+        if not isinstance(node, ue.MaterialExpressionCustom) or node.get_editor_property('description') != '刃面镶纹和分段掠光':
+            raise RuntimeError('普攻刀刃着色输入与原版本不符')
+        node.set_editor_property('code', SHADER)
+        if edit.recompile_material(master):
+            raise RuntimeError('普攻刀刃着色编译失败')
+        editor.set_metadata_tag(master, 'Pyrios.PrismArt', PRISM_VERSION)
+        if not editor.save_loaded_asset(master, False):
+            raise RuntimeError('普攻刀刃着色保存失败')
     if not master or editor.get_metadata_tag(master, 'Pyrios.PrismArt') != PRISM_VERSION:
         texture.set_editor_properties(dict(srgb=False, compression_settings=ue.TextureCompressionSettings.TC_MASKS,
             address_x=ue.TextureAddress.TA_CLAMP, address_y=ue.TextureAddress.TA_CLAMP))

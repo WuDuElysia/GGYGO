@@ -92,7 +92,11 @@
 
 5.9 副本的首刀由原 Montage FX 窗口驱动原包刀面。第二刀的宽弧使用原网格和逐层材质，近刃细线沿实时武器骨采样，刀根取 Ctr_Weapon_A_02，刀尖取 Ctr_Weapon_B_05 对应的 LOD0 最外端刃面顶点。上挑从发射器 0.134 秒起采样，近刃余光保留 0.050 秒。各段沿 Montage 原窗口结束。前两段关闭漂出的锥形烟团。第二段关闭自由散点、碎块和重复的代理拖尾，上挑用刃纹和泛光勾出主弧，接地投影与签名扭曲场各自保留。特殊技和强化特殊技的刀面、亮边、雾与闪光按各层原材质实例绑定。实战对照看了[佩洛伊斯演示第 2 P，1 分 04 秒起](https://www.bilibili.com/video/BV1sGEy6mEKe/?p=2&t=64)。五个既有命中 Cue 使用独立接触星屑并保留命中音效。两份闪避资产是候选表现，独立闪避输入仍待玩法确定。
 
-当前三连用 UE 5.9 D3D12 固定 60 Hz 实打同一目标，从首次攻击输入到自然收招后录得连续 555 个渲染帧。三段各命中一次，目标生命依次为 1000、990、970、940，特效组件释放。首刀平顺横扫，上挑余光在举剑后收净。第三段穿切时三道长痕依次出现。测试场比原片明亮，落地烟尘与原片仍有差别。原片对照使用本地解码缓存，按姿态对时。此次仅覆盖单机。[实机原速](../../Saved/Codex/PyriosComboContinuity/三连_实机原速.mp4) · [同机位完整半速](../../Saved/Codex/PyriosComboContinuity/三连_同机位改前改后_连续半速.mp4) · [原片动作对照](../../Saved/Codex/PyriosComboContinuity/三连_原片动作对照.mp4) · [运行日志](../../Saved/Codex/PyriosComboContinuity/Final/play.log)
+2026-11-30 在 UE 5.9 的正式三连中按《绝区零》导出贴图的通道重做了刀纹与局部辉光。首刀用 116_YZ_03 的 Alpha 留出笔锋间隙，237 红通道形成分叉。上挑保留 089 的刃缘色差，116_YZ_06 的红通道控制掠光。第三段空间切痕用 239 区分刀腹与刃线。首刀与落斩材质实例分别回读到 237、239。实现参考了公开抓帧中先提取线性亮部再分尺度扩散的做法，仅调整攻击材质。亮色测试场的蓝晕仍弱于原片。[NapBloom 抓帧分析](https://www.imxqy.com/gametech/techart/zzz_post.html)
+
+修改前后分别用正式攻击输入在同一机位录制，每次从起手到收招均有连续 555 帧。单机三段各命中一次，生命 1000 → 990 → 970 → 940。27 项制作与着色测试通过。两次实打的组件释放断言均未通过，修改后 Niagara 池记录命中火花空闲 1 个、在用 0 个。本次未验证联机。原片按动作对时，两边沿用各自镜头。[同机位半速](../../Saved/Codex/PyriosSourceBloom/Pyrios_Combo_Before_After.mp4) · [原片慢放对照](../../Saved/Codex/PyriosSourceBloom/Pyrios_Combo_Reference.mp4) · [实打日志](../../Saved/Codex/PyriosSourceBloom/Delivery/play.log)
+
+上一版三连用 UE 5.9 D3D12 固定 60 Hz 实打同一目标，从首次攻击输入到自然收招后录得连续 555 个渲染帧。三段各命中一次，目标生命依次为 1000、990、970、940，特效组件释放。首刀平顺横扫，上挑余光在举剑后收净。第三段穿切时三道长痕依次出现。测试场比原片明亮，落地烟尘与原片仍有差别。原片对照使用本地解码缓存，按姿态对时。此次仅覆盖单机。[实机原速](../../Saved/Codex/PyriosComboContinuity/三连_实机原速.mp4) · [同机位完整半速](../../Saved/Codex/PyriosComboContinuity/三连_同机位改前改后_连续半速.mp4) · [原片动作对照](../../Saved/Codex/PyriosComboContinuity/三连_原片动作对照.mp4) · [运行日志](../../Saved/Codex/PyriosComboContinuity/Final/play.log)
 
 5.9 副本用正式攻击键在 D3D12 PIE 打完三段，各命中一次，动作自然收尾，记录到音效播放，FX 组件正常释放。先前版本在二段挥刀至 0.088 秒时，将 Niagara 最新刀带两端与同帧角色刀柄、LOD0 蒙皮刀尖对照，两端误差均小于 0.01 厘米。侧面实拍可见外侧亮线和内层笔触，原先飞出画面的蓝灰烟团已移除。[二段慢放](../../Saved/Codex/PyriosBladeReview/Pyrios_Normal02.webp) · [三连日志](../../Saved/Codex/PyriosBladeReview/side.log) · [特殊技日志](../../Saved/Codex/PyriosBladeReview/play.log)
 
