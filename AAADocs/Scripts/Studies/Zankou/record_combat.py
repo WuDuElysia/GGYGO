@@ -6,7 +6,8 @@ import unreal as u
 
 ROOT="/Game/Characters/Player/036_zankou"
 LEVEL=ROOT+"/Training/L_ZankouTraining"
-OUT=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_saved_dir()))/"Codex/Zankou"/("Target_"+time.strftime("%H%M%S"))
+FIRST_CUT="-ZankouFirstCut" in u.SystemLibrary.get_command_line()
+OUT=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_saved_dir()))/"Codex/Zankou"/(("FirstCut_" if FIRST_CUT else "Target_")+time.strftime("%H%M%S"))
 OUT.mkdir(parents=True)
 levels=u.get_editor_subsystem(u.LevelEditorSubsystem)
 editor=u.get_editor_subsystem(u.UnrealEditorSubsystem)
@@ -20,6 +21,9 @@ route=[("LeftMouseButton",normal[0],None),*[( "LeftMouseButton",name,at) for nam
        ("Q","Zankou_UltraSkill",None),("E","Zankou_Skill1",None),("LeftMouseButton",magic[0],None),
        *[("LeftMouseButton",name,at) for name,at in zip(magic[1:],[.46,.94,1.22])],("Q","Zankou_UltraSkill_Magic",None)]
 
+if FIRST_CUT:
+    route=route[:1]
+
 class Record:
     def __init__(self):
         self.phase="start"
@@ -32,6 +36,8 @@ class Record:
         self.hit_actions=set()
         self.limit=time.monotonic()+240
         self.last=None
+        self.readbacks=[]
+        self.render_frames={}
 
     def tick(self,dt):
         try:
@@ -41,12 +47,28 @@ class Record:
             self.close()
 
     def close(self):
+        for _,ticket in self.readbacks:ticket.release()
+        self.readbacks.clear()
+        if FIRST_CUT:
+            (OUT/"render.tsv").write_text("sample\tdraw\n"+"\n".join(f"{i}\t{frame}" for i,frame in sorted(self.render_frames.items())),encoding="utf-8")
         (OUT/"times.txt").write_text("\n".join(str(v) for v in self.times))
         (OUT/"combat.tsv").write_text("time\taction\thealth\n"+"\n".join(self.samples),encoding="utf-8")
         self.phase="quit"
         if levels.is_in_play_in_editor(): levels.editor_request_end_play()
 
     def step(self):
+        for entry in list(self.readbacks):
+            idx,ticket=entry
+            result=ticket.read_result()
+            if result.status in (u.GGYGOViewportReadbackStatus.FAILED,u.GGYGOViewportReadbackStatus.CANCELLED):
+                self.readbacks.remove(entry);ticket.release()
+                raise RuntimeError(str(result.error))
+            if result.status==u.GGYGOViewportReadbackStatus.COMPLETE:
+                self.render_frames[idx]=int(result.render_callback_frame)
+                self.readbacks.remove(entry);ticket.release()
+        if self.phase=="drain":
+            if not self.readbacks:self.close()
+            return
         if self.phase=="quit":
             if not levels.is_in_play_in_editor():
                 u.unregister_slate_post_tick_callback(self.handle)
@@ -78,7 +100,10 @@ class Record:
             spawner=u.get_default_object(u.GameplayStatics.static_class())
             self.camera=spawner.call_method("BeginDeferredActorSpawnFromClass",args=(world,u.CameraActor.static_class(),u.Transform()))
             spawner.call_method("FinishSpawningActor",args=(self.camera,u.Transform()))
-            self.camera.camera_component.set_field_of_view(62)
+            self.camera.camera_component.set_field_of_view(67 if FIRST_CUT else 62)
+            if FIRST_CUT:
+                origin=pawn.get_actor_location()
+                target.set_actor_location(u.Vector(origin.x+132,origin.y,target.get_actor_location().z),False,False)
             self.pc.set_view_target_with_blend(self.camera,0)
             self.anim=pawn.mesh.get_anim_instance()
             self.health=u.GGYGOHealthComponent.find_health_component(target)
@@ -88,7 +113,7 @@ class Record:
             if not self.subject_bones: raise RuntimeError("录制相机无法找到角色姿态骨骼")
             self.montages={name:u.load_asset(ROOT+"/Animation/Montages/"+name) for _,name,_ in route}
             self.pc.set_control_rotation(u.Rotator(pitch=-12,yaw=0,roll=0))
-            u.SystemLibrary.execute_console_command(world,"r.MotionBlurQuality 0",self.pc)
+            if not FIRST_CUT:u.SystemLibrary.execute_console_command(world,"r.MotionBlurQuality 0",self.pc)
             self.phase="ready"
             self.next_at=now+.75
         frame=u.SystemLibrary.get_frame_count()
@@ -107,10 +132,16 @@ class Record:
         distance=max(required,getattr(self,"last_distance",required)-12)
         self.last_distance=distance
         eye=focus+u.Vector(-.45,-.86,.29)*distance
+        if FIRST_CUT:
+            # 原版练习场的背后偏右机位。水平视角与取景按起刀前的角色高度对齐。
+            focus=u.Vector(left.x+46,left.y+7,left.z+12)
+            eye=focus+u.Vector(-595,190,115)
         self.camera.set_actor_location_and_rotation(eye,u.MathLibrary.find_look_at_rotation(eye,focus),False,False)
         if not self.times or now-self.times[-1]>.028:
             path=OUT/f"frame_{len(self.times):05d}.png"
-            u.SystemLibrary.execute_console_command(world,"Shot -nosuffix filename="+path.as_posix(),self.pc)
+            if FIRST_CUT:
+                self.readbacks.append((len(self.times),u.GGYGOViewportReadbackLibrary.begin_game_viewport_readback_to_file(world,str(path),0)))
+            else:u.SystemLibrary.execute_console_command(world,"Shot -nosuffix filename="+path.as_posix(),self.pc)
             self.times.append(now)
             montage=self.anim.get_current_active_montage()
             hp=self.health.get_health()
@@ -127,7 +158,8 @@ class Record:
                 missing={name for _,name,_ in route}-self.hit_actions
                 if missing: raise RuntimeError("缺少实际扣血的招式 "+str(sorted(missing)))
                 u.log(f"ZANKOU_RECORD_COMPLETE stages={len(route)} hp={self.hp0}->{self.health.get_health()} directory={OUT.as_posix()} frames={len(self.times)}")
-                self.close()
+                if FIRST_CUT:self.phase="drain"
+                else:self.close()
             return
         if self.phase=="waiting":
             if self.anim.montage_is_playing(self.expected):
@@ -142,7 +174,7 @@ class Record:
         if self.index==len(route):
             if not self.anim.montage_is_playing(self.last):
                 self.phase="tail"
-                self.next_at=now+.4
+                self.next_at=now+(1.35 if FIRST_CUT else .4)
             return
         key,name,pos=route[self.index]
         if now<self.next_at or self.pressed: return

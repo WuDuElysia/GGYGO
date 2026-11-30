@@ -234,6 +234,10 @@ def main():
     missing=set()
     for file in sorted(directory.glob("*.json")):
 
+        if file.stem=="Zankou_Melee_001":
+            from build_first_cut import main as build_first_cut
+            build_first_cut()
+            continue
         montage=asset(MONTAGES+file.stem)
         objs=[x for x in json.loads(file.read_bytes())["objects"] if x]
         by={x["Name"]:x for x in objs}
