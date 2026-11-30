@@ -6,7 +6,7 @@ import unreal as ue
 from zzz_fx_material_ue import configure_native_custom
 
 
-PRISM_VERSION = 'source-filament-4'
+PRISM_VERSION = 'uppercut-edge-5'
 
 
 # 同一套 UV 跟随实际挥刀曲面。分色由笔触控制，延迟外弦由粒子寿命控制。
@@ -94,6 +94,17 @@ if (Tier < 3.5)
          + thread*ice*lerp(float3(1,1,1),edgeColor,.48);
     float3 brightEdge = max(thread*ice*edgeColor-.45,0);
     rgb += head*brightEdge*(.24+.76*vein) + inside*facet*vein*float3(.08,.19,.66);
+    if (Tier > .5 && Tier < 1.5)
+    {
+        // 上挑的旧轨迹先透出背景。最外沿留下原刃纹决定明暗的窄亮线。
+        float edgeInk = .57 + .43 * max(ridge,vein);
+        float fineEdge = 1-smoothstep(.016,.038+aa,abs(crest));
+        float fill = smoothstep(.40,.91,fade);
+        float remaining = max(fill,hotArc);
+        opacity *= lerp(.24,1.0,remaining);
+        rgb *= lerp(.34,1.0,remaining);
+        rgb += fineEdge * edgeInk * lerp(float3(.30,.66,1.9),float3(4.4,5.8,8.8),fade);
+    }
     // 亮弦两端收成一点，蓝晕在几何边缘前消失。长弧的端面不会留下平切白块。
     float along = min(smoothstep(0,.105,u),1-smoothstep(.855,1,u));
     float halfSpan = lerp(.022,1.0,sqrt(along));
@@ -124,7 +135,7 @@ def build_prism_materials(directory):
     material_name = 'M_Pyrios_PrismInlay'
     path = directory + '/' + material_name
     master = ue.load_asset(path) if editor.does_asset_exist(path) else None
-    if master and editor.get_metadata_tag(master, 'Pyrios.PrismArt') == 'reference-filament-3':
+    if master and editor.get_metadata_tag(master, 'Pyrios.PrismArt') in ('reference-filament-3', 'source-filament-4'):
         node = edit.get_material_property_input_node(master, ue.MaterialProperty.MP_EMISSIVE_COLOR)
         if not isinstance(node, ue.MaterialExpressionCustom) or node.get_editor_property('description') != '刃面镶纹和分段掠光':
             raise RuntimeError('普攻刀刃着色输入与原版本不符')

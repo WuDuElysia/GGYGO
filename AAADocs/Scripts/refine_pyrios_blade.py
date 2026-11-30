@@ -14,7 +14,7 @@ from pyrios_normal03_finisher import refine_normal03
 from pyrios_multicut_marks import SCARS, VERSION as CUT_VERSION, add_cut_light, add_opening_marks, extend_space_cuts, refraction_material, scar_material
 from pyrios_prism_material import build_prism_materials
 from zzz_fx_material_ue import configure_native_custom
-from zzz_fx_niagara_ue import NiagaraBuilder, TYPES, EMPTY_EMITTER
+from zzz_fx_niagara_ue import NiagaraBuilder, TYPES, EMPTY_EMITTER, NS
 
 EDITOR = ue.EditorAssetLibrary
 LIB = ue.GGYGONiagaraCompileLibrary
@@ -26,7 +26,9 @@ STAMP = 'Pyrios.EmberglowBrush'
 VERSION = 'live-v1'
 SYSTEM_VERSION = 'weapon-filament-v6'
 FINISHER_BLADE = 'Pyrios_FinalSweep'
-UPPERCUT_TRAIL_LIFETIME = '0.050'
+UPPERCUT_TRAIL_LIFETIME = '0.155'
+UPPERCUT_FIRST_SAMPLE = .115
+UPPERCUT_COLOR = 'float4(1,1,1,1-.55*saturate((Particles.NormalizedAge-.08)/.67)-.45*saturate((Particles.NormalizedAge-.65)/.35))'
 SYSTEMS = (
     ('NS_Pyrios_Normal01_MainComposition_2a7c90937cab', 0.23),
     ('NS_Pyrios_Normal02_MainComposition_d7bd1888f9a7', 0.245),
@@ -109,12 +111,32 @@ def assign(script, *, emitter=EMITTER, **rows):
     return dict(kind='Assignments',emitterName=emitter,scriptName=script,
                 assignments=[dict(**target(name,kind),hlslExpression=value) for name,(kind,value) in rows.items()])
 
-def blade_section():
-    # X 从刀根到刀尖，Y 在扫掠面法向上。纹理 V 在正反面回走，外沿纹理咬合。
-    # 把光量集中在刀锋外三分之一。V=.77 的白色亮脊准确压在刀尖，刃外是柔和的蓝晕。
+def blade_section(uppercut=False, refraction=False):
+    # V=.77 压在蒙皮刀尖。二段向刀根铺开刃腹，刀尖以外只给柔边留很窄的余量。
     profile = [(0,0),(.18,-.012),(.52,-.029),(.77,-.013),(1,0),
                (.77,.019),(.52,.047),(.18,.018)]
-    return [dict(Position=dict(X=.5+(v-.77)*.48,Y=y),TextureV=v) for v,y in profile]
+    inner_span, outer_span = (1.16, .28) if uppercut else (.48, .48)
+    vertices = []
+    for v, depth in profile:
+        span = inner_span if v < .77 else outer_span
+        x = .5 + (v-.77)*span
+        if refraction:
+            x = .5 + (x-.5)*(1.04 if uppercut else 1.34)
+            depth *= 1.55
+        vertices.append(dict(Position=dict(X=x, Y=depth), TextureV=v))
+    return vertices
+
+
+def configure_blade_geometry(system, emitter, index, uppercut, refraction=False):
+    # UE 先按当前编辑条件校验输入。先启用自定义截面与细分，再设置对应参数。
+    mode = dict(Shape='Custom')
+    props = dict(CustomVertices=blade_section(uppercut, refraction))
+    if uppercut:
+        mode['TessellationMode'] = 'Custom'
+        props.update(bUseConstantFactor=True, TessellationFactor=8)
+    for change in (mode, props):
+        result = LIB.authoring_set_renderer_data(system, emitter, index, json.dumps(change))
+        require(result.succeeded, result.error)
 
 
 def weapon_frame():
@@ -175,7 +197,8 @@ float phase = Emitter.Age;
     num=NiagaraBuilder.num
     lifetime = '0.18' if combo_finisher else UPPERCUT_TRAIL_LIFETIME
     # 第二刀绕身蓄势结束时才记录剑锋，第三段另有自己的收刀窗口。
-    first_sample = .40 if combo_finisher else .134
+    first_sample = .40 if combo_finisher else UPPERCUT_FIRST_SAMPLE
+    color = 'float4(1,1,1,pow(saturate(1.0-Particles.NormalizedAge),1.15))' if combo_finisher else UPPERCUT_COLOR
     work=[module(eu,'/Niagara/Modules/Emitter/EmitterState',emitter=emitter,**{
         'Life Cycle Mode':NiagaraBuilder.enum('/Niagara/Enums/ENiagaraEmitterLifeCycleMode.ENiagaraEmitterLifeCycleMode','NewEnumerator1','Self'),
         'Loop Behavior':NiagaraBuilder.enum('/Niagara/Enums/ENiagara_EmitterStateOptions.ENiagara_EmitterStateOptions','NewEnumerator1','Once'),
@@ -187,18 +210,17 @@ float phase = Emitter.Age;
              hlslBodyTemplate=body),
         assign(ps,emitter=emitter,Alive=('Bool','Particles.Alive && Particles.BladeHasSample')),
         module(pu,'/Niagara/Modules/Update/Lifetime/ParticleState',emitter=emitter),
-        assign(pu,emitter=emitter,Color=('LinearColor','float4(1,1,1,pow(saturate(1.0-Particles.NormalizedAge),1.15))'))]
+        assign(pu,emitter=emitter,Color=('LinearColor',color))]
     res=tool('GGYGOEditor.GGYGONiagaraCompileLibrary.ApplyAuthoringStackBatch',system=ref(system),workItems=work)
     require(res.get('bApplied'),res.get('error','刀光栈制作失败'))
     renderer = LIB.authoring_add_renderer(system, emitter, ue.load_class(None, '/Script/Niagara.NiagaraRibbonRendererProperties'))
     require(renderer.succeeded, renderer.error)
     index = renderer.renderer_index
-    shape = LIB.authoring_set_renderer_data(system, emitter, index, json.dumps({'Shape':'Custom'}))
-    require(shape.succeeded, shape.error)
+    configure_blade_geometry(system, emitter, index, uppercut=not combo_finisher)
     binding = NiagaraBuilder.attribute_binding
     props = dict(Material=mat.get_path_name(), FacingMode='CustomSideVector', Shape='Custom',
-                 CustomVertices=blade_section(), bCustomShapeClosed=True,
-                 MaxNumRibbons=6 if combo_finisher else 1, bUseGPUInit=False, TessellationMode='Automatic',
+                 bCustomShapeClosed=True,
+                 MaxNumRibbons=6 if combo_finisher else 1, bUseGPUInit=False,
                  PositionBinding=binding('Particles.Position'), RibbonWidthBinding=binding('Particles.RibbonWidth'),
                  RibbonFacingBinding=binding('Particles.RibbonFacing'))
     result = LIB.authoring_set_renderer_data(system, emitter, index, json.dumps(props))
@@ -270,17 +292,14 @@ def add_refraction_shell(system, emitter, field):
         def configure(index,values):
             result=LIB.authoring_set_renderer_data(system,emitter,index,json.dumps(values))
             require(result.succeeded,result.error)
-        profile=blade_section()
-        configure(renderer.renderer_index,dict(CustomVertices=profile))
+        uppercut = emitter == EMITTER and system.get_name() == SYSTEMS[1][0]
+        configure_blade_geometry(system, emitter, renderer.renderer_index, uppercut)
         wave=LIB.authoring_add_renderer(system,emitter,ue.load_class(None,'/Script/Niagara.NiagaraRibbonRendererProperties'))
         require(wave.succeeded,wave.error)
         index=wave.renderer_index
-        configure(index,dict(Shape='Custom'))
-        for vertex in profile:
-            vertex['Position']['Y'] *= 1.55
-            vertex['Position']['X'] = .5 + (vertex['Position']['X']-.5)*1.34
+        configure_blade_geometry(system, emitter, index, uppercut, refraction=True)
         bind=NiagaraBuilder.attribute_binding
-        configure(index,dict(Shape='Custom',CustomVertices=profile,bCustomShapeClosed=True,Material=field.get_path_name(),
+        configure(index,dict(bCustomShapeClosed=True,Material=field.get_path_name(),
                 FacingMode='CustomSideVector',MaxNumRibbons=6 if emitter==FINISHER_BLADE else 1,bUseGPUInit=False,
                 PositionBinding=bind('Particles.Position'),RibbonWidthBinding=bind('Particles.RibbonWidth'),
                 RibbonFacingBinding=bind('Particles.RibbonFacing'),ColorBinding=bind('Particles.Color'),SortOrderHint=-1))
@@ -302,12 +321,11 @@ def bind_animated_shape(system, emitter, work, indices, bindings):
 
 def apply_blade_volume(system, emitter, field):
     installed = add_refraction_shell(system,emitter,field)
-    if emitter == EMITTER and system.get_name() == SYSTEMS[1][0]:
-        # 只在运动中的剑锋旁留光，举剑停住后让历史采样自然消散。
-        script = dict(system=ref(system), emitterName=emitter, scriptName='ParticleSpawnScript')
-        installed = update_slash_inputs(tool, script, {'Particles.Lifetime': UPPERCUT_TRAIL_LIFETIME}) or installed
+    uppercut = emitter == EMITTER and system.get_name() == SYSTEMS[1][0]
     tag = 'Pyrios.BladeTrailTaper'
-    if EDITOR.get_metadata_tag(system,tag)=='tip-anchored-1':
+    version = 'uppercut-full-edge-2' if uppercut else 'tip-anchored-1'
+    previous = EDITOR.get_metadata_tag(system,tag)
+    if previous == version:
         return installed
     blade_indices, field_indices = [], []
     for entry in LIB.authoring_get_renderer_identities(system,emitter).renderers:
@@ -324,16 +342,33 @@ def apply_blade_volume(system, emitter, field):
     require(len(blade_indices)==len(field_indices)==1,'武器刀面和折射应各有一个闭合 Ribbon：'+system.get_name())
     # 新采样保留全刃，旧采样的刀根向该帧刀尖收拢。原始中心与宽度仍供外弦和闪点读取。
     center = 'Particles.Position - Particles.RibbonFacing * (.5*(Particles.RibbonWidth-Particles.TrailWidth))'
+    retract = 'saturate((Particles.NormalizedAge-.42)/.58)' if uppercut else 'saturate((Particles.NormalizedAge-.075)/.795)'
+    narrowing = '.60' if uppercut else '.95'
+    width = (f'Particles.RibbonWidth * (1.0 - {narrowing}*Particles.TrailRetraction*'
+             'Particles.TrailRetraction*(3.0-2.0*Particles.TrailRetraction))')
+    if uppercut and previous in ('tip-anchored-1', 'uppercut-full-edge-1'):
+        # 就地更新已有武器采样，保留共享折射绑定及同一条 Ribbon 的身份。
+        script = dict(system=ref(system), emitterName=emitter)
+        update_slash_inputs(tool, dict(script, scriptName='ParticleSpawnScript'), {'Particles.Lifetime': UPPERCUT_TRAIL_LIFETIME})
+        update_slash_inputs(tool, dict(script, scriptName='ParticleUpdateScript'), {
+            'Particles.TrailRetraction': retract, 'Particles.TrailWidth': width, 'Particles.Color': UPPERCUT_COLOR})
+        tool(NS + 'SetStackInputData',
+             stackInputRef=dict(script, scriptName='EmitterUpdateScript',moduleName='SpawnPerFrame', inputNameStack=['Spawn Count']),
+             inputData=NiagaraBuilder.hlsl(f'Emitter.Age >= {UPPERCUT_FIRST_SAMPLE} ? 1 : 0'))
+        for index in blade_indices + field_indices:
+            configure_blade_geometry(system, emitter, index, uppercut=True, refraction=index in field_indices)
+        EDITOR.set_metadata_tag(system,tag,version)
+        return True
     work = [assign('ParticleSpawnScript',emitter=emitter,
                    TrailCenter=('Position','Particles.Position'),TrailWidth=('Float','Particles.RibbonWidth')),
             assign('ParticleUpdateScript',emitter=emitter,
-                   TrailRetraction=('Float','saturate((Particles.NormalizedAge-.075)/.795)')),
+                   TrailRetraction=('Float',retract)),
             assign('ParticleUpdateScript',emitter=emitter,
-                   TrailWidth=('Float','Particles.RibbonWidth * (1.0 - .95*Particles.TrailRetraction*Particles.TrailRetraction*(3.0-2.0*Particles.TrailRetraction))')),
+                   TrailWidth=('Float',width)),
             assign('ParticleUpdateScript',emitter=emitter,
                    TrailCenter=('Position',center))]
     bind_animated_shape(system,emitter,work,blade_indices+field_indices,dict(PositionBinding='TrailCenter', RibbonWidthBinding='TrailWidth'))
-    EDITOR.set_metadata_tag(system,tag,'tip-anchored-1')
+    EDITOR.set_metadata_tag(system,tag,version)
     return True
 
 

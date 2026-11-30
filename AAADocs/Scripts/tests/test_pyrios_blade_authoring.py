@@ -115,6 +115,15 @@ class RendererQueryTest(unittest.TestCase):
             lib.authoring_get_system_summary.return_value = SimpleNamespace(succeeded=True, emitters=[])
             self.assertFalse(blade.style_existing(system, None, True))
 
+    def test_uppercut_profile_reaches_toward_grip_and_keeps_crest_at_tip(self):
+        for refraction in (False, True):
+            with self.subTest(refraction=refraction):
+                section = blade.blade_section(uppercut=True, refraction=refraction)
+                # Ribbon 的中心是剑身中点，正面和背面的 .77 亮线都应落在刀尖。
+                self.assertLess(min(v['Position']['X'] for v in section), 0)
+                crest = [v['Position']['X'] for v in section if v['TextureV'] == .77]
+                self.assertEqual(crest, [.5, .5])
+
     def test_uppercut_keeps_required_field_when_hiding_outer_arc(self):
         system = Mock()
         name = 'NS_Pyrios_Normal02_MainComposition_d7bd1888f9a7'
