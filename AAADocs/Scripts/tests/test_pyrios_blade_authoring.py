@@ -115,6 +115,24 @@ class RendererQueryTest(unittest.TestCase):
             lib.authoring_get_system_summary.return_value = SimpleNamespace(succeeded=True, emitters=[])
             self.assertFalse(blade.style_existing(system, None, True))
 
+    def test_uppercut_keeps_required_field_when_hiding_outer_arc(self):
+        system = Mock()
+        name = 'NS_Pyrios_Normal02_MainComposition_d7bd1888f9a7'
+        system.get_name.return_value = name
+        for emitter in slashes.SOURCE_SURFACES[name]:
+            self.assertFalse(slashes.show_slash_surface(name, emitter), emitter)
+
+        field, = slashes.SOURCE_FIELDS[name]
+        renderer = SimpleNamespace(renderer_class='GGYGOSignedFieldMeshRendererProperties', renderer_index=0)
+        with patch.object(blade, 'LIB') as lib:
+            lib.authoring_get_system_summary.return_value = SimpleNamespace(
+                succeeded=True, emitters=[SimpleNamespace(emitter_name=field)])
+            lib.authoring_get_renderer_identities.return_value = SimpleNamespace(succeeded=True, renderers=[renderer])
+            lib.authoring_get_renderer_data.return_value = SimpleNamespace(
+                succeeded=True, property_values='{"bIsEnabled": false}')
+            self.assertTrue(blade.style_existing(system, None, True))
+            lib.authoring_set_renderer_data.assert_called_once_with(system, field, 0, '{"bIsEnabled": true}')
+
     def test_size_lookup_preserves_mesh_validation_without_property_export(self):
         system = Mock()
         system.get_name.return_value = 'NS_Pyrios_Normal01_MainComposition_2a7c90937cab'

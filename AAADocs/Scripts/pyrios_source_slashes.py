@@ -584,9 +584,9 @@ def show_slash_surface(system_name, emitter):
     # 空间斩起手只读三道世界空间切口。保留投影、折射和光源，避免再叠一圈旋转刀面。
     if system_name.startswith('NS_Pyrios_Normal03_') and emitter[:3] in SPACE_SWINGS:
         return False
-    # 纵向弧由刃缘、纹理和泛光显形，宽烟底在连续运动中会填满弧心。
+    # 上挑只画由武器骨驱动的剑锋。预制旋转刀面会在剑锋之外再画出一圈。
     if system_name.startswith('NS_Pyrios_Normal02_'):
-        return not emitter.endswith(('Smoke_trail', 'Smoke_Head'))
+        return False
     if system_name.startswith('NS_Pyrios_Normal03_') and emitter.startswith('M14_'):
         return not emitter.endswith(('Smoke_trail_UEFX', 'Smoke_Head_UEFX'))
     return True

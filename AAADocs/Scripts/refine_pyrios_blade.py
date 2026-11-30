@@ -141,7 +141,7 @@ float3 Axis=EndPoint-A; float Width=length(Axis);
 """
     return di, body
 
-def add_live_blade(system, mat, end, accents=None, combo_finisher=False):
+def add_live_blade(system, mat, end, combo_finisher=False):
     emitter = FINISHER_BLADE if combo_finisher else EMITTER
     made=LIB.authoring_add_emitter(system,ue.load_asset(EMPTY_EMITTER),emitter)
     require(made.succeeded,made.error)
@@ -173,11 +173,9 @@ float phase = Emitter.Age;
         outputs.append(target('BladeStroke','ID'))
     ps,pu,eu='ParticleSpawnScript','ParticleUpdateScript','EmitterUpdateScript'
     num=NiagaraBuilder.num
-    lifetime = '0.18' if combo_finisher else '0.107'
-    if accents:
-        lifetime = UPPERCUT_TRAIL_LIFETIME
-    # 第二次挥刀先绕到角色另一侧蓄势。只在正式上挑时生成轨迹采样。
-    first_sample = .134 if accents else (.40 if combo_finisher else .060)
+    lifetime = '0.18' if combo_finisher else UPPERCUT_TRAIL_LIFETIME
+    # 第二刀绕身蓄势结束时才记录剑锋，第三段另有自己的收刀窗口。
+    first_sample = .40 if combo_finisher else .134
     work=[module(eu,'/Niagara/Modules/Emitter/EmitterState',emitter=emitter,**{
         'Life Cycle Mode':NiagaraBuilder.enum('/Niagara/Enums/ENiagaraEmitterLifeCycleMode.ENiagaraEmitterLifeCycleMode','NewEnumerator1','Self'),
         'Loop Behavior':NiagaraBuilder.enum('/Niagara/Enums/ENiagara_EmitterStateOptions.ENiagara_EmitterStateOptions','NewEnumerator1','Once'),
@@ -190,46 +188,24 @@ float phase = Emitter.Age;
         assign(ps,emitter=emitter,Alive=('Bool','Particles.Alive && Particles.BladeHasSample')),
         module(pu,'/Niagara/Modules/Update/Lifetime/ParticleState',emitter=emitter),
         assign(pu,emitter=emitter,Color=('LinearColor','float4(1,1,1,pow(saturate(1.0-Particles.NormalizedAge),1.15))'))]
-    if accents:
-        # 同一次挥刀的历史采样沿刀尖方向略微外展。出生帧先给渲染器有效坐标。
-        echo_position = 'Particles.Position - Particles.RibbonFacing * Particles.RibbonWidth * '
-        for script, expansion in [(ps, '0.35'), (pu, '(0.35 + 0.18 * saturate((Particles.NormalizedAge - 0.05) / 0.8))')]:
-            work.append(assign(script, emitter=emitter, PrismEchoPosition=('Position',echo_position+expansion),
-                               PrismEchoWidth=('Float','Particles.RibbonWidth * 0.115')))
-        # 只选挥刀约 0.19 秒时的一个轨迹采样，让折光留在对应的外刃上。
-        work.append(assign(ps,emitter=emitter, PrismFlareTag=('Int','Emitter.Age >= 0.19 && (Emitter.Age - Engine.DeltaTime) < 0.19 ? 1 : 0'),
-                           PrismFlarePosition=('Position','Particles.Position - Particles.RibbonFacing * Particles.RibbonWidth * 0.31'),
-                           PrismFlareSize=('Vector2','float2(75,75)')))
     res=tool('GGYGOEditor.GGYGONiagaraCompileLibrary.ApplyAuthoringStackBatch',system=ref(system),workItems=work)
     require(res.get('bApplied'),res.get('error','刀光栈制作失败'))
-    def add_blade_renderer(surface, position, width, solid):
-        renderer = LIB.authoring_add_renderer(system, emitter, ue.load_class(None, '/Script/Niagara.NiagaraRibbonRendererProperties'))
-        require(renderer.succeeded, renderer.error)
-        binding = NiagaraBuilder.attribute_binding
-        props = dict(Material=surface.get_path_name(), FacingMode='CustomSideVector', Shape='Plane',
-                     MaxNumRibbons=6 if combo_finisher else 1, bUseGPUInit=False, TessellationMode='Automatic',
-                     PositionBinding=binding(position), RibbonWidthBinding=binding(width),
-                     RibbonFacingBinding=binding('Particles.RibbonFacing'))
-        if solid:
-            enabled = LIB.authoring_set_renderer_data(system, emitter, renderer.renderer_index, json.dumps({'Shape':'Custom'}))
-            require(enabled.succeeded, enabled.error)
-            props.update(Shape='Custom', CustomVertices=blade_section(), bCustomShapeClosed=True)
-        result = LIB.authoring_set_renderer_data(system, emitter, renderer.renderer_index, json.dumps(props))
-        require(result.succeeded, result.error)
-        link = LIB.configure_ribbon_unique_id(system, emitter, renderer.renderer_index, 'Particles.BladeStroke' if combo_finisher else '')
-        require(link.applied, link.error)
+    renderer = LIB.authoring_add_renderer(system, emitter, ue.load_class(None, '/Script/Niagara.NiagaraRibbonRendererProperties'))
+    require(renderer.succeeded, renderer.error)
+    index = renderer.renderer_index
+    shape = LIB.authoring_set_renderer_data(system, emitter, index, json.dumps({'Shape':'Custom'}))
+    require(shape.succeeded, shape.error)
+    binding = NiagaraBuilder.attribute_binding
+    props = dict(Material=mat.get_path_name(), FacingMode='CustomSideVector', Shape='Custom',
+                 CustomVertices=blade_section(), bCustomShapeClosed=True,
+                 MaxNumRibbons=6 if combo_finisher else 1, bUseGPUInit=False, TessellationMode='Automatic',
+                 PositionBinding=binding('Particles.Position'), RibbonWidthBinding=binding('Particles.RibbonWidth'),
+                 RibbonFacingBinding=binding('Particles.RibbonFacing'))
+    result = LIB.authoring_set_renderer_data(system, emitter, index, json.dumps(props))
+    require(result.succeeded, result.error)
+    link = LIB.configure_ribbon_unique_id(system, emitter, index, 'Particles.BladeStroke' if combo_finisher else '')
+    require(link.applied, link.error)
 
-    add_blade_renderer(mat, 'Particles.Position', 'Particles.RibbonWidth', True)
-    if accents:
-        add_blade_renderer(accents['Echo'], 'Particles.PrismEchoPosition', 'Particles.PrismEchoWidth', False)
-        sprite = LIB.authoring_add_renderer(system, emitter, ue.load_class(None, '/Script/Niagara.NiagaraSpriteRendererProperties'))
-        require(sprite.succeeded, sprite.error)
-        binding = NiagaraBuilder.attribute_binding
-        props = dict(Material=accents['Flare'].get_path_name(), PositionBinding=binding('Particles.PrismFlarePosition'),
-                     SpriteSizeBinding=binding('Particles.PrismFlareSize'), RendererVisibility=1,
-                     RendererVisibilityTagBinding=binding('Particles.PrismFlareTag'))
-        result = LIB.authoring_set_renderer_data(system, emitter, sprite.renderer_index, json.dumps(props))
-        require(result.succeeded, result.error)
 
 def system_emitters(system):
     summary = LIB.authoring_get_system_summary(system)
@@ -240,9 +216,10 @@ def system_emitters(system):
 
 def style_existing(system, mat, live):
     changed=False
+    uppercut = live and system.get_name() == SYSTEMS[1][0]
     for em in system_emitters(system):
         name=em.emitter_name
-        if name in (EMITTER, FINISHER_BLADE, SCARS) or name in SOURCE_SURFACES.get(system.get_name(), {}):
+        if (name == EMITTER and not uppercut) or name in (FINISHER_BLADE, SCARS) or name in SOURCE_SURFACES.get(system.get_name(), {}):
             continue
         # 固定的可见刀弧由活刃带替代。签名场仍由原动作场配置验证并消费。
         suppress=live and (name.startswith('M00_root_Trail_rot_') or name in SECONDARY_CUT or name in AIRBORNE_SMOKE)
@@ -255,7 +232,12 @@ def style_existing(system, mat, live):
                 raise RuntimeError(f'{system.get_path_name()} / {name}[{renderer.renderer_index}] 读取渲染器失败：{data.error}')
             old = json.loads(data.property_values)
             update={}
-            if live and 'SignedField' in renderer.renderer_class:
+            if name == EMITTER:
+                # 旧二段资产还带有偏离剑尖的外弦和闪片。实际刀带及其同轨折射继续使用。
+                material = (old.get('Material') or {}).get('refPath', '').rsplit('.', 1)[-1]
+                if material in ('MI_Pyrios_Prism_Echo', 'MI_Pyrios_Prism_Flare') and old.get('bIsEnabled', True):
+                    update = {'bIsEnabled': False}
+            elif live and 'SignedField' in renderer.renderer_class:
                 if name == 'M00_root_Trail_rot_Main_Distor' and old.get('bIsEnabled') is False:
                     update = {'bIsEnabled': True}
             elif suppress:
@@ -321,7 +303,7 @@ def bind_animated_shape(system, emitter, work, indices, bindings):
 def apply_blade_volume(system, emitter, field):
     installed = add_refraction_shell(system,emitter,field)
     if emitter == EMITTER and system.get_name() == SYSTEMS[1][0]:
-        # 只在正在运动的剑锋旁留光，举剑停住后由外弧独自收笔。
+        # 只在运动中的剑锋旁留光，举剑停住后让历史采样自然消散。
         script = dict(system=ref(system), emitterName=emitter, scriptName='ParticleSpawnScript')
         installed = update_slash_inputs(tool, script, {'Particles.Lifetime': UPPERCUT_TRAIL_LIFETIME}) or installed
     tag = 'Pyrios.BladeTrailTaper'
@@ -433,13 +415,14 @@ def build():
             if installed or styled:
                 finish(system)
             continue
-        # 第二刀的原弧面垂直挑起，剑身拖尾只负责近刃运动。
+        # 第二刀所有可见刀纹来自同一条武器骨采样带。
         restored = restore_source_surfaces(system)
         restored = apply_combo_profile(system,tool,assign) or restored
         restored = align_followup_swings(system,tool,assign) or restored
         restored = fit_blade_meshes(system) or restored
         if EDITOR.get_metadata_tag(system,STAMP)==SYSTEM_VERSION:
-            if apply_blade_volume(system,EMITTER,field) or restored:
+            styled = style_existing(system, variants[style], True)
+            if apply_blade_volume(system,EMITTER,field) or styled or restored:
                 finish(system)
             continue
         existing = [entry.emitter_name for entry in system_emitters(system)]
@@ -448,7 +431,7 @@ def build():
             tool('NiagaraToolsets.NiagaraToolset_System.RemoveEmitter',emitterRef={'system':ref(system),'emitterName':EMITTER})
         EDITOR.set_metadata_tag(system,'Pyrios.BladeVolume','')
         EDITOR.set_metadata_tag(system,'Pyrios.BladeTrailTaper','')
-        add_live_blade(system, variants[style], end, variants if style == 'Crescent' else None)
+        add_live_blade(system, variants[style], end)
         style_existing(system, variants[style], True)
         apply_blade_volume(system,EMITTER,field)
         finish(system)
