@@ -8,7 +8,7 @@
 
 ### 落斩裂纹与整套特效核对
 
-第三段砸地的表面裂痕使用原包 `03_15_Decal` 的 `Eff_Crack_198_MSH_01` 及配套法线、遮罩，拖痕使用 `Eff_Crack_156`。发亮的地面电纹来自 `03_16_Boom/floor_Lightning` 的 `Eff_Crack_208`。按本次亮度要求，在这个 Niagara 绘制槽将原线性 RGB 乘以 16，沿用原 alpha、遮罩、噪声和 0.6 秒寿命。这个倍率是 UE 的表现调整。将该层单独关闭后，离开落点向外延伸的亮纹也消失。实机修正版的裂纹更亮，但分布仍比原片偏环形。[触地对时的原片、修改前与修改后](../../Saved/Codex/PyriosComboSourceCurves/LandingCrack/落斩裂纹慢放.mp4) · [三个落地阶段](../../Saved/Codex/PyriosComboSourceCurves/LandingCrack/落斩三帧.jpg)
+第三段砸地的表面裂痕使用原包的 `Eff_Crack_198_MSH_01` 及配套法线和遮罩，拖痕使用 `Eff_Crack_156`。发亮的电纹沿用 `03_16_Boom/floor_Lightning` 的 `Eff_Crack_208`、原透明度、溶解与 0.6 秒寿命。在 UE 绘制槽分别调整红、绿、蓝通道，保留撞击时的白芯和消退时的蓝边。外侧辉光来自同一 Prefab 的 `Glow_Decal_Big`。原 Shader 将 `_MultiplyParticleColor` 声明为 HDR Color，原投影转换直接使用了序列化数值。该实例现采用其它原包粒子材质使用的 HDR 底色换算，并单独调整 UE 发光强度。换算和强度属于 UE 校色。同机位仅在测试实例换成深色地板后，外圈蓝色更明显。与原片相比，UE 辉光仍铺得偏宽，裂纹分布更接近环形。[同一特效在两种地面上的实拍](../../Saved/Codex/PyriosComboSourceCurves/LandingColor/落斩地面底色对照.jpg) 修正后在单机 D3D12 测试关实打三连，三次命中将靶血量由 1000 降至 940，收招后特效释放，连续实拍 555 帧。[本轮实打日志](../../Saved/Codex/PyriosComboSourceCurves/LandingColor/play.log) · [触地对时的原片与两版实机](../../Saved/Codex/PyriosComboSourceCurves/LandingColor/落斩颜色慢放.mp4) · [触地和消退的三帧对照](../../Saved/Codex/PyriosComboSourceCurves/LandingColor/落斩颜色对照.jpg)
 
 本轮核过角色、GA、动作和 Cue 等 144 个相关包的直接引用，在 UE 中检查 22 个 Niagara 系统（含 Rush、前后闪避候选）、431 个绘制槽和 240 份转换材质。19 个直接引用的系统均在核对范围，五个命中 Cue 未引用替代粒子。另按原 Prefab 核对九处投影贴花及前后闪避候选的七个绘制层。后闪烟材质中 `Eff_Noise_005` 是源文件保存的溶解纹理，原材质的 `_UseDissolveTex=0`，对应变体未启用该采样。三连、特殊技、强化特殊技在测试关分别打出 3、3、5 次命中，正常收招、释放特效。普攻保留 555 帧连续实拍。[UE 资源核对与打靶日志](../../Saved/Codex/PyriosComboSourceCurves/LandingCrack/play.log)
 
