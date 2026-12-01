@@ -18,6 +18,18 @@ OVERLAYS = {'Pyrios_OpeningCrescent', 'Pyrios_UppercutArc', 'Pyrios_FinalSweep',
 GROUND_DECAL = 'M15_root_decal__1__UEFX'
 
 
+# 这些层在 UE 中形成独立烟团，原片对应姿态只见刀焰和落斩亮纹。按 Prefab 路径排除，避免误伤同材质的刀焰。
+UNUSED_COMBO_SMOKE = {
+    'Eff_Pyrois_Attack_Normal_01_01_Trail': {'Smoke_Cone01 (2)'},
+    'Eff_Pyrois_Attack_Normal_02_01_Trail': {'Smoke_Cone01 (2)'},
+    'Eff_Pyrois_Attack_Normal_02_04_Decal': {'root/smoke (2)'},
+    'Eff_Pyrois_Attack_Normal_03_10_Dust': {'root/smoke (2)', 'root/ConeSmoke_UVmove (8)'},
+    'Eff_Pyrois_Attack_Normal_03_15_Decal': {'root/smoke (2)'},
+    'Eff_Pyrois_Attack_Normal_03_16_Boom': {'root (1)/Smoke_1'},
+    'Eff_Pyrois_Attack_Normal_03_18_Flash': {'Smoke_1'},
+}
+
+
 def read_plans():
     sources = SOURCE_PROJECT / 'Saved/Codex'
     actions = sources / 'FXProduction_20261026_R1/Preparation_20261028_R14/preparation.json.gz'
@@ -161,6 +173,8 @@ def plan_system(system, original, plans, hidden, checked_materials):
             prefab, spec, materials = members[key]
             suppressed = any(spec['path'] == parent or spec['path'].startswith(parent+'/')
                              for parent in hidden.get(prefab, ()))
+            if system.get_name().startswith('NS_Pyrios_Normal') and spec['path'] in UNUSED_COMBO_SMOKE.get(prefab, ()):
+                suppressed = True
             rd = spec['renderer']
             if rd['kind'] == 'projected_decal':
                 matches = [props for _, _, props in playing if ref(props.get('NativeDecal'))]

@@ -24,7 +24,13 @@
 
 3.3.0 的首刀、上挑和空中第二记斩击，在刀弧父节点上分别有 11、12、7 个旋转键。首刀在局部 0 秒绕 Unity 父节点 Y 轴约 −172.13°。技能配置里的效果事件和 Animator 状态已核过，目前没有找到把三段普攻主刀面绑定到角色的那条调用。首刀与三道空中斩的 UE 挂点偏移是按原片角色姿态和刀面投影拟合的，原包局部关键帧与这个偏移分别保存。[首刀原始层级](../../Saved/Codex/PyriosFXDetails/Prefabs/Eff_Pyrois_Attack_Normal_01_01_Trail.json) · [动画曲线](../../Saved/Codex/PyriosFXDetails/materials_and_resources.json)
 
-UE 5.9 D3D12 单机完整打靶取得 555 个连续视口帧，三段各命中一次，靶血量依次为 990、970、940，动作自然结束并释放特效。原片 2.63 秒处，上挑的亮边已和原片一样转到角色画面左侧。空中首道从左下扫向右上，后续亮带仍偏高、偏厚，烟层会遮住斩痕。首刀收弧的亮部与原片也未完全对齐。本次未复验联机或 Cook。[原片与本次实打慢放](../../Saved/Codex/PyriosComboSourceCurves/PlacementOnset/Pyrios_Combo_Original_vs_UE.mp4) · [实机日志](../../Saved/Codex/PyriosComboSourceCurves/PlacementOnset/play.log)
+UE 5.9 D3D12 单机完整打靶取得 555 个连续视口帧，三段各命中一次，靶血量依次为 990、970、940，动作自然结束并释放特效。原片 2.63 秒处，上挑的亮边已和原片一样转到角色画面左侧。空中首道从左下扫向右上，该版实拍的后续亮带偏高、偏厚，烟层遮住斩痕。首刀收弧的亮部与原片也未完全对齐。本次未复验联机或 Cook。[原片与本次实打慢放](../../Saved/Codex/PyriosComboSourceCurves/PlacementOnset/Pyrios_Combo_Original_vs_UE.mp4) · [实机日志](../../Saved/Codex/PyriosComboSourceCurves/PlacementOnset/play.log)
+
+### 三连普攻的独立烟层
+
+按原片相同动作逐层对照，UE 的一、二段会在刀弧外拖出灰条，上挑脚边会冒出烟尘，空中斩会在角色前方形成白团与烟环，落斩后还会留下竖向烟幕。现已在五个正式 Niagara 系统中关闭对应的八个绘制层。刀弧自带的蓝色焰头、焰尾和落斩地面亮纹继续使用原材质。这些烟节点存在于导出的 Prefab 中，原片对应动作看不到上述形态。原游戏具体如何控制它们，现有调用数据仍无法确认。
+
+新开 UE 5.9 实例读回八层均已关闭。D3D12 单机打靶连续采集 555 帧，三段各命中一次，靶血量从 1000 降至 940。空中斩时角色轮廓已露出，蓝紫亮带的倾角、厚度和亮度分布与原片仍有差异。本轮未测联机或 Cook。[原片、修改前后同姿态对照](../../Saved/Codex/PyriosComboSourceCurves/OriginalSmoke/三连烟尘修正对比.jpg) · [三连原片与实机慢放](../../Saved/Codex/PyriosComboSourceCurves/OriginalSmoke/Pyrios_Combo_Original_vs_UE.mp4) · [运行日志](../../Saved/Codex/PyriosComboSourceCurves/OriginalSmoke/play.log)
 
 ### 本机 3.3.0 特效细节导出
 
