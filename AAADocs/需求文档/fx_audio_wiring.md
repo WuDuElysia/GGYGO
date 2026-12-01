@@ -90,11 +90,11 @@
 
 ## 2026-11-25 战斗表现与急转
 
-5.9 副本的首刀由原 Montage FX 窗口驱动原包刀面。第二刀的 Pyrios_UppercutArc 在系统 0.108 秒发射一颗网格粒子，存活 0.176 秒。弧面定位在角色前方的竖直平面上，刃线沿 UV 从脚边展开至头顶，再越过举剑姿态。原网格 FXMD_DAO_001 定义弧形，M_Pyrios_UppercutArc 从 089 顶端的冷白与色差带取刃缘，用 116_YZ_06 提亮掠过的笔锋。原烟纹 125 与分叉遮罩 237 在内侧形成斜纹和暗槽。外侧蓝晕由沿弧移动的局部亮峰驱动，保留原刃线的半径和二段的出光时间。第二刀移除武器骨采样带，保留原签名扭曲场、接地投影与命中表现。前两段关闭漂出的锥形烟团。
+5.9 副本的首刀由原 Montage FX 窗口驱动原包刀面。第二刀的 Pyrios_UppercutArc 在系统 0.108 秒发射一颗网格粒子，存活 0.176 秒。弧面定位在角色前方的竖直平面上，刃线沿 UV 从身前近地处展开至头顶，再越过举剑姿态。原网格 FXMD_DAO_001 定义弧形，M_Pyrios_UppercutArc 从 089 顶端的冷白与色差带取刃缘，用 116_YZ_06 提亮掠过的笔锋。原烟纹 125 与分叉遮罩 237 在内侧形成斜纹和暗槽。按低位前探和高位举剑的 LOD0 剑尖重新定位椭圆弧面，亮刃从剑锋外侧经过，原出光窗口保持。外侧蓝晕随亮峰铺开，刃背三处蓝紫焰梢随挥动先后拉长、翻卷和消退。第二刀移除武器骨采样带，保留原签名扭曲场、接地投影与命中表现。前两段关闭漂出的锥形烟团。
 
 制作参考为 NTE 残虹首刀导出 NS_Player_Zankou_skill_01a。其中 Mesh_Dark01、Mesh_Glow01、Mesh_Ref01 共用 SM_Zankou_melee_01_New_FX01b，前两者还共用 KLTex（T_KnifeLight_028a），各自用不同的 Details_Tex。佩洛伊斯借用同形网格承载明暗的做法，弧形与贴图来自佩洛伊斯素材。
 
-D3D12 单机固定侧机位实打到第二段后松手，前两段各命中一次。二段从起刀到自然收势连续录下 395 帧，另保留回到待机的 8 帧。修改前后的 18 帧用同一机位和动作时间对齐，原片另按姿态对齐。亮峰经过时，蓝晕向弧外铺开，刃腹能分出紫色长纹、浅蓝分叉和暗槽。原片弧顶仍有更细的碎光。Niagara 材质连线和四张原图已在正式技能资产上核对，制作工具 7 项测试通过。命中火花已回池（空闲 1 个、在用 0 个），原组件释放断言仍报错。本轮未测联机或 Cook。[二段起刀到收刀完整慢放](../../Saved/Codex/PyriosUppercutInk/Pyrios_Uppercut_Full.mp4) · [修改前后同机位慢放](../../Saved/Codex/PyriosUppercutInk/Pyrios_Uppercut_Comparison.mp4) · [原片与实机刀纹对照](../../Saved/Codex/PyriosUppercutInk/Pyrios_Uppercut_Reference.mp4) · [实拍日志](../../Saved/Codex/PyriosUppercutInk/Master/play.log)
+D3D12 单机固定侧机位实打到第二段后松手，前两段各命中一次。二段从起刀到自然收势连续录下 395 帧，另保留回到待机的 8 帧。将 LOD0 剑尖蒙皮顶点投影与同帧亮刃对齐，0.150 至 0.267 秒的连续 8 帧里，亮刃在剑尖外侧约 11 至 21 像素（此机位的 1033×343 画面）。原片焰边的细碎层次仍有差异。正式二段 Niagara 与材质完成制作，工具 7 项测试通过。命中火花已回池（空闲 1 个、在用 0 个），原组件释放断言仍报错。本轮未测联机或 Cook。[二段起刀到收刀完整慢放](../../Saved/Codex/PyriosUppercutFlame/Pyrios_Uppercut_Full.mp4) · [前后同机位慢放](../../Saved/Codex/PyriosUppercutFlame/Pyrios_Uppercut_Comparison.mp4) · [剑尖投影对照](../../Saved/Codex/PyriosUppercutFlame/SwordTip.jpg) · [原片与实机焰纹对照](../../Saved/Codex/PyriosUppercutFlame/Pyrios_Uppercut_Reference.mp4) · [实拍日志](../../Saved/Codex/PyriosUppercutFlame/Blade/play.log)
 
 特殊技和强化特殊技的刀面、亮边、雾与闪光按各层原材质实例绑定。实战对照看了[佩洛伊斯演示第 2 P，1 分 04 秒起](https://www.bilibili.com/video/BV1sGEy6mEKe/?p=2&t=64)。五个既有命中 Cue 使用独立接触星屑并保留命中音效。两份闪避资产是候选表现，独立闪避输入仍待玩法确定。
 

@@ -12,10 +12,11 @@ from zzz_fx_material_ue import configure_native_custom
 
 
 DIRECTORY = '/Game/Characters/Player/Pyrios/FX/Dawn'
-# 同一倍率用于扩大载体和还原材质半径坐标，锋线的实机位置保持一致。
+# 弧面的几何留边同时换算回材质 UV，让刀刃外侧有足够空间承载远晕。
 RADIAL_SCALE = 1.22
 SHADER = f"""
-float u = saturate(UV.x / .71);
+// 原网格的这一段从近地端向上绕过剑尖。两端在可见轮廓内自然收尖。
+float u = saturate((UV.x-.197)/.513);
 float age = saturate(Age);
 float span = lerp(.075,1.04,smoothstep(0,.38,age));
 float ends = smoothstep(0,.065,u)*(1-smoothstep(.84,1,u));
@@ -65,6 +66,26 @@ float cutV = saturate(.04+.79*flank+.21*u);
 float cut = Texture2DSample(Fork,ForkSampler,float2(cutU,cutV)).r;
 float cutSide = Texture2DSample(Fork,ForkSampler,float2(cutU,saturate(cutV+.071))).r;
 float filament = saturate(3.7*(cut-cutSide))*smoothstep(.10,.38,flank)*shoulder;
+// 三处焰根贴着刃背，宽根沿上挑方向拖出尖梢；各自的弯曲、长度与熄灭时刻不同。
+float3 roots = float3(.19,.43,.67)+age*float3(.038,.094,.052);
+float3 along = (u-roots)/float3(.235,.30,.21);
+float3 travel = saturate(along);
+float3 tongueGate = smoothstep(-.10,.10,along)*(1-smoothstep(.82,1.,along));
+float3 curl = travel*travel*float3(.40,.67,.52)+sin(6.28*travel)*float3(.055,-.09,.064);
+float flameGrain = Texture2DSample(Wake,WakeSampler,saturate(float2(.15+.79*u-.17*age,.08+.70*inside))).r;
+float3 middle = .021+curl+travel*(.11*(flameGrain-.5)+.085*(feather-.5));
+float3 breadth = (.043+float3(.098,.147,.12)*sin(3.14159*travel))*(1-.80*travel);
+// 焰尖被挥动拉长后轻轻翻卷，同一处的边缘也会逐渐变薄透光。
+float3 flutter = sin(9.*travel+age*float3(13.,-8.,12.)+float3(1.1,2.8,.5));
+middle += travel*travel*flutter*float3(.047,.092,.066);
+float3 profile = (d-middle)/(breadth+aa);
+float3 tornTip = lerp(1.,.30+.70*sqrt(saturate(fork)),smoothstep(.53,.97,travel));
+float3 tongues = exp2(-1.90*profile*profile)*tongueGate*tornTip;
+float3 wick = exp2(-5.8*(profile+.37)*(profile+.37))*tongueGate*tornTip;
+float3 kindle = smoothstep(float3(.04,.13,.27),float3(.23,.34,.46),age)
+              *(1-smoothstep(float3(.46,.55,.61),float3(.80,.87,.91),age));
+float flame = max(tongues.x*kindle.x,max(tongues.y*kindle.y,tongues.z*kindle.z))*(.59+.41*fork);
+float lick = max(wick.x*kindle.x,max(wick.y*kindle.y,wick.z*kindle.z))*(.16+.84*sqrt(brush));
 float groove = exp2(-pow((flank-seam-.13)/(.080+footprint),2))*(.31+.69*grain);
 float edgeLife = smoothstep(-.49,-.12,lag);
 float coreWidth = (.009+.014*focus)*taper;
@@ -81,10 +102,11 @@ float3 faceLight = lerp(float3(.019,.029,.125),float3(.068,.10,.35),grain)*(1-.7
 float3 surface = face*(faceLight+edgeVein*(.64+1.55*focus)*blush
                      +branch*(.56+1.30*focus)*float3(.13,.36,.92)
                      +filament*(.31+.82*focus)*float3(.19,.39,.68));
+float3 wakeFire = flame*float3(.15,.18,.94)+lick*float3(.41,.69,1.07);
 float3 mist = fringe*float3(.046,.115,1.32)*(.34+1.85*source)
             + air*float3(.024,.036,.76)*(.24+1.42*source);
-Coverage = mask*saturate(core*.93 + fringe*.56 + air*(.34+.30*source) + face*(.76+.16*grain));
-return mask*(core*coreEnergy*coreTint+mist+surface);
+Coverage = mask*saturate(core*.93 + fringe*.56 + air*(.34+.30*source) + face*(.76+.16*grain) + flame*.72);
+return mask*(core*coreEnergy*coreTint+mist+surface+wakeFire);
 """
 
 
@@ -155,8 +177,9 @@ def draw_uppercut_arc(system, tool, assign, module):
     if not summary.succeeded:
         raise RuntimeError(summary.error)
     emitter_names = {entry.emitter_name for entry in summary.emitters}
-    center = 'float3(0,14,151)'
-    scale = f'float3({1.095*RADIAL_SCALE:.4f},{1.14*RADIAL_SCALE:.4f},1)'
+    # 低位前探和举剑过顶的剑尖实测确定椭圆中心与两轴，单位为特效组件局部厘米。
+    center = 'float3(0,7,116)'
+    scale = f'float3({1.80*RADIAL_SCALE:.4f},{1.74*RADIAL_SCALE:.4f},1)'
     if EMITTER in emitter_names:
         ids = LIB.authoring_get_renderer_identities(system, EMITTER)
         if not ids.succeeded or len(ids.renderers) != 1 or not ids.renderers[0].renderer_class.endswith('.NiagaraMeshRendererProperties'):
@@ -179,7 +202,7 @@ def draw_uppercut_arc(system, tool, assign, module):
         raise RuntimeError(settings.error)
     num, enum = NiagaraBuilder.num, NiagaraBuilder.enum
     eu, ps, pu = 'EmitterUpdateScript', 'ParticleSpawnScript', 'ParticleUpdateScript'
-    # 原模型的 U 绕 XY 平面展开，转入角色前方的竖直面。低点落在脚边，上端越过举剑姿态。
+    # 原模型的 U 绕 XY 平面展开，转入角色前方的竖直面。低端在身前近地处起刀，上端越过举剑姿态。
     rotation = 'float4(0,.70710678,0,.70710678)'
     work = [
         module(eu, '/Niagara/Modules/Emitter/EmitterState', emitter=EMITTER, **{
