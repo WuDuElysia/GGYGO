@@ -12,6 +12,7 @@ ROOT = Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_dir()))
 sys.path.insert(0, str(ROOT / 'AAADocs/Scripts'))
 
 from pyrios_blade_reach import update_slash_inputs
+from pyrios_source_slashes import save_authored_material
 from refine_pyrios_blade import tool
 from refine_pyrios_combat import systems
 from restore_pyrios_exported_fx import emitters, read_plans, renderers
@@ -94,50 +95,96 @@ def bind_material(system, emitter, slot, properties, attribute, kind, parameter)
 
 
 
-# 原包缺运行时调用者。以下只校正 UE 骨架挂点到原片刀面的父变换，子节点继续用原曲线。
-# 64 cm 是本角色 Mesh 挂点与足底的实测差。角度沿用原片斩向标定。
+# 原包只提供 Prefab 局部曲线。用同机位首帧的刀面中线拟合缺失的父变换。
+# 依次是 UE Mesh 局部四元数 XYZW、源刀面旋转中心 cm、总位移 cm（含足底偏移）。
 HOST_FIT = {
-    '01_01_Trail': ((0, 1, 0), 180),
-    '03_03_MeleeTrail': ((0, 0, 1), -28),
-    '03_05_MeleeTrail': ((0, 0, 1), -38),
-    '03_09_MeleeTrail': ((0, 0, 1), -12),
+    '01_01_Trail': ((.258819, 0, .965926, 0), (0, 0, 119), (0, 0, -64)),
+    '03_03_MeleeTrail': ((-.122415, -.146807, .055055, .980016), (-198, 87, 139), (-16, -48, -113)),
+    '03_05_MeleeTrail': ((-.172245, .015750, -.008974, .984887), (29, -9, 169), (-6, -20, -135)),
+    '03_09_MeleeTrail': ((-.184696, .084487, -.019615, .978961), (264, 125, 113), (-91, -251, -79)),
 }
 
 
-def host_inputs(prefab, spec, stage):
-    fit = HOST_FIT.get(prefab.removeprefix('Eff_Pyrois_Attack_Normal_'))
-    if not fit or not spec['local_space'] or spec['renderer']['kind'] != 'mesh':
-        return {}
+def hlsl_vector(values):
+    return 'float3(' + ','.join(f'{v:.9f}' for v in values) + ')'
+
+
+def rotation_matrix(q):
+    length = math.sqrt(sum(v * v for v in q))
+    x, y, z, w = (v / length for v in q)
+    rows = (1-2*(y*y+z*z), 2*(x*y-z*w), 2*(x*z+y*w),
+            2*(x*y+z*w), 1-2*(x*x+z*z), 2*(y*z-x*w),
+            2*(x*z-y*w), 2*(y*z+x*w), 1-2*(x*x+y*y))
+    return 'float3x3(' + ','.join(f'{v:.9f}' for v in rows) + ')'
+
+
+def host_inputs(spec, stage, fit, start):
     src = {k: value for k, _, value in spec[stage]}
-    if 'Particles.Position' not in src:
-        return {}
-    axis, angle = fit
-    radians = math.radians(angle) * .5
-    xyz = [a * math.sin(radians) for a in axis]
-    w = math.cos(radians)
-
-    def left_multiply(q, vector):
-        vec = 'float3(' + ','.join(f'{v:.12f}' for v in vector) + ')'
-        return (f'float4({w:.12f}*({q}).xyz+({q}).w*{vec}+cross({vec},({q}).xyz),'
-                f'{w:.12f}*({q}).w-dot({vec},({q}).xyz))')
-
-    out = {'Particles.Position': '(' + src['Particles.Position'] + ' + float3(0,0,-64))'}
-    if 'Particles.UAffine0' in src:
-        key = 'Particles.UAffine0'
-        out[key] = left_multiply(src[key], xyz)
-    elif 'Particles.UChain2Q' in src:
-        key = 'Particles.UChain2Q'
-        out[key] = left_multiply(src[key], xyz)
-    elif 'Particles.MeshOrientation' in src:
-        key = 'Particles.MeshOrientation'
-        out[key] = left_multiply(src[key], [-xyz[0], xyz[2], xyz[1]])
+    affine = spec['renderer'].get('mesh_affine')
+    out = {}
+    if affine and start:
+        for key, expr in src.items():
+            if key.startswith('Particles.DynamicMaterialParameter') and expr.startswith('float4(System.Age,'):
+                out[key] = expr.replace('System.Age', f'max(0.0, System.Age - {start:.9f})', 1)
+    if not fit or not spec['local_space'] or spec['renderer']['kind'] != 'mesh':
+        return out
+    q, pivot, shift = fit
+    # 从源表达式恢复父节点。挂点校正只作用于最终刀面，避免对子链重复旋转。
+    for key in ('Particles.UAffine0', 'Particles.UChain2Q'):
+        if key in src:
+            out[key] = src[key]
+    key = 'Particles.Position'
+    if key in src:
+        destination = [c + d for c, d in zip(pivot, shift)]
+        out[key] = f'({hlsl_vector(destination)} + mul({rotation_matrix(q)}, ({src[key]}) - {hlsl_vector(pivot)}))'
+    key = 'Particles.MeshOrientation'
+    if key in src and not affine:
+        base = '(' + src[key] + ')'
+        v, w = hlsl_vector(q[:3]), q[3]
+        out[key] = (f'normalize(float4({w:.9f}*{base}.xyz+{base}.w*{v}+cross({v},{base}.xyz),'
+                    f'{w:.9f}*{base}.w-dot({v},{base}.xyz)))')
     return out
+
+
+def apply_affine_frame(path, material, fit, completed):
+    # 这类网格在材质中从原始非均匀缩放重建刀面；中心、顶点与法线须用同一父变换。
+    name = material['master']
+    if name in completed:
+        if completed[name] != fit:
+            raise ValueError('刀面校正意外共享母材质 ' + name)
+        return
+    master = ue.load_asset(path).get_editor_property('parent')
+    if not master or master.get_name() != name:
+        raise ValueError('刀面材质与原制作记录不符 ' + path)
+    prefix = master.get_path_name()
+    anchor = 'float3x3 FXRootInv = DFToFloat3x3(GetPrimitiveData(Parameters).WorldToLocal);'
+    marker = '// PyriosBladeFrame'
+    found = 0
+    changed = False
+    for node in ue.ObjectIterator(ue.MaterialExpressionCustom):
+        if not node.get_path_name().startswith((prefix + ':', prefix + '.')):
+            continue
+        code = node.get_editor_property('code')
+        if anchor not in code:
+            continue
+        lines = [line for line in code.splitlines() if marker not in line]
+        basis = f'FXRoot = mul(transpose({rotation_matrix(fit[0])}), FXRoot); {marker}'
+        updated = chr(10).join(lines).replace(anchor, anchor + chr(10) + basis)
+        found += 1
+        if updated != code:
+            node.modify()
+            node.set_editor_property('code', updated)
+            changed = True
+    if not found:
+        raise ValueError('找不到刀面母材质的仿射顶点表达式 ' + prefix)
+    save_authored_material(master, changed)
+    completed[name] = fit
 
 
 # 头两段普攻由同一个系统承载多个 Prefab。制作记录中的起刀点相对 Montage，
 # 原包 burst 的时间则相对 Prefab 激活。发射窗口和粒子出生必须使用同一个时钟。
-OPENINGS = {'Eff_Pyrois_Attack_Normal_01_01_Trail': .083,
-            'Eff_Pyrois_Attack_Normal_02_01_Trail': .133}
+OPENINGS = {'Eff_Pyrois_Attack_Normal_01_01_Trail': 4 / 60,
+            'Eff_Pyrois_Attack_Normal_02_01_Trail': 6 / 60}
 
 
 def restore_burst_clock(ref, emitter, spec, start):
@@ -162,22 +209,25 @@ def restore_burst_clock(ref, emitter, spec, start):
     return changed
 
 
-def apply():
+def apply(suffixes=SLASHES):
     """读取本机导出与制作计划，只保存有差异且编译通过的生产系统。"""
     lib = read_source('materials_and_resources.json')
     scripts = {i['node']: i for i in read_source('material_animation_payloads.json')
                if i['storedParameter'] in ('_MainTex', '_AlphaFade')}
     source = {}
-    for suffix in SLASHES:
+    for suffix in suffixes:
         name = 'Eff_Pyrois_Attack_Normal_' + suffix
         nodes = read_source('Prefabs/' + name + '.json')['nodes']
         clips = [lib[n['animation']['defaultClip']] for n in nodes if n.get('animation')]
         source[name] = ({n['path'].split('/', 2)[-1]: n for n in nodes}, clips[0] if clips else {})
     plans, _ = read_plans()
     matched = set()
+    affine_masters = {}
     for path in (p for p in systems() if 'NS_Pyrios_Normal' in p):
+        members = plans[path.rsplit('/', 1)[-1]]
+        if not any(prefab in source for prefab, _, _ in members.values()):
+            continue
         system = ue.load_asset(path)
-        members = plans[system.get_name()]
         ref = {'refPath': system.get_path_name()}
         work, verify = [], []
         changed = False
@@ -192,6 +242,10 @@ def apply():
             if not node or not node['activeHierarchy'] or not node.get('ParticleSystemRenderer', {}).get('m_Enabled'):
                 continue
             start = OPENINGS.get(prefab, 0.0)
+            fit = HOST_FIT.get(prefab.removeprefix('Eff_Pyrois_Attack_Normal_'))
+            if fit and spec['local_space'] and spec['renderer'].get('mesh_affine'):
+                path_mat = spec['renderer']['material']
+                apply_affine_frame(path_mat, materials[path_mat], fit, affine_masters)
             if start:
                 changed |= restore_burst_clock(ref, emitter, spec, start)
             life = node['modules']['InitialModule']['startLifetime']
@@ -202,7 +256,7 @@ def apply():
             if start and rot:
                 rot = rot.replace('System.Age', f'max(0.0, System.Age - {start:.9f})')
             for stage, inputs in [('spawn', spawn), ('update', {})]:
-                inputs.update(host_inputs(prefab, spec, stage))
+                inputs.update(host_inputs(spec, stage, fit, start))
                 if rot:
                     pins = [n for n, t, code in spec[stage] if t == 'Quat' and 'System.Age' in code
                             and code.startswith('normalize(float4(')]
