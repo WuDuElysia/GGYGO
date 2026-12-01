@@ -12,34 +12,79 @@ from zzz_fx_material_ue import configure_native_custom
 
 
 DIRECTORY = '/Game/Characters/Player/Pyrios/FX/Dawn'
-SHADER = """
-float u = saturate(UV.x / .71), v = saturate(UV.y), age = saturate(Age);
-// 网格给出弧度。颜色从弧端展向尾端，举剑时刃腹先透底，锋线再退去。
+# 同一倍率用于扩大载体和还原材质半径坐标，锋线的实机位置保持一致。
+RADIAL_SCALE = 1.22
+SHADER = f"""
+float u = saturate(UV.x / .71);
+float age = saturate(Age);
 float span = lerp(.075,1.04,smoothstep(0,.38,age));
-float tail = 1-smoothstep(span-.11,span,u);
 float ends = smoothstep(0,.065,u)*(1-smoothstep(.84,1,u));
+float mask = ends*(1-smoothstep(span-.11,span,u))*(1-smoothstep(.61,.99,age));
 float pulse = 1-smoothstep(.36,.91,age);
-float release = 1-smoothstep(.61,.99,age);
-float2 inkUV = saturate(float2(.06+.88*u-.045*age,.08+.82*v));
-float3 edge = Texture2DSample(Edge,EdgeSampler,inkUV).rgb;
-float vein = Texture2DSample(Ink,InkSampler,inkUV).r;
 float taper = lerp(.18,1.,pow(max(0.,sin(3.14159*u)),.63));
-float d = v-(.12+.019*(vein-.5));
-float aa = max(.003,.55*fwidth(d));
-float core = exp2(-pow(d/(aa+.013*taper),2));
-float nearGlow = exp2(-pow(d/(.075*taper+aa),2));
-// 刃脊内侧是一面透蓝的笔触，宽度在弧中段达到峰值，刀尖收成细线。
-float strip = exp2(-pow(abs(d - .085*taper)/(.19*taper+aa),1.65));
-float pigment = strip*smoothstep(-.036,.047,d)*(.77+.23*vein)*pulse;
-float haze = exp2(-pow(d/(.135*taper+aa),2))*(.45+.55*pulse);
-float accent = exp2(-pow((u-.28-.27*age)/.23,2));
-float ridge = max(edge.r,max(edge.g,edge.b));
-float3 rim = lerp(float3(.32,.75,4.1),float3(5.8,7.3,10),accent*pulse);
-float3 tint = lerp(float3(.014,.031,.29),float3(.11,.095,.91),saturate(vein*1.35));
-float mask = tail*ends*release;
-Coverage = mask*saturate(core*.90 + nearGlow*.42 + pigment*.96 + haze*.32);
-return mask*(core*rim*(.66+.34*ridge) + nearGlow*float3(.045,.10,1.25)
-             + haze*float3(.008,.021,.27) + pigment*tint);
+
+// FXMD_DAO_001 的弧面外径 150、内径 50。向外留给光晕的余量换回原 UV，锋线仍在原处。
+float v = 1.5-(1.5-UV.y)*{RADIAL_SCALE};
+float head = lerp(.18,.78,smoothstep(.06,.68,age));
+float lag = u-head;
+float focus = exp2(-pow(lag/(lag<0 ? .21:.145),2));
+float strokeU = saturate(.17+.73*u-.06*age);
+float flow = Texture2DSample(Wake,WakeSampler,float2(strokeU,.27)).r;
+float d = v-(.12+.015*(flow-.5));
+float aa = max(.004,.50*fwidth(d));
+float inside = max(d,0);
+float outside = max(-d,0);
+
+// 089 的颜色集中在纹理顶部约十分之一，分别取锋尖的冷白和刃侧的色差。
+float2 edgeUV = float2(.15+.74*u, .013+.082*saturate(inside/.15));
+float3 edge = Texture2DSample(Edge,EdgeSampler,edgeUV).rgb;
+float3 sideColor = Texture2DSample(Edge,EdgeSampler,float2(edgeUV.x,.057)).rgb;
+float iridescence = saturate(2.4*(sideColor.r-sideColor.b)+.32);
+float nib = Texture2DSample(Ink,InkSampler,float2(.40+.52*u,.052+.23*inside)).r;
+
+// 125 提供随挥动掠过的长烟纹。237 的笔尖分叉在厚刃腹里切出透光的缺口。
+float shoulder = smoothstep(.33,.61,u)*(1-smoothstep(.77,.99,u));
+float flank = inside/((.45+.155*shoulder)*taper+.038);
+float brush = Texture2DSample(Wake,WakeSampler,saturate(float2(strokeU,.10+.73*flank))).r;
+float fork = Texture2DSample(Fork,ForkSampler,saturate(float2(.38+.54*u-.065*age,.09+.75*flank))).r;
+float bellyLife = 1-smoothstep(.53,.94,age);
+float face = smoothstep(-.016,.038,d)*(1-smoothstep(.46,1.10,flank))*bellyLife;
+float grain = smoothstep(.07,.78,fork)*(.36+.64*sqrt(saturate(brush)));
+// 长的紫纹沿刃背舒展，中段晶蓝笔锋从紫纹内侧分出，两笔在不同弧段收尽。
+float feather = Texture2DSample(Fork,ForkSampler,saturate(float2(.53+.41*u-.05*age,.14+.76*flank))).r;
+float seam = .115+.31*u+.13*(1-feather)-.068*age;
+float footprint = max(.014, .45*fwidth(flank));
+float longInk = exp2(-pow((flank-seam)/(.028+.041*feather+footprint),2));
+float edgeVein = longInk*(.18+.82*sqrt(feather))*smoothstep(.035,.29,u)*(1-smoothstep(.74,1,u));
+float forkCenter = seam+.36-.59*(u-.43)+.073*(1-brush);
+float splitInk = exp2(-pow((flank-forkCenter)/(.068+footprint),2));
+float branch = splitInk*smoothstep(.27,.54,u)*(1-smoothstep(.77,.97,u))*(.25+.75*sqrt(fork));
+// 笔锋的内侧用 237 原图截出几个宽窄不同的齿口，掠过肩部时才露出斜向亮丝。
+float cutU = saturate(.40+.48*u-.07*age);
+float cutV = saturate(.04+.79*flank+.21*u);
+float cut = Texture2DSample(Fork,ForkSampler,float2(cutU,cutV)).r;
+float cutSide = Texture2DSample(Fork,ForkSampler,float2(cutU,saturate(cutV+.071))).r;
+float filament = saturate(3.7*(cut-cutSide))*smoothstep(.10,.38,flank)*shoulder;
+float groove = exp2(-pow((flank-seam-.13)/(.080+footprint),2))*(.31+.69*grain);
+float edgeLife = smoothstep(-.49,-.12,lag);
+float coreWidth = (.009+.014*focus)*taper;
+float core = exp2(-pow(d/(aa+coreWidth),2))*coreWidth/(aa+coreWidth);
+float coreEnergy = (.39+.75*edgeLife+6.65*focus*pulse)*(.70+.30*saturate(edge.b+nib));
+float3 coreTint = lerp(float3(.35,.68,2.5),float3(1.16,1.45,1.9),focus*pulse);
+// 散射主要在弧外。峰值经过时扩展远晕，刃腹只取很短的近晕，保留笔纹亮暗。
+float source = (.22+.78*focus)*(.78+.22*flow)*pulse;
+float fringe = exp2(-pow(outside/(.056+.085*source),2)-pow(inside/.051,2));
+float air = exp2(-pow(outside/(.10+.24*sqrt(source)),2)-pow(inside/.033,2));
+air *= smoothstep(0,.08,UV.y);
+float3 blush = lerp(float3(.16,.29,.91),float3(.48,.24,.66),iridescence);
+float3 faceLight = lerp(float3(.019,.029,.125),float3(.068,.10,.35),grain)*(1-.72*groove);
+float3 surface = face*(faceLight+edgeVein*(.64+1.55*focus)*blush
+                     +branch*(.56+1.30*focus)*float3(.13,.36,.92)
+                     +filament*(.31+.82*focus)*float3(.19,.39,.68));
+float3 mist = fringe*float3(.046,.115,1.32)*(.34+1.85*source)
+            + air*float3(.024,.036,.76)*(.24+1.42*source);
+Coverage = mask*saturate(core*.93 + fringe*.56 + air*(.34+.30*source) + face*(.76+.16*grain));
+return mask*(core*coreEnergy*coreTint+mist+surface);
 """
 
 
@@ -49,25 +94,37 @@ def uppercut_arc_material():
     editor, edit = ue.EditorAssetLibrary, ue.MaterialEditingLibrary
     prop = ue.MaterialProperty
     mat = ue.load_asset(path) if editor.does_asset_exist(path) else None
+    previous = None
+    inputs = {}
     if mat:
-        node = edit.get_material_property_input_node(mat, prop.MP_EMISSIVE_COLOR)
-        if not isinstance(node, ue.MaterialExpressionCustom) or node.get_editor_property('description') != '上挑弧面的刃纹与辉光':
+        previous = edit.get_material_property_input_node(mat, prop.MP_EMISSIVE_COLOR)
+        if not isinstance(previous, ue.MaterialExpressionCustom) or previous.get_editor_property('description') != '上挑弧面的刃纹与辉光':
             raise RuntimeError('已有的上挑材质与制作图不符 ' + path)
-        changed = node.get_editor_property('code') != SHADER
-        if changed:
-            node.set_editor_property('code', SHADER)
-        save_authored_material(mat, changed)
-        return mat
+        pins = [str(pin.get_editor_property('input_name')) for pin in previous.get_editor_property('inputs')]
+        if pins == ['UV','Age','Edge','Ink','Wake','Fork']:
+            changed = previous.get_editor_property('code') != SHADER
+            if changed:
+                previous.set_editor_property('code', SHADER)
+            save_authored_material(mat, changed)
+            return mat
+        sources = list(edit.get_inputs_for_material_expression(mat, previous))
+        if pins != ['UV','Age','Edge','Ink'] or len(sources) != len(pins) or not all(sources):
+            raise RuntimeError('已有上挑材质的刀纹输入与原图不符')
+        inputs = dict(zip(pins, sources))
+    else:
+        mat = ue.AssetToolsHelpers.get_asset_tools().create_asset(name, DIRECTORY, ue.Material, ue.MaterialFactoryNew())
+        mat.set_editor_properties(dict(blend_mode=ue.BlendMode.BLEND_ALPHA_COMPOSITE, two_sided=True,
+                                       shading_model=ue.MaterialShadingModel.MSM_UNLIT, used_with_niagara_mesh_particles=True))
+        inputs['UV'] = edit.create_material_expression(mat, ue.MaterialExpressionTextureCoordinate, -520, -200)
+        inputs['Age'] = edit.create_material_expression(mat, ue.MaterialExpressionParticleRelativeTime, -520, -90)
 
-    mat = ue.AssetToolsHelpers.get_asset_tools().create_asset(name, DIRECTORY, ue.Material, ue.MaterialFactoryNew())
-    mat.set_editor_properties(dict(blend_mode=ue.BlendMode.BLEND_ALPHA_COMPOSITE, two_sided=True,
-                                   shading_model=ue.MaterialShadingModel.MSM_UNLIT, used_with_niagara_mesh_particles=True))
-    uv = edit.create_material_expression(mat, ue.MaterialExpressionTextureCoordinate, -520, -200)
-    age = edit.create_material_expression(mat, ue.MaterialExpressionParticleRelativeTime, -520, -90)
-    inputs = {'UV': uv, 'Age': age}
     for y, (pin, filename) in enumerate((
             ('Edge', 'Eff_MeleeTrail_089_LYX_01_2d474876c2a0'),
-            ('Ink', 'Eff_MeleeTrail_116_YZ_06_f2c948b7ce36'))):
+            ('Ink', 'Eff_MeleeTrail_116_YZ_06_f2c948b7ce36'),
+            ('Wake', 'Eff_MeleeTrail_125_YZ_01_318015ec2a80'),
+            ('Fork', 'Eff_MeleeTrail_237_148ae2cbe983'))):
+        if pin in inputs:
+            continue
         texture = ue.load_asset('/Game/Characters/Shared/FX/ZZZ/Textures/' + filename)
         if not isinstance(texture, ue.Texture2D):
             raise RuntimeError('上挑缺少原刃纹 ' + filename)
@@ -83,6 +140,8 @@ def uppercut_arc_material():
     if not (edit.connect_material_property(shader, '', prop.MP_EMISSIVE_COLOR)
             and edit.connect_material_property(shader, 'Coverage', prop.MP_OPACITY)):
         raise RuntimeError('上挑材质输出未连接')
+    if previous:
+        edit.delete_material_expression(mat, previous)
     save_authored_material(mat, True)
     return mat
 
@@ -96,7 +155,8 @@ def draw_uppercut_arc(system, tool, assign, module):
     if not summary.succeeded:
         raise RuntimeError(summary.error)
     emitter_names = {entry.emitter_name for entry in summary.emitters}
-    center, scale = 'float3(0,14,151)', 'float3(1.095,1.14,1)'
+    center = 'float3(0,14,151)'
+    scale = f'float3({1.095*RADIAL_SCALE:.4f},{1.14*RADIAL_SCALE:.4f},1)'
     if EMITTER in emitter_names:
         ids = LIB.authoring_get_renderer_identities(system, EMITTER)
         if not ids.succeeded or len(ids.renderers) != 1 or not ids.renderers[0].renderer_class.endswith('.NiagaraMeshRendererProperties'):
