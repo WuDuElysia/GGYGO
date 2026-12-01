@@ -439,74 +439,9 @@ def configure_uppercut(system):
 
 
 def build():
-    material()  # 保留既有笔触材质供其它引用者使用。
-    variants = build_prism_materials(DAWN)
-    cut_surface = scar_material(DAWN)
-    field = refraction_material(DAWN)
-    for (name,end), style in zip(SYSTEMS, ('Draw','Crescent')):
-        system=ue.load_asset(SKILL+name)
-        require(system is not None,'缺正式普攻系统 '+name)
-        if style=='Draw':
-            installed=restore_source_surfaces(system)
-            installed=align_slash_directions(system,tool,assign) or installed
-            installed=apply_combo_profile(system,tool,assign) or installed
-            installed=fit_blade_meshes(system) or installed
-            old={row.emitter_name for row in system_emitters(system)}
-            if ARC in old:
-                installed = disable_replaced_surface(system, ARC, 'M_Pyrios_OpeningCrescent') or installed
-            if EMITTER in old:
-                require(EDITOR.get_metadata_tag(system,STAMP) in ('live-v1','live-v2','live-v3','live-v4','live-v5','prism-v1','prism-v2','weapon-bevel-v3','weapon-filament-v4','weapon-filament-v5',SYSTEM_VERSION),'首刀旧发射器来源不明')
-                tool('NiagaraToolsets.NiagaraToolset_System.RemoveEmitter',emitterRef={'system':ref(system),'emitterName':EMITTER})
-                installed=True
-            styled=style_existing(system,variants[style],True)
-            if installed or styled:
-                finish(system)
-            continue
-        if configure_uppercut(system):
-            finish(system)
-    bp=ue.load_asset('/Game/Characters/Player/Pyrios/Abilities/GA_Pyrios_Attack_Combo')
-    fx=ue.get_default_object(bp.generated_class()).get_editor_property('combo_steps')[2].get_editor_property('fx')
-    for unit in [fx,*list(fx.get_editor_property('system_units'))]:
-        system=unit.get_editor_property('system')
-        if not system:
-            continue
-        # Unit04 的末斩环使用金白掠光，其余实际刀弧使用蓝紫交叉斩材质。
-        style = 'Crown' if '_Unit04_' in system.get_name() else 'Cross'
-        styled = style_existing(system, variants[style], False)
-        ground_or_sweep = refine_normal03(system, DAWN, tool, target, assign, weapon_frame)
-        weapon_added = False
-        if '_Unit00_' in system.get_name() and EDITOR.get_metadata_tag(system,'Pyrios.Normal03MultiCut') != CUT_VERSION:
-            existing = {entry.emitter_name for entry in system_emitters(system)}
-            for previous in ('Pyrios_FinisherBlade', EMITTER, FINISHER_BLADE, SCARS):
-                if previous in existing:
-                    require(EDITOR.get_metadata_tag(system,STAMP) in ('weapon-bevel-v3','weapon-filament-v4',SYSTEM_VERSION),'三段刀带来源不符 '+system.get_name())
-                    tool('NiagaraToolsets.NiagaraToolset_System.RemoveEmitter',emitterRef={'system':ref(system),'emitterName':previous})
-            for tag in ('Pyrios.BladeVolume','Pyrios.BladeTrailTaper','Pyrios.AftercutTravel','Pyrios.AftercutRefraction','Pyrios.CutLight','Pyrios.GroundBlueSweep','Pyrios.AftercutBrush'):
-                EDITOR.set_metadata_tag(system,tag,'')
-            add_live_blade(system, variants['Cross'], 0.84, combo_finisher=True)
-            add_opening_marks(system, DAWN, cut_surface, tool, target, assign, module, weapon_frame)
-            EDITOR.set_metadata_tag(system,'Pyrios.Normal03MultiCut',CUT_VERSION)
-            weapon_added = True
-        extended = '_Unit00_' in system.get_name() and extend_space_cuts(system, DAWN)
-        volume = '_Unit00_' in system.get_name() and apply_blade_volume(system,FINISHER_BLADE,field)
-        travel = '_Unit00_' in system.get_name() and animate_opening_marks(system)
-        light = '_Unit00_' in system.get_name() and add_cut_light(system,tool,assign)
-        wash = '_Unit00_' in system.get_name() and ground_sweep(system,DAWN,SCARS,tool,target,assign)
-        brush = '_Unit00_' in system.get_name() and bind_cut_brushes(system)
-        restored = restore_source_surfaces(system)
-        restored = align_slash_directions(system,tool,assign) or restored
-        restored = apply_combo_profile(system,tool,assign) or restored
-        restored = align_followup_swings(system,tool,assign) or restored
-        restored = fit_blade_meshes(system) or restored
-        if '_Unit00_' in system.get_name():
-            restored = add_aftercut_wake(system, DAWN) or restored
-            restored = update_locked_cuts(system,tool) or restored
-            restored = set_project_surface_enabled(system, SCARS, 'M_Pyrios_Aftercut', True) or restored
-        if restored or brush or wash or light or travel or volume or extended or weapon_added or ground_or_sweep or styled:
-            finish(system)
-    # 兼容仍引用暖金笔触的资产。特殊技的逐层材质由 style_actions 配置。
-    material(warm=True)
-    ue.log('EMBERGLOW_COMPLETE')
+    from restore_pyrios_exported_fx import restore
+    restore()
+
 
 if __name__=='__main__':
     build()

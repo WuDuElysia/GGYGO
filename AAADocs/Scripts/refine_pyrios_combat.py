@@ -157,79 +157,8 @@ SKILL_SURFACES = {
 }
 
 def style_actions(only_skills=False):
-    from pyrios_blade_reach import fit_blade_meshes
-    from pyrios_skill_blade_ink import source_blade_ink
-    mats={} if only_skills else {name:material(name,code) for name,code in [('Blade',BLADE),('Glint',GLINT),('Slipstream',WAKE)]}
-    count=0
-    for path in systems():
-        system=ue.load_asset(path)
-        is_skill = 'Special' in system.get_name()
-        if only_skills and not is_skill:
-            continue
-        sources = SKILL_SURFACES.get(system.get_name(), {})
-        summary=LIB.authoring_get_system_summary(system)
-        if not summary.succeeded:
-            raise RuntimeError(summary.error)
-        changed=0
-        for emitter in summary.emitters:
-            name=emitter.emitter_name
-            style=classify(path,name)
-            source_name=sources.get(name)
-            if is_skill and not source_name or not is_skill and not style:
-                continue
-            if is_skill:
-                source=ue.load_asset('/Game/Characters/Shared/FX/ZZZ/MaterialInstances/'+source_name)
-                if not isinstance(source,ue.MaterialInstanceConstant):
-                    raise RuntimeError('技能粒子原材质缺失 '+source_name)
-                dest=source.get_path_name()
-                if 'HighLight' in name or 'light_edge' in name:
-                    dest=source_blade_ink(source,'light_edge' in name).get_path_name()
-            else:
-                dest=mats[style].get_path_name()
-            for entry in LIB.authoring_get_renderer_identities(system,name).renderers:
-                kind=entry.renderer_class.split('.')[-1]
-                if kind not in ('NiagaraSpriteRendererProperties','NiagaraMeshRendererProperties','NiagaraRibbonRendererProperties'):
-                    continue
-                idx=entry.renderer_index
-                old=json.loads(LIB.authoring_get_renderer_data(system,name,idx).property_values)
-                if kind=='NiagaraMeshRendererProperties':
-                    slots=old.get('OverrideMaterials',old.get('overrideMaterials',[]))
-                    if len(slots)!=1:
-                        continue
-                    slot=slots[0]
-                    if slot.get('userParamBinding',{}).get('parameter',{}).get('name','None')!='None':
-                        continue
-                    current=slot.get('explicitMat',{}).get('refPath','')
-                    update={'bOverrideMaterials':True,'OverrideMaterials':[{'ExplicitMat':dest}]}
-                else:
-                    if old.get('MaterialUserParamBinding',{}).get('parameter',{}).get('name','None')!='None':
-                        continue
-                    current=old.get('Material',{}).get('refPath','')
-                    update={'Material':dest}
-                if current == dest:
-                    continue
-                if is_skill and current != source.get_path_name() and not any(
-                        LOOK+'/M_Pyrios_'+n+'.' in current for n in ('Blade','Glint','Slipstream','Emberglow')):
-                    continue
-                res=LIB.authoring_set_renderer_data(system,name,idx,json.dumps(update))
-                if not res.succeeded:
-                    raise RuntimeError(path+' '+name+': '+res.error)
-                read=LIB.authoring_get_renderer_data(system,name,idx).property_values
-                if dest not in read:
-                    raise RuntimeError('材质未绑定 '+name)
-                changed+=1
-        resized = is_skill and fit_blade_meshes(system)
-        if is_skill and (changed or resized):
-            ready = LIB.compile_authoring_batch(system)
-            if not ready.native_ready or not ready.system_valid:
-                raise RuntimeError('技能刀光编译失败 ' + path)
-            changed += int(resized)
-        if changed:
-            if not ASSETS.save_loaded_asset(system,False):
-                raise RuntimeError('Niagara 保存失败 '+path)
-            ue.log('PYRIOS_DAWN '+str(changed)+' '+path)
-            count+=changed
-    ue.log('PYRIOS_DAWN_COMPLETE '+str(count))
+    from restore_pyrios_exported_fx import restore
+    restore(only_skills=only_skills)
 
 
 PACKAGE = '/Game/Characters/Player/Pyrios/Animation/Movement/Avatar_Male_Size03_Pyrois_Ani_TurnBack'
@@ -313,53 +242,30 @@ def align_pivot():
 
 
 def style_impacts():
-    root='/Game/Characters/Player/Pyrios/FX/Dawn'
-    sparks=root+'/NS_Pyrios_ContactSparks'
-    glint=ue.load_asset(root+'/M_Pyrios_Glint')
-    if not glint:
-        raise RuntimeError('缺 Pyrios 命中星点材质')
-    lib=ue.GGYGONiagaraCompileLibrary
-    editor=ue.EditorAssetLibrary
-    src='/Game/Characters/Boss/Kevin/DemonBattle/FX/Systems/NS_Kevin_FireHitImpact_650061a4c087'
-    system=ue.load_asset(sparks) if editor.does_asset_exist(sparks) else editor.duplicate_asset(src,sparks)
-    if not system:
-        raise RuntimeError('短促命中粒子模板不可用')
-    changed = False
-    draw=0
-    for emit in lib.authoring_get_system_summary(system).emitters:
-        for renderer in lib.authoring_get_renderer_identities(system,emit.emitter_name).renderers:
-            if not renderer.renderer_class.endswith('NiagaraSpriteRendererProperties'):
-                raise RuntimeError('模板渲染器不符')
-            current=lib.authoring_get_renderer_data(system,emit.emitter_name,renderer.renderer_index)
-            if not current.succeeded:
-                raise RuntimeError(current.error)
-            if json.loads(current.property_values).get('Material',{}).get('refPath')==glint.get_path_name():
-                draw+=1
-                continue
-            changed = True
-            change=lib.authoring_set_renderer_data(system,emit.emitter_name,renderer.renderer_index,json.dumps({'Material':glint.get_path_name()}))
-            if not change.succeeded:
-                raise RuntimeError(change.error)
-            draw+=1
-    if draw != 1 or (changed and not editor.save_loaded_asset(system, False)):
-        raise RuntimeError('命中粒子保存失败')
-    for step in ('Normal01','Normal02','Normal03','Special01','ExSpecial01'):
-        bp=ue.load_asset('/Game/GameplayCues/GCN_Pyrios_Hit_'+step)
-        cdo=ue.get_default_object(bp.generated_class())
-        original=cdo.get_editor_property('default_effect')
-        sound=original.get_editor_property('impact_sound')
-        if original.get_editor_property('impact_effect')==system:
+    """撤下五个命中 Cue 曾共用的 Kevin 星火，保留每招自己的命中声音。"""
+    placeholder = ROOT + '/FX/Dawn/NS_Pyrios_ContactSparks'
+    for step in ('Normal01', 'Normal02', 'Normal03', 'Special01', 'ExSpecial01'):
+        bp = ue.load_asset('/Game/GameplayCues/GCN_Pyrios_Hit_'+step)
+        cdo = ue.get_default_object(bp.generated_class())
+        effect = cdo.get_editor_property('default_effect')
+        sparks = effect.get_editor_property('impact_effect')
+        if not sparks or sparks.get_path_name().split('.')[0] != placeholder:
             continue
+        sound = effect.get_editor_property('impact_sound')
+        if not sound:
+            raise RuntimeError(step+' 缺少原命中声音')
         bp.modify()
-        original.set_editor_property('impact_effect',system)
-        cdo.set_editor_property('default_effect',original)
+        cdo.modify()
+        effect.set_editor_property('impact_effect', None)
+        cdo.set_editor_property('default_effect', effect)
         ue.BlueprintEditorLibrary.compile_blueprint(bp)
-        after=ue.get_default_object(bp.generated_class()).get_editor_property('default_effect')
-        if after.get_editor_property('impact_effect')!=system or after.get_editor_property('impact_sound')!=sound:
-            raise RuntimeError(step+' Cue 读回失败')
-        if not editor.save_loaded_asset(bp,False):
-            raise RuntimeError(step+' Cue 保存失败')
-    ue.log('PYRIOS_CONFIRMED_HIT_CUES 5')
+        saved = ue.get_default_object(bp.generated_class()).get_editor_property('default_effect')
+        if ('UP_TO_DATE' not in str(bp.get_editor_property('status'))
+                or saved.get_editor_property('impact_effect') or saved.get_editor_property('impact_sound') != sound):
+            raise RuntimeError(step+' 命中 Cue 编译或读回失败')
+        if not ASSETS.save_loaded_asset(bp, False):
+            raise RuntimeError(step+' 命中 Cue 保存失败')
+        ue.log('移除借用的命中星火 '+step)
 
 
 def refresh_first_strike_field():
@@ -384,5 +290,3 @@ if __name__ == "__main__":
     style_impacts()
     align_pivot()
     refresh_first_strike_field()
-    from refine_pyrios_blade import build as build_live_blade
-    build_live_blade()
