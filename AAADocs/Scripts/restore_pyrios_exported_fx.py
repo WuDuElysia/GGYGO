@@ -157,11 +157,10 @@ def drawing_changes(source, current, enabled):
 
 
 def landing_crack_parameters(current, material_plan):
-    # 只提亮原裂纹贴图的 HDR 色，透明通道、遮罩及溶解仍由原材质控制。
+    # 在 UE 曝光下保留近白亮芯，限制红绿通道，避免裂纹消退时整片褪成白色。
     name = '_MultiplyParticleColor'
     red, green, blue, alpha = material_plan['params'][name]['value']
-    gain = 16.0
-    color = dict(r=red * gain, g=green * gain, b=blue * gain, a=alpha)
+    color = dict(r=red * .55, g=green * 2.1, b=blue * 15.0, a=alpha)
     params = current['MaterialParameters']
     vectors = params['vectorParameters']
     existing = next((v for v in vectors if v['materialParameterName'] == name), None)
@@ -170,6 +169,42 @@ def landing_crack_parameters(current, material_plan):
     other_vectors = [v for v in vectors if v['materialParameterName'] != name]
     override = dict(materialParameterName=name, value=color)
     return {'MaterialParameters': dict(params, vectorParameters=other_vectors + [override])}
+
+
+def restore_landing_glow(plans):
+    from pyrios_material_plan import unity_color_to_linear
+
+    # 两版落斩 Unit05 共用这份投影材质。源 Shader 将颜色声明为 [HDR] Color，
+    # 投影导入却直接使用了序列化值。在此沿用其它原包粒子材质的 HDR 换算。
+    paths = {spec['renderer']['material'] for members in plans.values() for prefab, spec, _ in members.values()
+             if prefab == 'Eff_Pyrois_Attack_Normal_03_16_Boom' and spec['path'] == 'root (1)/Root (3)/Glow_Decal_Big'
+             and spec['renderer']['kind'] == 'projected_decal'}
+    if len(paths) != 1:
+        raise RuntimeError('落斩地面辉光需要唯一的原包投影材质，实际为 '+str(paths))
+    material = ue.load_asset(paths.pop())
+    if not isinstance(material, ue.MaterialInstanceConstant):
+        raise RuntimeError('落斩地面辉光的转换材质未载入')
+    library = ue.MaterialEditingLibrary
+    parent = material.get_editor_property('parent')
+    color_name = '_MultiplyParticleColor'
+    if not isinstance(parent, ue.Material) or color_name not in map(str, library.get_vector_parameter_names(parent)):
+        raise RuntimeError('落斩地面辉光缺少导出的原色参数 '+material.get_path_name())
+    # 转换母材质的参数默认值直接来自原包；重复运行时始终从该值换算。
+    source = library.get_material_default_vector_parameter_value(parent, color_name)
+    color = ue.LinearColor(*unity_color_to_linear((source.r, source.g, source.b)), source.a)
+    gain_name = 'UE_EmissiveOutputScale'
+    gain = 5.0
+    stored = library.get_material_instance_vector_parameter_value(material, color_name)
+    same_color = all(math.isclose(getattr(stored, k), getattr(color, k), rel_tol=1e-6) for k in 'rgba')
+    same_gain = math.isclose(library.get_material_instance_scalar_parameter_value(material, gain_name), gain)
+    if same_gain and same_color:
+        return
+    if not same_color and not library.set_material_instance_vector_parameter_value(material, color_name, color):
+        raise RuntimeError('落斩地面辉光写入原色失败 '+material.get_path_name())
+    if not same_gain and not library.set_material_instance_scalar_parameter_value(material, gain_name, gain):
+        raise RuntimeError('落斩地面辉光写入失败 '+material.get_path_name())
+    if not ue.EditorAssetLibrary.save_loaded_asset(material, False):
+        raise RuntimeError('落斩地面辉光保存失败 '+material.get_path_name())
 
 
 def plan_system(system, original, plans, hidden, checked_materials):
@@ -273,6 +308,8 @@ def restore(only_skills=False):
             if not editor.save_loaded_asset(asset, False):
                 raise RuntimeError('保存失败 '+asset.get_name())
             ue.log(f'原包绘制已恢复 {asset.get_name()}，共 {len(items)} 槽')
+        if not only_skills:
+            restore_landing_glow(plans)
         ue.log(f'原包绘制核对 {len(work)} 个系统，{len(checked_materials)} 份材质的母材质、纹理和数值参数；修改 {sum(len(rows) for _,_,rows in work)} 个绘制槽')
     finally:
         ue.SystemLibrary.execute_console_command(None, 'PackageName.UnregisterMountPoint '+MOUNT+' '+directory)
