@@ -26,25 +26,35 @@ class MaterialInstance(Mock):
     pass
 
 
+class Texture(Mock):
+    pass
+
+
 class Expression(Mock):
     pass
 
 
 class MaterialRetryTest(unittest.TestCase):
     def setUp(self):
-        self.ue = Mock(Material=Material, MaterialInstanceConstant=MaterialInstance, MaterialExpressionCustom=Expression)
+        self.ue = Mock(Material=Material, Texture2D=Texture, MaterialInstanceConstant=MaterialInstance, MaterialExpressionCustom=Expression)
         self.mat = Material()
         self.mat.get_path_name.return_value = '/Test/Wake'
         self.instance = MaterialInstance()
         self.instance.get_path_name.return_value = '/Test/WakeInstance'
         self.instance.parent = self.mat
         self.source = Mock()
+        self.source.get_path_name.return_value = '/Test/SmokeHead'
         self.source.parent.get_path_name.return_value = '/Test/Original'
         self.node = Expression()
         self.fields = dict(description='随刃散开的气纹', code='上次的着色器')
+        inputs = ('SourceRGB', 'UV', 'Age', 'Brush', 'Pattern')
+        self.fields['inputs'] = [Mock(get_editor_property=Mock(return_value=name)) for name in inputs]
         self.node.get_editor_property.side_effect = self.fields.__getitem__
         self.node.set_editor_property.side_effect = self.fields.__setitem__
         self.edit = self.ue.MaterialEditingLibrary
+        head = Texture()
+        head.get_name.return_value = 'Eff_MeleeTrail_097_YZ_08_original'
+        self.edit.get_material_instance_texture_parameter_value.return_value = head
         self.edit.get_material_property_input_node.return_value = self.node
         self.edit.recompile_material.return_value = []
         self.editor = self.ue.EditorAssetLibrary
@@ -62,6 +72,13 @@ class MaterialRetryTest(unittest.TestCase):
 
     def author(self):
         return slashes.opening_wake_material(self.source, 'Head')
+
+    def test_wake_rejects_another_emitters_texture(self):
+        self.edit.get_material_instance_texture_parameter_value.return_value.get_name.return_value = 'Eff_MeleeTrail_125_YZ_01_original'
+        with self.assertRaisesRegex(RuntimeError, '/Test/SmokeHead'):
+            self.author()
+        self.edit.recompile_material.assert_not_called()
+        self.editor.save_loaded_asset.assert_not_called()
 
     def test_compile_failure_retries_same_graph_and_reports_compiler_text(self):
         self.edit.recompile_material.side_effect = [['shader diagnostic'], []]

@@ -13,10 +13,11 @@ from zzz_fx_niagara_ue import EMPTY_EMITTER, NiagaraBuilder
 
 SCARS = 'Pyrios_AftercutMarks'
 VERSION = 'reference-diagonals-ground-7'
-SURFACE_VERSION = 'source-edge-11'
+SURFACE_VERSION = 'source-thread-12'
 # Normal03 的 03/09_MeleeTrail 原 andi_main 刀面，以及三次 MeleeTrail 共用的 light_edge 与高光遮罩。
 TEXTURES = {'Face': 'Eff_MeleeTrail_239_4f346e732ad4', 'Edge': 'Eff_MeleeTrail_089_LYX_01_2d474876c2a0',
-            'Highlight': 'Eff_MeleeTrail_116_YZ_06_f2c948b7ce36'}
+            'Highlight': 'Eff_MeleeTrail_116_YZ_06_f2c948b7ce36',
+            'Threads': 'Eff_Trail_204_c3f1ad7ab970', 'ThreadMask': 'Eff_Mask_709_ad14516c25f7'}
 SHADE = """
 float u = saturate(UV.x);
 float travel = lerp(u,1-u,Reverse);
@@ -61,12 +62,16 @@ float3 edgeColor = Edge.rgb / max(gloss,.015);
 float glint = spine*head*(.52+.48*grazing)*(.22+.78*gloss);
 float3 hotEdge = glint*lerp(float3(.30,.66,1.7),float3(3.8,5.0,7.2)*edgeColor,gloss);
 float3 bleed = max(hotEdge-.45,0)*(.25+.75*Highlight.r);
-float inkShoulder = shoulder * saturate(profile) * (.32+.68*mass);
-Coverage = cut*taper*saturate(.95*spine + .84*inkShoulder + .12*rim);
+// 原 andi_main_line 以 204 的多条时断时续的白线穿过 709 的软遮罩。
+float threads = Threads.r*ThreadMask.r*(.16+.84*sqrt(profile));
+float veinLight = threads*(.38+.68*head+.40*wake)*(1-.62*gouge);
+float inkShoulder = shoulder*saturate(profile)*(.32+.68*mass);
+Coverage = cut*taper*saturate(.95*spine + .84*inkShoulder + .12*rim + .68*threads);
 // 光晕随笔锋掠过，刃心仍保留刻纹和暗槽。
 float halo = max(shoulder-spine,0)*grain*(.35+.65*head);
 return cut*taper*(halo*float3(.054,.15,1.12)*(.22+.78*profile)+bleed*shoulder+color*(.40*shoulder+.31*spine)
-    +ridge*float3(.070,.18,1.42)*(.24+.76*profile)+hotEdge);
+    +ridge*float3(.070,.18,1.42)*(.24+.76*profile)+hotEdge
+    +veinLight*lerp(float3(.22,.59,1.76),float3(.80,.84,2.20),BrushIndex));
 """
 
 
@@ -78,19 +83,7 @@ def scar_material(directory):
         mat = ue.load_asset(path)
         if editor.get_metadata_tag(mat,'Pyrios.Aftercut') == SURFACE_VERSION:
             return mat
-        if editor.get_metadata_tag(mat,'Pyrios.Aftercut') in ('etched-ridge-8', 'etched-ridge-9', 'source-edge-10'):
-            # 仅更新原切面的发光和覆盖率，保留现有贴图、材质接线与参数。
-            node = edit.get_material_property_input_node(mat, ue.MaterialProperty.MP_EMISSIVE_COLOR)
-            if not isinstance(node, ue.MaterialExpressionCustom) or node.get_editor_property('description') != '源纹理切面与刃口':
-                raise RuntimeError('现有斩痕的材质接线与制作记录不符')
-            node.set_editor_property('code', SHADE)
-            if edit.recompile_material(mat):
-                raise RuntimeError('斩痕刃心编译失败')
-            editor.set_metadata_tag(mat,'Pyrios.Aftercut',SURFACE_VERSION)
-            if not editor.save_loaded_asset(mat,False):
-                raise RuntimeError('斩痕材质保存失败')
-            return mat
-        if editor.get_metadata_tag(mat,'Pyrios.Aftercut') not in ('etched-ridge-7', 'painted-spine-6', 'three-incisions-1', 'source-edge-1', 'refracted-edge-1', 'refracted-edge-2', 'source-lamella-1', 'source-lamella-2', 'fluted-scar-1','rift-facets-2','slow-reference-edge-1','slow-reference-edge-2','three-incisions-2','reference-spine-1','travelling-spine-2','brushed-spine-3','brushed-spine-4','painted-spine-5','reference-diagonals-5', VERSION):
+        if editor.get_metadata_tag(mat,'Pyrios.Aftercut') not in ('source-edge-11','source-edge-10','etched-ridge-9','etched-ridge-8','etched-ridge-7', 'painted-spine-6', 'three-incisions-1', 'source-edge-1', 'refracted-edge-1', 'refracted-edge-2', 'source-lamella-1', 'source-lamella-2', 'fluted-scar-1','rift-facets-2','slow-reference-edge-1','slow-reference-edge-2','three-incisions-2','reference-spine-1','travelling-spine-2','brushed-spine-3','brushed-spine-4','painted-spine-5','reference-diagonals-5', VERSION):
             raise RuntimeError('已有未识别的斩痕材质 '+path)
         edit.delete_all_material_expressions(mat)
     else:
@@ -115,9 +108,11 @@ def scar_material(directory):
         sample.set_editor_properties(dict(texture=t,sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_COLOR))
         coords = edit.create_material_expression(mat,ue.MaterialExpressionCustom,-740,-280+i*140)
         if key == 'Edge':
-            mapping = 'return float2(lerp(.08,.91,UV.x),.008+.94*abs(2*UV.y-1));'
+            mapping = 'return float2(lerp(.08,.91,UV.x),.010+.11*abs(2*UV.y-1));'
         elif key == 'Highlight':
             mapping = 'return float2(lerp(.12,.96,UV.x),.07+.85*abs(2*UV.y-1));'
+        elif key in ('Threads','ThreadMask'):
+            mapping = 'return float2(.04+.91*UV.x,.065+.87*UV.y);'
         else:
             mapping = 'return float2(lerp(.12,.94,UV.x),.09+.88*abs(2*UV.y-1));'
         configure_native_custom(ue,coords,['UV'],mapping,'CMOT_Float2','原图切面展开',native_sync=lambda _,call:call())

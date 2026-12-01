@@ -158,6 +158,7 @@ SKILL_SURFACES = {
 
 def style_actions(only_skills=False):
     from pyrios_blade_reach import fit_blade_meshes
+    from pyrios_skill_blade_ink import source_blade_ink
     mats={} if only_skills else {name:material(name,code) for name,code in [('Blade',BLADE),('Glint',GLINT),('Slipstream',WAKE)]}
     count=0
     for path in systems():
@@ -181,6 +182,8 @@ def style_actions(only_skills=False):
                 if not isinstance(source,ue.MaterialInstanceConstant):
                     raise RuntimeError('技能粒子原材质缺失 '+source_name)
                 dest=source.get_path_name()
+                if 'HighLight' in name or 'light_edge' in name:
+                    dest=source_blade_ink(source,'light_edge' in name).get_path_name()
             else:
                 dest=mats[style].get_path_name()
             for entry in LIB.authoring_get_renderer_identities(system,name).renderers:
@@ -189,8 +192,6 @@ def style_actions(only_skills=False):
                     continue
                 idx=entry.renderer_index
                 old=json.loads(LIB.authoring_get_renderer_data(system,name,idx).property_values)
-                if is_skill and not any(LOOK+'/M_Pyrios_'+n+'.' in str(old) for n in ('Blade','Glint','Slipstream','Emberglow')):
-                    continue
                 if kind=='NiagaraMeshRendererProperties':
                     slots=old.get('OverrideMaterials',old.get('overrideMaterials',[]))
                     if len(slots)!=1:
@@ -198,15 +199,18 @@ def style_actions(only_skills=False):
                     slot=slots[0]
                     if slot.get('userParamBinding',{}).get('parameter',{}).get('name','None')!='None':
                         continue
-                    if slot.get('explicitMat',{}).get('refPath')==dest:
-                        continue
+                    current=slot.get('explicitMat',{}).get('refPath','')
                     update={'bOverrideMaterials':True,'OverrideMaterials':[{'ExplicitMat':dest}]}
                 else:
                     if old.get('MaterialUserParamBinding',{}).get('parameter',{}).get('name','None')!='None':
                         continue
-                    if old.get('Material',{}).get('refPath')==dest:
-                        continue
+                    current=old.get('Material',{}).get('refPath','')
                     update={'Material':dest}
+                if current == dest:
+                    continue
+                if is_skill and current != source.get_path_name() and not any(
+                        LOOK+'/M_Pyrios_'+n+'.' in current for n in ('Blade','Glint','Slipstream','Emberglow')):
+                    continue
                 res=LIB.authoring_set_renderer_data(system,name,idx,json.dumps(update))
                 if not res.succeeded:
                     raise RuntimeError(path+' '+name+': '+res.error)
@@ -214,11 +218,12 @@ def style_actions(only_skills=False):
                 if dest not in read:
                     raise RuntimeError('材质未绑定 '+name)
                 changed+=1
-        if is_skill and fit_blade_meshes(system):
+        resized = is_skill and fit_blade_meshes(system)
+        if is_skill and (changed or resized):
             ready = LIB.compile_authoring_batch(system)
             if not ready.native_ready or not ready.system_valid:
                 raise RuntimeError('技能刀光编译失败 ' + path)
-            changed += 1
+            changed += int(resized)
         if changed:
             if not ASSETS.save_loaded_asset(system,False):
                 raise RuntimeError('Niagara 保存失败 '+path)

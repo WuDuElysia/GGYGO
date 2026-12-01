@@ -96,9 +96,15 @@
 
 D3D12 单机固定侧机位实打到第二段后松手，前两段各命中一次。二段从起刀到自然收势连续录下 395 帧，另保留回到待机的 8 帧。将 LOD0 剑尖蒙皮顶点投影与同帧亮刃对齐，0.150 至 0.267 秒的连续 8 帧里，亮刃在剑尖外侧约 11 至 21 像素（此机位的 1033×343 画面）。原片焰边的细碎层次仍有差异。正式二段 Niagara 与材质完成制作，工具 7 项测试通过。命中火花已回池（空闲 1 个、在用 0 个），原组件释放断言仍报错。本轮未测联机或 Cook。[二段起刀到收刀完整慢放](../../Saved/Codex/PyriosUppercutFlame/Pyrios_Uppercut_Full.mp4) · [前后同机位慢放](../../Saved/Codex/PyriosUppercutFlame/Pyrios_Uppercut_Comparison.mp4) · [剑尖投影对照](../../Saved/Codex/PyriosUppercutFlame/SwordTip.jpg) · [原片与实机焰纹对照](../../Saved/Codex/PyriosUppercutFlame/Pyrios_Uppercut_Reference.mp4) · [实拍日志](../../Saved/Codex/PyriosUppercutFlame/Blade/play.log)
 
+首刀的原材质分层使用 125_YZ_01 拖尾、097_YZ_08 刃头和 100 晕光。237 在刃腹留下分叉，116_YZ_06 按原材质的 UV 参数画高光。三段空间斩使用原 andi_main 的 239 铺刃腹，再用 andi_main_line 的 204 细线与 709 遮罩切开刀纹。下劈两道高光分别使用 248、247，后续亮边使用 089。原图决定刃纹形状，UE 材质按粒子寿命控制掠光及透明度。
+
+特殊技用本招的 116_YZ_06 和 089 处理挑斩的亮面与外沿。强化特殊技头两道刀腹读取 119_LKJ_01，后续金弧用各自的 116_YZ_06 与 089。落斩与两项特殊技的 23 个高光／亮边材质槽已在编辑器中逐层回读。金色连斩的造型和退光对照了原游戏慢放 34.9–41.8 秒。[原版慢放](https://www.bilibili.com/video/BV1ZdLQ6SEYF/?t=35)
+
+D3D12 单机在固定侧机位分别录下改前和最终版。三连、特殊技、强化特殊技各命中 3、3、5 次，均自然收招，两版各取得 555、387、337 张连续视口帧。两版均未通过收招时的 FX 组件释放断言。刀光制作和原着色程序共 30 项工具测试通过。普通特殊技有同机位前后实拍，缺原片逐动作对时；本次未验证联机与 Cook。[原版录像与实打](../../Saved/Codex/PyriosAttackTextures/Pyrios_Attack_Original.mp4) · [前后同机位全段慢放](../../Saved/Codex/PyriosAttackTextures/Pyrios_Attack_Before_After.mp4) · [实机日志](../../Saved/Codex/PyriosAttackTextures/Final/play.log)
+
 特殊技和强化特殊技的刀面、亮边、雾与闪光按各层原材质实例绑定。实战对照看了[佩洛伊斯演示第 2 P，1 分 04 秒起](https://www.bilibili.com/video/BV1sGEy6mEKe/?p=2&t=64)。五个既有命中 Cue 使用独立接触星屑并保留命中音效。两份闪避资产是候选表现，独立闪避输入仍待玩法确定。
 
-2026-11-30 在 UE 5.9 的正式三连中按《绝区零》导出贴图的通道重做了刀纹与局部辉光。首刀用 116_YZ_03 的 Alpha 留出笔锋间隙，237 红通道形成分叉。上挑保留 089 的刃缘色差，116_YZ_06 的红通道控制掠光。第三段空间切痕用 239 区分刀腹与刃线。首刀与落斩材质实例分别回读到 237、239。实现参考了公开抓帧中先提取线性亮部再分尺度扩散的做法，仅调整攻击材质。亮色测试场的蓝晕仍弱于原片。[NapBloom 抓帧分析](https://www.imxqy.com/gametech/techart/zzz_post.html)
+2026-11-30 在 UE 5.9 的正式三连中按《绝区零》导出贴图的通道重做了刀纹与局部辉光。首刀用 116_YZ_03 的 Alpha 留出笔锋间隙，237 红通道形成分叉。上挑保留 089 的刃缘色差，116_YZ_06 的红通道控制掠光。第三段空间切痕用 239 区分刀腹与刃线。当时首刀与落斩的高光材质实例分别回读到 237、239。实现参考了公开抓帧中先提取线性亮部再分尺度扩散的做法，仅调整攻击材质。亮色测试场的蓝晕仍弱于原片。[NapBloom 抓帧分析](https://www.imxqy.com/gametech/techart/zzz_post.html)
 
 修改前后分别用正式攻击输入在同一机位录制，每次从起手到收招均有连续 555 帧。单机三段各命中一次，生命 1000 → 990 → 970 → 940。27 项制作与着色测试通过。两次实打的组件释放断言均未通过，修改后 Niagara 池记录命中火花空闲 1 个、在用 0 个。本次未验证联机。原片按动作对时，两边沿用各自镜头。[同机位半速](../../Saved/Codex/PyriosSourceBloom/Pyrios_Combo_Before_After.mp4) · [原片慢放对照](../../Saved/Codex/PyriosSourceBloom/Pyrios_Combo_Reference.mp4) · [实打日志](../../Saved/Codex/PyriosSourceBloom/Delivery/play.log)
 
