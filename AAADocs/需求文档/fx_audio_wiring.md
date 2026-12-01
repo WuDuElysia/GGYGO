@@ -10,6 +10,12 @@
 - 单机 D3D12 固定侧机位实打，三连、特殊技、强化特殊技分别命中 3、3、5 次，动作自然收尾，FX 组件均已释放。三连连续采集 555 帧，技能在同一测试关临时授予后由输入触发。联机和 Cook 未验。[运行日志](../../Saved/Codex/PyriosSourcePlayback/Final/play.log) · [原片与 UE 动作对时慢放](../../Saved/Codex/PyriosSourcePlayback/Pyrios_ZZZ_Combo.mp4) · [UE 两版同机位完整连段](../../Saved/Codex/PyriosSourcePlayback/Pyrios_UE_Combo.mp4)
 - 视觉未通过全量还原。对照实拍，首刀弧线相对角色偏高，第三段斩痕的交叉方向、焰尾与原片仍有差异。实机普攻特效首次附在角色 Mesh 根，原游戏逐刀的根变换与调用时序尚未还原。强化技 09 武器层的 A 挂点有原配置和实机双重依据。原游戏逐帧着色分支、半分辨率合成及部分脚本字段仍缺证据。
 
+### 本机 3.3.0 特效细节导出
+
+已从原包读取本批 47 个 Prefab 的 740 个粒子系统，按实际引用整理 290 份材质、288 张原纹理、53 个网格及 20 段动画。逐层页面可查看发射参数、运动曲线、材质纹理槽、UV、局部变换与绘制排序。另有 98 条从特效脚本负载中解出的材质动画曲线。导出包已校验，内含可离线浏览的索引、纹理原图和原始组件数据。[逐层索引](../../Saved/Codex/PyriosFXDetails/index.html) · [离线包](../../Saved/Codex/PyriosFXDetails/Pyrios_ZZZ_FX_Details.zip)
+
+首刀、上挑和空中斩 03_05 的 `root/Trail/rot` 均有独立 60 Hz 旋转动画，分别有 11、12、7 个关键帧。03_05 的高光、焰头、焰尾、侧纹与泛光使用各自的材质。焰头与焰尾共用流向图，主纹理、遮罩和溶解图均不同。已追到的材质引用中仍缺换武器碎片的一张主纹理，三段普攻的宿主启动帧、脚本曲线时基和原游戏当帧的 Shader Pass 仍待确认。[空中斩逐层数据](../../Saved/Codex/PyriosFXDetails/Pages/Eff_Pyrois_Attack_Normal_03_05_MeleeTrail.html) · [原纹理对照](../../Saved/Codex/PyriosFXDetails/Normal03_05_TextureLayers.jpg)
+
 ## 目标
 
 - 将有明确用途的 FX 接入角色动作，完成资源准备、播放、附着、自然结束与打断清理。
