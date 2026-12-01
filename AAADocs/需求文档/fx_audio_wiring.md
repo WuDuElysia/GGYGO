@@ -98,6 +98,8 @@ D3D12 单机固定侧机位实打到第二段后松手，前两段各命中一�
 
 首刀的原材质分层使用 125_YZ_01 拖尾、097_YZ_08 刃头和 100 晕光。237 在刃腹留下分叉，116_YZ_06 按原材质的 UV 参数画高光。三段空间斩使用原 andi_main 的 239 铺刃腹，再用 andi_main_line 的 204 细线与 709 遮罩切开刀纹。下劈两道高光分别使用 248、247，后续亮边使用 089。原图决定刃纹形状，UE 材质按粒子寿命控制掠光及透明度。
 
+第三段起手的三道切口各自在已经锁定的刃线上卷出蓝紫焰缘。原包 03、05、09 三组 MeleeTrail 的高光引用烟纹 340、扰动 148、遮罩 116_YZ_06 和色带 156。05 的 Smoke_trail 启用了 BlurFire，拖尾用 125、遮罩用 237、流向用 093、溶解用 067；03、09 的同名烟尾在 Prefab 中关闭。UE 用这些原图在切口粒子上画局部焰梢，焰梢的落点、高度和退光时序按录像重建。D3D12 单机三连逐段命中并自然收招，原有组件释放断言仍未通过。[原片和两版实机慢放](../../Saved/Codex/PyriosAerialFlame/Pyrios_Aerial_Flame.mp4) · [同机位局部图](../../Saved/Codex/PyriosAerialFlame/aerial_before_after.jpg) · [实打日志](../../Saved/Codex/PyriosAerialFlame/Final/play.log)
+
 特殊技用本招的 116_YZ_06 和 089 处理挑斩的亮面与外沿。强化特殊技头两道刀腹读取 119_LKJ_01，后续金弧用各自的 116_YZ_06 与 089。落斩与两项特殊技的 23 个高光／亮边材质槽已在编辑器中逐层回读。金色连斩的造型和退光对照了原游戏慢放 34.9–41.8 秒。[原版慢放](https://www.bilibili.com/video/BV1ZdLQ6SEYF/?t=35)
 
 D3D12 单机在固定侧机位分别录下改前和最终版。三连、特殊技、强化特殊技各命中 3、3、5 次，均自然收招，两版各取得 555、387、337 张连续视口帧。两版均未通过收招时的 FX 组件释放断言。刀光制作和原着色程序共 30 项工具测试通过。普通特殊技有同机位前后实拍，缺原片逐动作对时；本次未验证联机与 Cook。[原版录像与实打](../../Saved/Codex/PyriosAttackTextures/Pyrios_Attack_Original.mp4) · [前后同机位全段慢放](../../Saved/Codex/PyriosAttackTextures/Pyrios_Attack_Before_After.mp4) · [实机日志](../../Saved/Codex/PyriosAttackTextures/Final/play.log)

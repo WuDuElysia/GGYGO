@@ -6,6 +6,7 @@ import unreal as ue
 
 PROJECT = Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_dir()))
 sys.path.insert(0, str(PROJECT / 'AAADocs/Scripts'))
+from pyrios_aftercut_wake import add_aftercut_wake
 from pyrios_authored_arc import ARC, ground_sweep
 from pyrios_uppercut_arc import draw_uppercut_arc
 from pyrios_blade_reach import fit_blade_meshes, update_locked_cuts, update_slash_inputs
@@ -498,6 +499,7 @@ def build():
         restored = align_followup_swings(system,tool,assign) or restored
         restored = fit_blade_meshes(system) or restored
         if '_Unit00_' in system.get_name():
+            restored = add_aftercut_wake(system, DAWN) or restored
             restored = update_locked_cuts(system,tool) or restored
             restored = set_project_surface_enabled(system, SCARS, 'M_Pyrios_Aftercut', True) or restored
         if restored or brush or wash or light or travel or volume or extended or weapon_added or ground_or_sweep or styled:
