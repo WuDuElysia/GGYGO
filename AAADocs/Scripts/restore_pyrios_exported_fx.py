@@ -156,6 +156,22 @@ def drawing_changes(source, current, enabled):
     return delta
 
 
+def landing_crack_parameters(current, material_plan):
+    # 只提亮原裂纹贴图的 HDR 色，透明通道、遮罩及溶解仍由原材质控制。
+    name = '_MultiplyParticleColor'
+    red, green, blue, alpha = material_plan['params'][name]['value']
+    gain = 16.0
+    color = dict(r=red * gain, g=green * gain, b=blue * gain, a=alpha)
+    params = current['MaterialParameters']
+    vectors = params['vectorParameters']
+    existing = next((v for v in vectors if v['materialParameterName'] == name), None)
+    if existing and all(math.isclose(existing['value'][k], v, rel_tol=1e-6) for k, v in color.items()):
+        return {}
+    other_vectors = [v for v in vectors if v['materialParameterName'] != name]
+    override = dict(materialParameterName=name, value=color)
+    return {'MaterialParameters': dict(params, vectorParameters=other_vectors + [override])}
+
+
 def plan_system(system, original, plans, hidden, checked_materials):
     result = []
     names, converted = emitters(system), emitters(original)
@@ -211,6 +227,9 @@ def plan_system(system, original, plans, hidden, checked_materials):
                 if klass != kind or slot != index:
                     raise RuntimeError('渲染器类型与原槽不符 '+name)
                 delta = drawing_changes(source, current, source.get('bIsEnabled', True) and not suppressed)
+                if (key in members and prefab == 'Eff_Pyrois_Attack_Normal_03_16_Boom'
+                        and spec['path'] == 'root (1)/Root (3)/floor_Lightning' and rd['material'] in source_slots(source)):
+                    delta.update(landing_crack_parameters(current, materials[rd['material']]))
             if delta:
                 result.append((name, index, delta))
     return result
