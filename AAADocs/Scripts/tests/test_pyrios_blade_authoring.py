@@ -115,21 +115,34 @@ class RendererQueryTest(unittest.TestCase):
             lib.authoring_get_system_summary.return_value = SimpleNamespace(succeeded=True, emitters=[])
             self.assertFalse(blade.style_existing(system, None, True))
 
-    def test_uppercut_profile_reaches_toward_grip_and_keeps_crest_at_tip(self):
-        for refraction in (False, True):
-            with self.subTest(refraction=refraction):
-                section = blade.blade_section(uppercut=True, refraction=refraction)
-                # Ribbon 的中心是剑身中点，正面和背面的 .77 亮线都应落在刀尖。
-                self.assertLess(min(v['Position']['X'] for v in section), 0)
-                crest = [v['Position']['X'] for v in section if v['TextureV'] == .77]
-                self.assertEqual(crest, [.5, .5])
+    def test_uppercut_removes_owned_weapon_trail_only_once(self):
+        system = Mock()
+        system.get_name.return_value = blade.SYSTEMS[1][0]
+        emitters = [SimpleNamespace(emitter_name=blade.EMITTER)]
+        with ExitStack() as patches:
+            for fn in ('restore_source_surfaces','apply_combo_profile','align_followup_swings',
+                       'fit_blade_meshes','style_existing','draw_uppercut_arc'):
+                patches.enter_context(patch.object(blade, fn, return_value=False))
+            patches.enter_context(patch.object(blade, 'system_emitters', return_value=emitters))
+            editor = patches.enter_context(patch.object(blade, 'EDITOR'))
+            tool = patches.enter_context(patch.object(blade, 'tool'))
+            tool.side_effect = lambda *args, **kwargs: emitters.clear()
+            editor.get_metadata_tag.return_value = 'unknown'
+            with self.assertRaisesRegex(RuntimeError, '来源不明'):
+                blade.configure_uppercut(system)
+            tool.assert_not_called()
+            editor.get_metadata_tag.return_value = blade.SYSTEM_VERSION
+            self.assertTrue(blade.configure_uppercut(system))
+            self.assertFalse(blade.configure_uppercut(system))
+            tool.assert_called_once_with('NiagaraToolsets.NiagaraToolset_System.RemoveEmitter',
+                                         emitterRef={'system': blade.ref(system), 'emitterName': blade.EMITTER})
 
-    def test_uppercut_keeps_required_field_when_hiding_outer_arc(self):
+    def test_uppercut_draws_one_mesh_and_keeps_required_field(self):
         system = Mock()
         name = 'NS_Pyrios_Normal02_MainComposition_d7bd1888f9a7'
         system.get_name.return_value = name
-        for emitter in slashes.SOURCE_SURFACES[name]:
-            self.assertFalse(slashes.show_slash_surface(name, emitter), emitter)
+        visible = [emitter for emitter in slashes.SOURCE_SURFACES[name] if slashes.show_slash_surface(name, emitter)]
+        self.assertEqual(visible, [])
 
         field, = slashes.SOURCE_FIELDS[name]
         renderer = SimpleNamespace(renderer_class='GGYGOSignedFieldMeshRendererProperties', renderer_index=0)

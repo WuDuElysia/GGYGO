@@ -7,6 +7,7 @@ import unreal as ue
 PROJECT = Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_dir()))
 sys.path.insert(0, str(PROJECT / 'AAADocs/Scripts'))
 from pyrios_authored_arc import ARC, ground_sweep
+from pyrios_uppercut_arc import draw_uppercut_arc
 from pyrios_blade_reach import fit_blade_meshes, update_locked_cuts, update_slash_inputs
 from pyrios_combo_profiles import align_followup_swings, apply_combo_profile
 from pyrios_source_slashes import SOURCE_SURFACES, align_slash_directions, disable_replaced_surface, restore_source_surfaces, set_project_surface_enabled
@@ -238,12 +239,11 @@ def system_emitters(system):
 
 def style_existing(system, mat, live):
     changed=False
-    uppercut = live and system.get_name() == SYSTEMS[1][0]
     for em in system_emitters(system):
         name=em.emitter_name
-        if (name == EMITTER and not uppercut) or name in (FINISHER_BLADE, SCARS) or name in SOURCE_SURFACES.get(system.get_name(), {}):
+        if name in (EMITTER, FINISHER_BLADE, SCARS) or name in SOURCE_SURFACES.get(system.get_name(), {}):
             continue
-        # 固定的可见刀弧由活刃带替代。签名场仍由原动作场配置验证并消费。
+        # 原刀面的显隐由 restore_source_surfaces 负责。签名场继续由动作场消费。
         suppress=live and (name.startswith('M00_root_Trail_rot_') or name in SECONDARY_CUT or name in AIRBORNE_SMOKE)
         identities = LIB.authoring_get_renderer_identities(system, name)
         if not identities.succeeded:
@@ -254,12 +254,7 @@ def style_existing(system, mat, live):
                 raise RuntimeError(f'{system.get_path_name()} / {name}[{renderer.renderer_index}] 读取渲染器失败：{data.error}')
             old = json.loads(data.property_values)
             update={}
-            if name == EMITTER:
-                # 旧二段资产还带有偏离剑尖的外弦和闪片。实际刀带及其同轨折射继续使用。
-                material = (old.get('Material') or {}).get('refPath', '').rsplit('.', 1)[-1]
-                if material in ('MI_Pyrios_Prism_Echo', 'MI_Pyrios_Prism_Flare') and old.get('bIsEnabled', True):
-                    update = {'bIsEnabled': False}
-            elif live and 'SignedField' in renderer.renderer_class:
+            if live and 'SignedField' in renderer.renderer_class:
                 if name == 'M00_root_Trail_rot_Main_Distor' and old.get('bIsEnabled') is False:
                     update = {'bIsEnabled': True}
             elif suppress:
@@ -426,6 +421,22 @@ def finish(system):
     require(EDITOR.save_loaded_asset(system,False),'未保存 '+system.get_name())
     ue.log('EMBERGLOW_SAVED '+system.get_name())
 
+def configure_uppercut(system):
+    require(system.get_name() == SYSTEMS[1][0], '不是正式上挑 ' + system.get_name())
+    changed = restore_source_surfaces(system)
+    changed = apply_combo_profile(system, tool, assign) or changed
+    changed = align_followup_swings(system, tool, assign) or changed
+    changed = fit_blade_meshes(system) or changed
+    if EMITTER in {row.emitter_name for row in system_emitters(system)}:
+        require(EDITOR.get_metadata_tag(system, STAMP) in (
+            'live-v1','live-v2','live-v3','live-v4','live-v5','prism-v1','prism-v2',
+            'weapon-bevel-v3','weapon-filament-v4','weapon-filament-v5',SYSTEM_VERSION), '已有同名刀带且来源不明')
+        tool('NiagaraToolsets.NiagaraToolset_System.RemoveEmitter', emitterRef={'system':ref(system),'emitterName':EMITTER})
+        changed = True
+    changed = draw_uppercut_arc(system, tool, assign, module) or changed
+    return style_existing(system, None, True) or changed
+
+
 def build():
     material()  # 保留既有笔触材质供其它引用者使用。
     variants = build_prism_materials(DAWN)
@@ -450,26 +461,8 @@ def build():
             if installed or styled:
                 finish(system)
             continue
-        # 第二刀所有可见刀纹来自同一条武器骨采样带。
-        restored = restore_source_surfaces(system)
-        restored = apply_combo_profile(system,tool,assign) or restored
-        restored = align_followup_swings(system,tool,assign) or restored
-        restored = fit_blade_meshes(system) or restored
-        if EDITOR.get_metadata_tag(system,STAMP)==SYSTEM_VERSION:
-            styled = style_existing(system, variants[style], True)
-            if apply_blade_volume(system,EMITTER,field) or styled or restored:
-                finish(system)
-            continue
-        existing = [entry.emitter_name for entry in system_emitters(system)]
-        if EMITTER in existing:
-            require(EDITOR.get_metadata_tag(system,STAMP) in ('live-v1','live-v2','live-v3','live-v4','live-v5','prism-v1','prism-v2','weapon-bevel-v3','weapon-filament-v4','weapon-filament-v5'), '已有同名刀带且来源不明')
-            tool('NiagaraToolsets.NiagaraToolset_System.RemoveEmitter',emitterRef={'system':ref(system),'emitterName':EMITTER})
-        EDITOR.set_metadata_tag(system,'Pyrios.BladeVolume','')
-        EDITOR.set_metadata_tag(system,'Pyrios.BladeTrailTaper','')
-        add_live_blade(system, variants[style], end)
-        style_existing(system, variants[style], True)
-        apply_blade_volume(system,EMITTER,field)
-        finish(system)
+        if configure_uppercut(system):
+            finish(system)
     bp=ue.load_asset('/Game/Characters/Player/Pyrios/Abilities/GA_Pyrios_Attack_Combo')
     fx=ue.get_default_object(bp.generated_class()).get_editor_property('combo_steps')[2].get_editor_property('fx')
     for unit in [fx,*list(fx.get_editor_property('system_units'))]:
