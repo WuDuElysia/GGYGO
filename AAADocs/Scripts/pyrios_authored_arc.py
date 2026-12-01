@@ -15,7 +15,7 @@ LIB = ue.GGYGONiagaraCompileLibrary
 ARC = 'Pyrios_OpeningCrescent'
 ARC_VERSION = 'horizontal-crescent-4'
 ARC_SURFACE_VERSION = 'pearl-crescent-16'
-WASH_VERSION = 'scored-reflection-13'
+WASH_VERSION = 'diffuse-ground-wake-14'
 TAG = 'Pyrios.AuthoredSlash'
 
 # 时间沿整张弧面推进。白晕在挥刀前半拍变宽，后半拍只剩远侧的一段亮弦。
@@ -113,10 +113,10 @@ float2 plumeUV=clamp(float2(.27+.96*lag,.53+bank*.84+lag*.25),.015,.985);
 float plume=Texture2DSample(FlowMask,FlowMaskSampler,plumeUV).r;
 float scatter=crossFalloff*(.65*spill+.68*wake)*(.38+.42*sqrt(saturate(plume))+.20*forkBrush);
 float edgeFade=1-smoothstep(.88,.998,abs(y));
-Coverage=fade*edgeFade*saturate(.60*pearl+.83*thread+.58*veil+.71*scatter+.89*scored);
+Coverage=fade*edgeFade*saturate(.25*pearl+.40*thread+.47*veil+.66*scatter+.32*scored);
 Tint=float3(.011,.026,.102);
-return fade*edgeFade*(pearl*float3(.93,1.55,3.36)+scored*float3(.10,.46,4.25)+thread*float3(.055,.30,3.60)
-    +veil*float3(.024,.12,1.47)+scatter*float3(.069,.32,1.79));
+return fade*edgeFade*(pearl*float3(.35,.49,1.36)+scored*float3(.07,.16,1.49)+thread*float3(.06,.14,1.45)
+    +veil*float3(.065,.088,.76)+scatter*float3(.10,.14,.95));
 
 """
 

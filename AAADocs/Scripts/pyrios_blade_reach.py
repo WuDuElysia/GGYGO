@@ -19,10 +19,17 @@ MESH_AXES = {
     'Plane002': 'xz', 'Plane009': 'xz', 'Cylinder003': 'xz',
 }
 # 原长切口长度同时驱动网格和沿刃移动的光。地面的扫光有独立宽度和范围。
-CUT_LENGTH = 'Particles.UniqueID==0 ? 612.0 : (Particles.UniqueID==1 ? 567.0 : 470.0)'
+# 原 FXMD_DAO_001 在刃面内约 3 米。03/09 的主刀面局部倍率约 1.87；
+# 05 的焰头局部倍率 1.013、起始大小 2。按此包围尺寸换算到项目切口，扣除现有网格 X 倍率 1.85。
+CUT_LENGTH = 'Particles.UniqueID==1 ? 329.0 : 304.0'
+CUT_LIFETIME = 'Particles.UniqueID==0 ? .154 : (Particles.UniqueID==1 ? .265 : .305)'
+# 仅切口刀面与焰缘使用这个颜色绑定。G 的符号表示行刀方向，绝对值是出生后的真实秒数。
+CUT_BRUSH_COLOR = 'float4(Particles.Color.r,Particles.CutReverse ? -Particles.Age : Particles.Age,Particles.UniqueID*.5,Particles.Color.a)'
+CUT_REACH = 'lerp(.24,1.0,1.0-pow(1.0-saturate(Particles.Age/.056),2))'
+CUT_GIRTH = 'lerp(1.0,.27,saturate((Particles.NormalizedAge-.46)/.52))'
 # 三刀按原录像的低扫、斜切和反向高斩分开。用招式坐标系在出生时落笔，
 # 避免较长的游戏帧跨过两次穿切，把后一刀的方向画在前一道切痕上。
-CUT_BURSTS = (.044, .088, .138)
+CUT_BURSTS = (.007, .055, .173)
 
 
 def stroke_vector(vectors):
@@ -33,8 +40,8 @@ def stroke_vector(vectors):
     return f'(Particles.UniqueID==0 ? {a} : (Particles.UniqueID==1 ? {b} : {c}))'
 
 
-CUT_CENTER = 'Engine.Owner.Position + ' + stroke_vector(((-106, 52, 72), (-59, 12, 50), (70, -4, 101)))
-CUT_AXIS = 'normalize(' + stroke_vector(((-.87, .47, -.12), (.88, .44, .26), (-.72, -.34, .60))) + ')'
+CUT_CENTER = 'Engine.Owner.Position + ' + stroke_vector(((-35, -58, 41), (-8, 16, 87), (-70, -132, 121)))
+CUT_AXIS = 'normalize(' + stroke_vector(((.50, .84, .14), (-.41, -.74, -.54), (-.35, -.90, -.18))) + ')'
 CUT_LOCK = '!Particles.CutFixed && Particles.HasContact'
 CUT_POSITION = 'Particles.CutLockNow ? Particles.CutStart : Particles.Position'
 # 锁定后由网格自身的朝向还原世界轴，灯光、地面反射和折射沿同一次入刀走。
@@ -120,10 +127,11 @@ def update_locked_cuts(system, tool):
     script = dict(system={'refPath': system.get_path_name()}, emitterName='Pyrios_AftercutMarks',
                   scriptName='ParticleUpdateScript')
     targets = {'Particles.CutLength': CUT_LENGTH, 'Particles.WashSize': GROUND_SIZE,
+               'Particles.CutReach': CUT_REACH, 'Particles.CutGirth': CUT_GIRTH, 'Particles.CutBrushColor': CUT_BRUSH_COLOR,
                'Particles.CutLockNow': CUT_LOCK, 'Particles.CutDirection': CUT_DIRECTION,
                'Particles.Position': CUT_POSITION, 'Particles.CutReverse': 'false'}
     changed = update_slash_inputs(tool, dict(script, scriptName='ParticleSpawnScript'),
-                                  {'Particles.CutStart': CUT_CENTER})
+                                  {'Particles.CutStart': CUT_CENTER, 'Particles.Lifetime': CUT_LIFETIME})
     changed = update_slash_inputs(tool, script, targets) or changed
     emitter_script = dict(script, scriptName='EmitterUpdateScript')
     modules = tool(NS + 'GetScriptStackTopology', scriptRef=emitter_script)['modules']

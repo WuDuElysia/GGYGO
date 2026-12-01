@@ -9,7 +9,7 @@ sys.path.insert(0, str(PROJECT / 'AAADocs/Scripts'))
 from pyrios_aftercut_wake import add_aftercut_wake
 from pyrios_authored_arc import ARC, ground_sweep
 from pyrios_uppercut_arc import draw_uppercut_arc
-from pyrios_blade_reach import fit_blade_meshes, update_locked_cuts, update_slash_inputs
+from pyrios_blade_reach import CUT_BRUSH_COLOR, CUT_GIRTH, CUT_REACH, fit_blade_meshes, update_locked_cuts, update_slash_inputs
 from pyrios_combo_profiles import align_followup_swings, apply_combo_profile
 from pyrios_source_slashes import SOURCE_SURFACES, align_slash_directions, disable_replaced_surface, restore_source_surfaces, set_project_surface_enabled
 from pyrios_normal03_finisher import refine_normal03
@@ -382,8 +382,8 @@ def animate_opening_marks(system):
     work = [assign('ParticleSpawnScript',emitter=SCARS,
                    CutDrawCenter=('Position','Particles.Position'),CutDrawScale=('Vector','float3(0,0,0)')),
             assign('ParticleUpdateScript',emitter=SCARS,
-                   CutReach=('Float','1.0-.86*pow(1.0-saturate((Particles.NormalizedAge-.06)/.31),2)'),
-                   CutGirth=('Float','lerp(1.0,.085,saturate((Particles.NormalizedAge-.34)/.58))')),
+                   CutReach=('Float',CUT_REACH),
+                   CutGirth=('Float',CUT_GIRTH)),
             assign('ParticleUpdateScript',emitter=SCARS,
                    CutDrawScale=('Vector','Particles.Scale * float3(Particles.CutReach,Particles.CutGirth,sqrt(Particles.CutGirth))'),
                    CutDrawCenter=('Position',f'Particles.Position - Particles.CutDirection * ((Particles.CutReverse ? -1.0 : 1.0) * {50.0*length_scale:.6f} * Particles.Scale.x * (1.0-Particles.CutReach))'))]
@@ -405,9 +405,9 @@ def bind_cut_brushes(system):
         if 'M_Pyrios_Aftercut.M_Pyrios_Aftercut' in data.property_values:
             faces.append(entry.renderer_index)
     require(len(faces)==1,'未找到唯一的三连切面渲染器')
-    # 用 B 通道选原画的行，R/G/A 仍分别是显影、方向和退光；折射读取原粒子色。
+    # 用 B 通道选原画的行，R/A 是显影和退光，G 传递带行刀方向的时间；折射读取原粒子色。
     work=[assign('ParticleUpdateScript',emitter=SCARS,CutBrushColor=('LinearColor',
-          'float4(Particles.Color.rg,Particles.UniqueID*.5,Particles.Color.a)'))]
+          CUT_BRUSH_COLOR))]
     bind_animated_shape(system,SCARS,work,faces,dict(ColorBinding='CutBrushColor'))
     EDITOR.set_metadata_tag(system,tag,'three-strokes-1')
     return True

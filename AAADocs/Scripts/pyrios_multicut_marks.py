@@ -4,7 +4,7 @@ from math import sin, pi
 
 import unreal as ue
 
-from pyrios_blade_reach import CUT_BURSTS, CUT_CENTER, CUT_DIRECTION, CUT_LENGTH, CUT_LOCK, CUT_POSITION
+from pyrios_blade_reach import CUT_BURSTS, CUT_CENTER, CUT_DIRECTION, CUT_LENGTH, CUT_LIFETIME, CUT_LOCK, CUT_POSITION
 
 from pyrios_authored_arc import cut_brush
 from zzz_fx_material_ue import configure_native_custom
@@ -13,65 +13,72 @@ from zzz_fx_niagara_ue import EMPTY_EMITTER, NiagaraBuilder
 
 SCARS = 'Pyrios_AftercutMarks'
 VERSION = 'reference-diagonals-ground-7'
-SURFACE_VERSION = 'source-thread-12'
+SURFACE_VERSION = 'native-aerial-strokes-15'
 # Normal03 的 03/09_MeleeTrail 原 andi_main 刀面，以及三次 MeleeTrail 共用的 light_edge 与高光遮罩。
 TEXTURES = {'Face': 'Eff_MeleeTrail_239_4f346e732ad4', 'Edge': 'Eff_MeleeTrail_089_LYX_01_2d474876c2a0',
             'Highlight': 'Eff_MeleeTrail_116_YZ_06_f2c948b7ce36',
             'Threads': 'Eff_Trail_204_c3f1ad7ab970', 'ThreadMask': 'Eff_Mask_709_ad14516c25f7'}
+# 05 的 andi 和两道 Line_Side 在原包里各有自己的实例与纹理。
+MIDDLE_SURFACES = {
+    'MI_Eff_Objects_XL_GUID2d323b2e5c70593418b5063a9ba73083_603e2332bfdc': (
+        ('MidFace','_MainTex','Eff_MeleeTrail_245'),('MidMask','_MaskTex','Eff_Mask_1059')),
+    'MI_Eff_Objects_XL_GUIDf2f9fd33fd8050742a4d3a227cc994e5_ae92847177fe': (
+        ('SideThread','_MainTex','Eff_Trail_143'),('SideWarp','_DistortionTex','Eff_Noise_098_XLL_01')),
+    'MI_Eff_Objects_XL_GUID3bb950557a7035943a2fed76b880e0cc_f461c647b46c': (
+        ('SideNib','_MaskTex','Eff_MeleeTrail_119_WBH_01'),),
+}
 SHADE = """
 float u = saturate(UV.x);
-float travel = lerp(u,1-u,Reverse);
-float reveal = 1-smoothstep(Progress-.09,Progress,travel);
+float travel = SignedTime<0. ? 1.-u : u;
+float sec = abs(SignedTime);
+float age = saturate(Age);
 float life = saturate(Life);
-float profile = saturate(Face.r);
+// 网格已经从入笔端展开。只在最新出现的刃尖柔化过渡，避免几何和材质各裁一遍长度。
+float reveal = 1-smoothstep(Progress+.04,Progress+.13,travel);
+float ends = smoothstep(.0,.035,u)*(1-smoothstep(.962,1.,u));
+float middle = 1.-step(.25,abs(BrushIndex-.5));
+float profile = lerp(saturate(Face.r),saturate(MidFace.r*MidMask.r),middle);
 float gloss = max(Edge.r,max(Edge.g,Edge.b));
 float row = 1+floor(2*saturate(BrushIndex)+.5);
-// 三种方向共用一张分区笔纹。按入刀方向采样，刀背的斜纹始终收向出刃端。
-float y = clamp(UV.y+.026*(profile-.5),.004,.996);
-float2 brushUV = float2(travel,(row+y)*.25);
-float3 mark = Texture2DSample(Brush,BrushSampler,brushUV).rgb;
-float outside = Texture2DSample(Brush,BrushSampler,float2(travel,(row+min(.997,y+.065))*.25)).r;
-float edgeLip = saturate((mark.r-outside)*1.7);
-float mass = mark.r;
-float rim = mark.g;
-float gouge = mark.b;
-float t = saturate(.59*Progress+.33*(1-life));
-float delta = travel-t;
-float head = exp2(-pow(delta/(delta>0 ? .072 : .168),2));
-float cut = pow(life,.53)*reveal;
-float3 N = normalize(FacetNormal);
-float wall = saturate(.5+.5*dot(N,normalize(float3(-.48,.28,.82))));
-float grazing = 1-saturate(abs(dot(N,normalize(View))));
-float back = mass*(.22+.78*wall)*(.35+.65*profile);
-float3 color = back*lerp(float3(.006,.009,.045),float3(.024,.095,.49),Highlight.r);
-color *= 1-.92*gouge;
-float wake = exp2(-5.5*abs(delta));
-color += rim*(.22+.78*wake)*(.33+.67*wall)*(.71+.29*gloss)*float3(.045,.36,1.42);
-color += edgeLip*(.12+.88*wake)*float3(.12,.66,2.15);
-color += (edgeLip+.27*rim)*head*(.55+.45*grazing)*float3(4.9,6.7,8.8);
-color += head*back*(1-gouge)*float3(.36,.82,1.65);
-// 锋线两侧共享带刻纹的刃腹，入刀和出刃处收尖。
-float taper = saturate(4.0*u*(1.0-u));
-float spineDist = abs(UV.y-.5-.038*(profile-.5)-.023*(gouge-.5));
-float spine = exp2(-pow(spineDist/(.030+.10*taper),2));
-float shoulder = exp2(-pow(spineDist/(.085+.20*taper),2));
-float grain = .38+.62*saturate(.65*profile+.35*gloss);
-float ridge = spine*grain*(.62+.38*wall);
-// 239 形成刃腹的缺口，089 的亮线和 116 的高光决定哪段纹路向两侧发光。
-float3 edgeColor = Edge.rgb / max(gloss,.015);
-float glint = spine*head*(.52+.48*grazing)*(.22+.78*gloss);
-float3 hotEdge = glint*lerp(float3(.30,.66,1.7),float3(3.8,5.0,7.2)*edgeColor,gloss);
-float3 bleed = max(hotEdge-.45,0)*(.25+.75*Highlight.r);
-// 原 andi_main_line 以 204 的多条时断时续的白线穿过 709 的软遮罩。
-float threads = Threads.r*ThreadMask.r*(.16+.84*sqrt(profile));
-float veinLight = threads*(.38+.68*head+.40*wake)*(1-.62*gouge);
-float inkShoulder = shoulder*saturate(profile)*(.32+.68*mass);
-Coverage = cut*taper*saturate(.95*spine + .84*inkShoulder + .12*rim + .68*threads);
-// 光晕随笔锋掠过，刃心仍保留刻纹和暗槽。
-float halo = max(shoulder-spine,0)*grain*(.35+.65*head);
-return cut*taper*(halo*float3(.054,.15,1.12)*(.22+.78*profile)+bleed*shoulder+color*(.40*shoulder+.31*spine)
-    +ridge*float3(.070,.18,1.42)*(.24+.76*profile)+hotEdge
-    +veinLight*lerp(float3(.22,.59,1.76),float3(.80,.84,2.20),BrushIndex));
+float y = UV.y-.5+.020*(profile-.5);
+float3 mark = Texture2DSample(Brush,BrushSampler,float2(travel,(row+clamp(y+.5,.005,.995))*.25)).rgb;
+float fibers = lerp(Threads.r,SideThread.r,middle)*ThreadMask.r;
+float vein = mark.g*(1-.71*mark.b);
+float hotPosition = lerp(.29,.94,smoothstep(.02,.60,age));
+float lag = travel-hotPosition;
+float head = exp2(-pow(lag/(lag<0 ? .175 : .065),2));
+float sourceAge = saturate(sec/lerp(.060,.150,middle));
+float early = saturate(sourceAge/.0462)*saturate((1.-sourceAge)/.2359);
+float edgeAge = saturate(sec/lerp(.080,.150,middle));
+float edgeLight = saturate(edgeAge/.0308)*saturate((1.-edgeAge)/.4226);
+// 刃背一侧形成靛蓝切面，白脊只在移动的受光段扩宽，端头留一道细锋。
+float axis = y-.024*(vein-.4);
+float aa = clamp(.45*fwidth(axis),.009,.095);
+float peak = max(0.,sin(3.14159*u));
+float width = .026+.040*peak+.026*head+aa;
+float ridge = exp2(-1.5*pow(axis/width,2));
+float bevel = exp2(-1.3*pow((axis-.085)/(.14+.04*peak),2));
+float body = exp2(-1.1*pow((axis-.066)/.31,2))*(.52+.39*mark.r+.09*profile);
+float wall = saturate(.52+.48*dot(normalize(FacetNormal),normalize(float3(-.48,.28,.82))));
+float inside = body*(.39+.61*wall)*(1-.81*mark.b);
+float split = fibers*bevel*(.25+.75*sqrt(profile));
+float edge = ridge*(.68+.32*gloss)*(1-.33*mark.b);
+float spark = head*(.26+.74*early);
+float remnant = exp2(-11.*sec)*(.40+.60*gloss);
+float strand = edge*(.22+.90*edgeLight+spark*early*3.0+remnant);
+float threadFlash = ridge*remnant*(.35+.65*vein)*(.45+.55*wall);
+float3 face = inside*lerp(float3(.009,.006,.078),float3(.053,.044,.40),Highlight.r);
+float3 spec = lerp(float3(.30,.38,2.22),float3(4.95,5.45,7.35),saturate(.17+.74*spark+.19*early+.12*gloss));
+// 05 两侧的细线比焰头和刀面留得久。遮罩的细笔位于色层边缘，中心保留负形。
+float sideT = saturate(sec/.20);
+float sideAlpha = saturate(sideT/.0862)*saturate((1.-sideT)/.4431);
+float flank = exp2(-pow((axis-.23-.07*(SideWarp.r-.5))/(.045+aa),2));
+float otherFlank = exp2(-pow((axis+.27+.04*(SideWarp.g-.5))/(.031+aa),2));
+float sideLines = middle*sideAlpha*(flank*fibers+otherFlank*SideNib.r);
+float3 etch = sideLines*float3(.24,.31,2.21)+(split+.15*vein*bevel)*lerp(float3(.085,.092,.69),float3(.36,.46,2.4),early);
+float mask = ends*reveal*life;
+Coverage = mask*saturate(1.12*edge + body*(.81+.13*profile) + .36*split + .72*sideLines);
+return mask*(face + etch + strand*spec + threadFlash*float3(.83,.93,2.15) + bevel*(.13+.64*spark)*float3(.07,.12,1.3));
 """
 
 
@@ -83,20 +90,34 @@ def scar_material(directory):
         mat = ue.load_asset(path)
         if editor.get_metadata_tag(mat,'Pyrios.Aftercut') == SURFACE_VERSION:
             return mat
-        if editor.get_metadata_tag(mat,'Pyrios.Aftercut') not in ('source-edge-11','source-edge-10','etched-ridge-9','etched-ridge-8','etched-ridge-7', 'painted-spine-6', 'three-incisions-1', 'source-edge-1', 'refracted-edge-1', 'refracted-edge-2', 'source-lamella-1', 'source-lamella-2', 'fluted-scar-1','rift-facets-2','slow-reference-edge-1','slow-reference-edge-2','three-incisions-2','reference-spine-1','travelling-spine-2','brushed-spine-3','brushed-spine-4','painted-spine-5','reference-diagonals-5', VERSION):
+        if editor.get_metadata_tag(mat,'Pyrios.Aftercut') not in ('native-aerial-strokes-14','native-aerial-strokes-13','aerial-strokes-13','source-thread-12','source-edge-11','source-edge-10','etched-ridge-9','etched-ridge-8','etched-ridge-7', 'painted-spine-6', 'three-incisions-1', 'source-edge-1', 'refracted-edge-1', 'refracted-edge-2', 'source-lamella-1', 'source-lamella-2', 'fluted-scar-1','rift-facets-2','slow-reference-edge-1','slow-reference-edge-2','three-incisions-2','reference-spine-1','travelling-spine-2','brushed-spine-3','brushed-spine-4','painted-spine-5','reference-diagonals-5', VERSION):
             raise RuntimeError('已有未识别的斩痕材质 '+path)
+    else:
+        mat = None
+    textures = {k:ue.load_asset('/Game/Characters/Shared/FX/ZZZ/Textures/'+v) for k,v in TEXTURES.items()}
+    for instance,slots in MIDDLE_SURFACES.items():
+        source = ue.load_asset('/Game/Characters/Shared/FX/ZZZ/MaterialInstances/'+instance)
+        if not isinstance(source,ue.MaterialInstanceConstant):
+            raise RuntimeError('缺少中间一斩的原材质 '+instance)
+        for pin,slot,expected in slots:
+            texture = edit.get_material_instance_texture_parameter_value(source,slot)
+            if not isinstance(texture,ue.Texture2D) or not texture.get_name().startswith(expected+'_'):
+                raise RuntimeError('中间一斩的原贴图不匹配 '+instance+' '+slot)
+            textures[pin] = texture
+    if not all(isinstance(t,ue.Texture2D) for t in textures.values()):
+        raise RuntimeError('缺少 Normal03 原刀面、亮刃或高光遮罩')
+    if mat:
         edit.delete_all_material_expressions(mat)
     else:
         mat = ue.AssetToolsHelpers.get_asset_tools().create_asset(name,directory,ue.Material,ue.MaterialFactoryNew())
-    textures = {k:ue.load_asset('/Game/Characters/Shared/FX/ZZZ/Textures/'+v) for k,v in TEXTURES.items()}
-    if not all(isinstance(t,ue.Texture2D) for t in textures.values()):
-        raise RuntimeError('缺少 Normal03 原刀面、亮刃或高光遮罩')
+    if not mat:
+        raise RuntimeError('空间斩刀面材质创建失败 '+path)
     mat.set_editor_properties(dict(blend_mode=ue.BlendMode.BLEND_ALPHA_COMPOSITE,
         shading_model=ue.MaterialShadingModel.MSM_UNLIT,two_sided=True,used_with_niagara_mesh_particles=True))
     uv = edit.create_material_expression(mat,ue.MaterialExpressionTextureCoordinate,-900,0)
     color = edit.create_material_expression(mat,ue.MaterialExpressionParticleColor,-600,380)
     node = edit.create_material_expression(mat,ue.MaterialExpressionCustom,-250,0)
-    configure_native_custom(ue,node,['UV',*textures,'Life','Progress','Reverse','FacetNormal','View','Brush','BrushIndex'],SHADE,'CMOT_Float3','源纹理切面与刃口',
+    configure_native_custom(ue,node,['UV',*textures,'Age','Life','Progress','SignedTime','FacetNormal','View','Brush','BrushIndex'],SHADE,'CMOT_Float3','源纹理切面与刃口',
                             native_sync=lambda _,call:call(),additional_outputs=[('Coverage','CMOT_Float1')])
     def connect(src,pin,dst,field):
         if not edit.connect_material_expressions(src,pin,dst,field):
@@ -111,7 +132,7 @@ def scar_material(directory):
             mapping = 'return float2(lerp(.08,.91,UV.x),.010+.11*abs(2*UV.y-1));'
         elif key == 'Highlight':
             mapping = 'return float2(lerp(.12,.96,UV.x),.07+.85*abs(2*UV.y-1));'
-        elif key in ('Threads','ThreadMask'):
+        elif key in ('Threads','ThreadMask','SideThread','SideWarp','SideNib'):
             mapping = 'return float2(.04+.91*UV.x,.065+.87*UV.y);'
         else:
             mapping = 'return float2(lerp(.12,.94,UV.x),.09+.88*abs(2*UV.y-1));'
@@ -124,10 +145,12 @@ def scar_material(directory):
     brush = edit.create_material_expression(mat,ue.MaterialExpressionTextureObjectParameter,-680,640)
     brush.set_editor_properties(dict(parameter_name='Brush',texture=cut_brush(directory),sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_MASKS))
     connect(brush,'',node,'Brush')
+    age = edit.create_material_expression(mat,ue.MaterialExpressionParticleRelativeTime,-600,510)
+    connect(age,'',node,'Age')
     connect(color,'B',node,'BrushIndex')
     connect(color,'A',node,'Life')
     connect(color,'R',node,'Progress')
-    connect(color,'G',node,'Reverse')
+    connect(color,'G',node,'SignedTime')
     if (not edit.connect_material_property(node,'',ue.MaterialProperty.MP_EMISSIVE_COLOR)
             or not edit.connect_material_property(node,'Coverage',ue.MaterialProperty.MP_OPACITY) or edit.recompile_material(mat)):
         raise RuntimeError('斩痕原纹理材质编译失败')
@@ -203,7 +226,7 @@ def add_opening_marks(system,directory,mat,tool,target,assign,module,weapon_fram
                     outputTargets=[target('HasContact','Bool'), target('Contact','Position')])
 
     work.extend([sample_weapon(ps),assign(ps,emitter=SCARS,Alive=('Bool','Particles.Alive && Particles.HasContact'),
-        Lifetime=('Float','Particles.UniqueID == 0 ? .255 : (Particles.UniqueID == 1 ? .224 : .190)'),
+        Lifetime=('Float',CUT_LIFETIME),
         CutStart=('Position',CUT_CENTER),CutFixed=('Bool','false'),CutReverse=('Bool','false'),
         Position=('Position','Particles.Contact'),Scale=('Vector','float3(0,0,0)'),
         MeshOrientation=('Quat','float4(0,0,0,1)'),Color=('LinearColor','float4(0,0,0,0)')),
