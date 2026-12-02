@@ -4,6 +4,14 @@
 
 **本次佩洛伊斯特效还原的验收要求**　佩洛伊斯每个动作的正式特效均使用对应的绝区零导出 Prefab、网格、纹理、材质和曲线。以原游戏的实际调用和同动作画面确定哪些层播放。原片没有的附加表现不添加，缺失的挂点、时序或渲染证据注明来源和不确定性。亮度等用户指定调整落在对应原资产的 UE 绘制层。
 
+## 原包曲线在生产招式中的播放
+
+三段普攻使用的九个 Prefab 在原包中启用了 Animation 自动播放。沿各自的默认片段和节点路径，把十六份 UE 曲线接到了生产 Niagara 的粒子变换。系统按 Prefab 激活后的秒数读取刀面四元数或局部平移，同一刀的高光、焰头和焰尾继承同一父节点，分别按各自寿命消散。空中第二道对应的 `03_05_MeleeTrail` 明确引用 `Normal_03_Trail_08`；`03_03_MeleeTrail` 和 `03_09_MeleeTrail` 的原 Prefab 没有默认动画，继续由自己的粒子系统驱动。三处带 Hit 名称的位移动画继续沿用所在演出的条件。顶层逐刀宿主、根挂点和起始时机仍只有部分原包依据，现有按原片校准的位置和时点单列保留。[制作脚本](../Scripts/bind_pyrios_combo_motion.py)
+
+落斩的地表裂痕、拖痕、电纹和外圈辉光，分别使用对应原粒子节点的四通道自定义数据，以各自粒子的归一化寿命驱动原材质。单机 D3D12 实打中，这四层共取得 103 个有效采样，覆盖出现到消退，逐通道对照原切线的最大偏差小于 0.000001。三段各命中一次，靶生命由 1000 依次降至 990、970、940，动作自然结束，组件全部释放。对比录像保留 555 个连续 UE 视口帧，机位依原片角色姿态和场地透视重建。参考片在 9.95 秒切到下一招，后续只呈现实机收刀。原片空中横向蓝斩和触地竖向亮弧仍比 UE 更清楚。本次验证范围为单机。[原片与实机对照](../../Saved/Codex/PyriosComboSourceCurves/ClipBindings/Pyrios_Combo_Original_vs_UE.mp4) · [实机四分之一速](../../Saved/Codex/PyriosComboSourceCurves/ClipBindings/Pyrios_Combo_UE_Full.mp4) · [打靶与粒子采样日志](../../Saved/Codex/PyriosComboSourceCurves/ClipBindings/play.log)
+
+特殊技和强化特殊技另外核到八个自动播放的原 Prefab。十六份旋转或平移曲线已接入六个生产 Niagara 系统。单机 D3D12 分别打靶命中三次、五次并正常收招，八个原动画的运行时采样均与源曲线相符。技能宿主的起始时点沿用现有动作对时。[技能实打与曲线日志](../../Saved/Codex/PyriosComboSourceCurves/ClipBindings/skill_play.log)
+
 ## 角色动作、处决镜头与特效动画（2026-12-02）
 
 **动作。** UE 中的 119 段角色动作均有对应原包片段。本次从 FBX 的外层 `Root` 轨道补回跑停和走停各 27 条曲线，保存后核过全部 119 段均有十条根运动曲线。部分动作 JSON 的根运动字段全零，因此以 FBX 实际轨道为准。用户调过的提前移动取消点沿用现有 Montage 配置。[曲线制作](../Scripts/restore_pyrios_stop_motion.py) · [UE 核对日志](../../Saved/Codex/PyriosOriginalPresentation/cold.log)
