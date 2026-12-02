@@ -163,20 +163,8 @@ def align_followup_swings(system, tool, assign):
             rotation = sweep_rotation('Particles.MeshOrientation', UPPERCUT_SWING,
                                       (-.0263211, -.6468961, 0, .7621238), (.6468961, -.0263211, -.7621238, 0))
         else:
-            delay, _, tilt = SPACE_SWINGS[emitter[:3]]
-            # 移动整个原片段，内部旋转曲线与原有单次爆发一同起笔。
-            ref = dict(system={'refPath': system.get_path_name()}, emitterName=emitter,
-                       scriptName='EmitterUpdateScript', moduleName='EmitterState')
-            # 首道伴随系统激活，首轮的循环延迟没有推迟原爆发，直接给爆发定时。
-            first_cut = emitter.startswith('M00_')
-            timing = [('UseLoopDelay', 'Bool', not first_cut)]
-            if not first_cut:
-                timing.append(('Loop Delay', 'Float', delay))
-            for pin, kind, value in timing:
-                tool(NS + 'SetStackInputData', stackInputRef=dict(ref, inputNameStack=[pin]),
-                     inputData=NiagaraBuilder.num(kind, value))
-            if first_cut:
-                set_slash_burst(system, emitter, tool, delay)
+            # 此处只校准朝向。每道刀的起点由其 Prefab 发射与材质曲线共用。
+            _, tilt = SPACE_SWINGS[emitter[:3]]
             rotation = 'normalize(' + quat_product('Particles.SourceSlashOrientation', tilt) + ')'
         for stage in ('ParticleSpawnScript', 'ParticleUpdateScript'):
             if previous != 'weapon-swing-1':
