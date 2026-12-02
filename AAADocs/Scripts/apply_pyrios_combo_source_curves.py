@@ -11,6 +11,7 @@ import unreal as ue
 ROOT = Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_dir()))
 sys.path.insert(0, str(ROOT / 'AAADocs/Scripts'))
 
+from align_pyrios_combo_light_and_impact import DIRECTORY as BLADE_LIGHT_DIRECTORY
 from pyrios_blade_reach import update_slash_inputs
 from pyrios_source_slashes import save_authored_material
 from refine_pyrios_blade import tool
@@ -95,10 +96,10 @@ def bind_material(system, emitter, slot, properties, attribute, kind, parameter)
 
 
 
-# 原包只提供 Prefab 局部曲线。用同机位首帧的刀面中线拟合缺失的父变换。
+# 原包只提供 Prefab 局部曲线。首刀的父变换按起刀、横扫和收弧时的亮头位置拟合。
 # 依次是 UE Mesh 局部四元数 XYZW、源刀面旋转中心 cm、总位移 cm（含足底偏移）。
 HOST_FIT = {
-    '01_01_Trail': ((.258819, 0, .965926, 0), (0, 0, 119), (0, 0, -64)),
+    '01_01_Trail': ((-.021021, .034576, -.297799, .953771), (0, 0, 119), (54.8, 10.85, -72.0)),
     '03_03_MeleeTrail': ((-.122415, -.146807, .055055, .980016), (-198, 87, 139), (-16, -48, -113)),
     '03_05_MeleeTrail': ((-.172245, .015750, -.008974, .984887), (29, -9, 169), (-6, -20, -135)),
     '03_09_MeleeTrail': ((-.184696, .084487, -.019615, .978961), (264, 125, 113), (-91, -251, -79)),
@@ -181,9 +182,10 @@ def apply_affine_frame(path, material, fit, completed):
     completed[name] = fit
 
 
-# 头两段普攻由同一个系统承载多个 Prefab。制作记录中的起刀点相对 Montage，
-# 原包 burst 的时间则相对 Prefab 激活。发射窗口和粒子出生必须使用同一个时钟。
-OPENINGS = {'Eff_Pyrois_Attack_Normal_01_01_Trail': 4 / 60,
+# 曲线在出刃时从原包零键起播。首刀粒子提前一个模拟步出生，
+# 让第一次可绘制更新能显示右前方的入刃，随后各层一起沿原旋转轨横扫。
+FIRST_SWEEP = 'Eff_Pyrois_Attack_Normal_01_01_Trail'
+OPENINGS = {FIRST_SWEEP: 5 / 60,
             'Eff_Pyrois_Attack_Normal_02_01_Trail': 6 / 60}
 
 
@@ -206,6 +208,28 @@ def restore_burst_clock(ref, emitter, spec, start):
             tool(NS + 'SetStackInputData', stackInputRef=dict(module, inputNameStack=[name]),
                  inputData=NiagaraBuilder.num(kind, int(desired) if kind == 'Bool' else desired))
             changed = True
+    return changed
+
+
+def bind_first_sweep_visibility(system, ref, emitter, start, work):
+    # 粒子提前出生做首次更新；所有刀面只在原曲线起播时一起显影。
+    attribute = 'Emitter.FirstSweepVisible'
+    changed = ensure_emitter_input(ref, emitter, attribute, 'Bool', f'System.Age >= {start - 0.0001:.9f}', work)
+    resolved = emitter + '.FirstSweepVisible'
+    binding = dict(RootName='FirstSweepVisible', DataSetName='FirstSweepVisible', BindingSourceMode='ExplicitEmitter',
+                   ParamMapVariable={'Name': resolved}, CachedDisplayName=attribute)
+    for _, index, props in renderers(system, emitter):
+        if not props.get('bIsEnabled', True):
+            continue
+        current = props.get('RendererEnabledBinding', {}).get('paramMapVariable', {}).get('name')
+        if current == resolved:
+            continue
+        if current not in (None, 'None'):
+            raise RuntimeError('首刀绘制槽已有独立显隐条件 ' + emitter)
+        result = LIB.authoring_set_renderer_data(system, emitter, index, json.dumps({'RendererEnabledBinding': binding}))
+        if not result.succeeded:
+            raise RuntimeError(result.error)
+        changed = True
     return changed
 
 
@@ -247,7 +271,10 @@ def apply(suffixes=SLASHES):
                 path_mat = spec['renderer']['material']
                 apply_affine_frame(path_mat, materials[path_mat], fit, affine_masters)
             if start:
-                changed |= restore_burst_clock(ref, emitter, spec, start)
+                birth = start - 1 / 60 if prefab == FIRST_SWEEP else start
+                changed |= restore_burst_clock(ref, emitter, spec, birth)
+            if prefab == FIRST_SWEEP and spec['local_space']:
+                changed |= bind_first_sweep_visibility(system, ref, emitter, start, work)
             life = node['modules']['InitialModule']['startLifetime']
             spawn = {}
             if life['minMaxState'] == 0:
@@ -276,8 +303,10 @@ def apply(suffixes=SLASHES):
                 raise ValueError('材质脚本缺少单一生存期 ' + emitter)
             parameter, attr, kind, expr = script_parameters(item, spec, materials[material], life['scalar'])
             changed |= ensure_emitter_input(ref, emitter, attr, kind, expr, work)
+            # 截面受光版沿用原实例的动态参数，曲线也应绑定到它当前使用的绘制槽。
+            accepted = {material, BLADE_LIGHT_DIRECTORY + '/MI_Relief_' + material.rsplit('/', 1)[-1]}
             slots = [row for row in renderers(system, emitter) if row[2].get('bIsEnabled', True)
-                     and any((s.get('explicitMat') or {}).get('refPath', '').split('.')[0] == material
+                     and any((s.get('explicitMat') or {}).get('refPath', '').split('.')[0] in accepted
                              for s in row[2].get('OverrideMaterials', []))]
             if not slots:
                 raise ValueError('找不到原网格材质绘制槽 ' + emitter)
