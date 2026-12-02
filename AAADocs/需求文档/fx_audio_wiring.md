@@ -4,6 +4,14 @@
 
 **本次佩洛伊斯特效还原的验收要求**　佩洛伊斯每个动作的正式特效均使用对应的绝区零导出 Prefab、网格、纹理、材质和曲线。以原游戏的实际调用和同动作画面确定哪些层播放。原片没有的附加表现不添加，缺失的挂点、时序或渲染证据注明来源和不确定性。亮度等用户指定调整落在对应原资产的 UE 绘制层。
 
+## 角色动作、处决镜头与特效动画（2026-12-02）
+
+**动作。** UE 中的 119 段角色动作均有对应原包片段。本次从 FBX 的外层 `Root` 轨道补回跑停和走停各 27 条曲线，保存后核过全部 119 段均有十条根运动曲线。部分动作 JSON 的根运动字段全零，因此以 FBX 实际轨道为准。用户调过的提前移动取消点沿用现有 Montage 配置。[曲线制作](../Scripts/restore_pyrios_stop_motion.py) · [UE 核对日志](../../Saved/Codex/PyriosOriginalPresentation/cold.log)
+
+**镜头和处决。** 已将 17 段原镜头共 4,640 帧的位置、旋转和视野角制成 Level Sequence，放在 `/Game/Characters/Player/Pyrios/Cinematics`。14 段配上同名角色动作。Belle、Wise 的 QuestStart 和带 `_01` 的 SwitchIn 演出仅有已核实的镜头。七段处决分别配上三套原包目标替身中的对应模型与受击动作，同时导入了它们的三段待机。UE 5.9 单机 D3D12 在每个镜头的七个采样帧核过活动相机，并实录了七段处决。录像使用测试场地和项目材质，独立序列可以直接预演。战斗里的触发条件、处决瞬间的材质变化和震屏参数仍需原调用依据。[七段处决实机录像](../../Saved/Codex/PyriosOriginalPresentation/Pyrios_Execute_Seven_PIE.mp4) · [镜头制作](../Scripts/author_pyrios_camera_shots.py)
+
+**特效动画。** 从本版索引定位并导出全部 80 段 `Eff_Pyrois_*.anim`。323 条原轨道转换成 317 份 UE 曲线资产，包含 15,038 个标量通道键，位于 `/Game/Characters/Player/Pyrios/FX/SourceMotion`。可按源节点查看移动、旋转、颜色、亮度、透明度和图集帧。原值与 UE 曲线在键和区间中点合计核对了 29,308 次。此处记录曲线资产的验收；具体技能仍按已核实的挂点、事件和 Niagara 绑定分别计入实机覆盖。[导出入口](../Scripts/export_pyrios_presentation.py) · [UE 曲线制作](../Scripts/author_pyrios_fx_clip_curves.py)
+
 ## 原包还原与实打（2026-12-01）
 
 ### 落斩裂纹与整套特效核对
