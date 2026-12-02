@@ -8,7 +8,7 @@
 
 三连的刀刃高光与暗面沿用对应原 Prefab 的网格、纹理、动态材质参数和透明度曲线。Pyrios 专用材质用原刀面的世界空间方向、纹理横向和镜头方向计算亮脊、过渡和暗面。高光受原像素发光和遮罩约束。这里的截面受光是 UE 适配。原片中第三道横斩的蓝晕仍较宽。[制作脚本](../Scripts/align_pyrios_combo_light_and_impact.py)
 
-砸地爆闪、冲击环、碎石和裂缝以角色脚底为原点。实打在第三段动作 0.817 秒测得 Mesh 原点离地 66.15 厘米，爆闪和裂缝中心调整到离地 0.50 厘米。贴花保留投影盒的高度，实际纹理落在场地表面。D3D12 独立实例连续录制 555 帧，三段各命中一次，靶生命从 1000 降到 940，自然收招并回收特效。本次覆盖单机平地打靶。八个 Niagara 包已暂存，正式写回状态见本机安装日志。[原片与本次实打慢放](../../Saved/Codex/PyriosComboSourceCurves/BladeFootContact/Pyrios_Combo_Original_vs_UE.mp4) · [修改前后同动作对照](../../Saved/Codex/PyriosComboSourceCurves/BladeFootContact/Contact_and_Light.jpg) · [实打日志](../../Saved/Codex/PyriosComboSourceCurves/BladeFootContact/play.log) · [安装日志](../../Saved/Codex/PyriosComboSourceCurves/BladeFootContact/install.log)
+砸地爆闪、冲击环、碎石和裂缝以角色脚底为原点。实打在第三段动作 0.817 秒测得 Mesh 原点离地 66.15 厘米，爆闪和裂缝中心调整到离地 0.50 厘米。贴花保留投影盒的高度，实际纹理落在场地表面。八个 Niagara 系统写回后，重开正式工程，在 D3D12 下连续录制 555 帧，三段各命中一次，靶生命从 1000 降到 940，自然收招并回收特效。本次覆盖单机平地打靶，未测坡地、Cook 和联机。[原片与本次实打慢放](../../Saved/Codex/PyriosComboSourceCurves/BladeFootLive/Pyrios_Combo_Original_vs_UE.mp4) · [修改前后同动作对照](../../Saved/Codex/PyriosComboSourceCurves/BladeFootLive/Contact_and_Light.jpg) · [实打日志](../../Saved/Codex/PyriosComboSourceCurves/BladeFootLive/play.log) · [安装日志](../../Saved/Codex/PyriosComboSourceCurves/BladeFootContact/install.log)
 
 ## 第三段起手三斩的高光
 
