@@ -30,6 +30,17 @@ UNUSED_COMBO_SMOKE = {
 }
 
 
+# 原 Prefab 的代理没有静态网格。转换器给拖尾本体和代理分别生成了同一套推定圆弧。
+# 第三段的额外实体剑、黑色气带已在打靶中分组隔离，组内的残影、刀刃和辉光各自保留。
+UNMATCHED_COMBO_LAYERS = {
+    'Eff_Pyrois_Attack_Normal_02_03_Burst': {'X-WeaponTrailCustom', 'X-WeaponTrailCustom/XWeaponTrailProxy'},
+    'Eff_Pyrois_Attack_Normal_02_04_Decal': {'root/An_Smoke_Ground (7)', 'root/Trail_Fire_02 (5)'},
+    'Eff_Pyrois_Attack_Normal_03_01_weapon': {'root/Eff_Others_XL_172'},
+    'Eff_Pyrois_Attack_Normal_03_04_Aura': {
+        'root/Particle System (1)', 'root/Particle System (2)', 'root/Smoke_side', 'root/smokering'},
+}
+
+
 def read_plans():
     sources = SOURCE_PROJECT / 'Saved/Codex'
     actions = sources / 'FXProduction_20261026_R1/Preparation_20261028_R14/preparation.json.gz'
@@ -224,7 +235,9 @@ def plan_system(system, original, plans, hidden, checked_materials):
             prefab, spec, materials = members[key]
             suppressed = any(spec['path'] == parent or spec['path'].startswith(parent+'/')
                              for parent in hidden.get(prefab, ()))
-            if system.get_name().startswith('NS_Pyrios_Normal') and spec['path'] in UNUSED_COMBO_SMOKE.get(prefab, ()):
+            if system.get_name().startswith('NS_Pyrios_Normal') and (
+                    spec['path'] in UNUSED_COMBO_SMOKE.get(prefab, ())
+                    or spec['path'] in UNMATCHED_COMBO_LAYERS.get(prefab, ())):
                 suppressed = True
             rd = spec['renderer']
             if rd['kind'] == 'projected_decal':

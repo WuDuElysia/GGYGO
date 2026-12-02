@@ -4,6 +4,14 @@
 
 **本次佩洛伊斯特效还原的验收要求**　佩洛伊斯每个动作的正式特效均使用对应的绝区零导出 Prefab、网格、纹理、材质和曲线。以原游戏的实际调用和同动作画面确定哪些层播放。原片没有的附加表现不添加，缺失的挂点、时序或渲染证据注明来源和不确定性。亮度等用户指定调整落在对应原资产的 UE 绘制层。
 
+## 二段上挑与三段空中斩的额外绘制
+
+从普攻 GA 的正式引用读回二、三段共 8 个 Niagara 系统、245 个绘制槽。旧自制刀光、残痕等 10 个额外绘制槽在修改前已经关闭。二段 `02_03_Burst` 另有两个启用的 Ribbon，分别对应 `X-WeaponTrailCustom` 和 `XWeaponTrailProxy`。原包两处的 MeshFilter 均未保存静态网格；转换计划给它们各自生成了半径 1.2 米、扫角 160° 的同一套推定几何。本招已关闭这两条刀带，主弧沿用 `02_01_Trail`。
+
+上挑前的白柱来自 `02_04_Decal/root/Hit_Glow02_di`。地面组现按原片擦地姿态在动作 0.10 秒启动，向角色收近 120 厘米，并收窄两张辉光片。单独隔离 `An_Smoke_Ground (7)` 和 `Trail_Fire_02 (5)` 后确定它们分别产生横穿画边的白烟和斜白线，本招关闭这两个绘制层，保留触地闪光、碎石和火星。上述数值为 UE 机位对时和定位。第三段起手多出的一把实体剑来自 `03_01_weapon` 的独立武器网格。斩痕外的黑色气带来自 `03_04_Aura` 的 `Particle System (1)`、`Particle System (2)`、`Smoke_side` 和 `smokering`。已在本招关闭这些绘制，保留三道主斩、源残影、辉光和落斩裂痕。现有原包事件尚未给出二、三段的原始角色挂点，第三段的斩线方向与蓝晕仍有视觉差异。
+
+正式资产读回共有 12 个绘制槽由开启改为关闭。UE 5.9 单机 D3D12 打靶连续实拍 555 帧，三次命中将靶生命由 1000 降至 990、970、940，正常收招并释放特效。此次覆盖单机固定测试场地，联机和 Cook 未验。[原片、修前与修后三栏慢放](../../Saved/Codex/PyriosComboSourceCurves/ComboLayersFinal/Pyrios_Combo_Original_Before_After.mp4) · [关键帧](../../Saved/Codex/PyriosComboSourceCurves/ComboLayersFinal/Combo_Layers.jpg) · [资源读回](../../Saved/Codex/PyriosComboSourceCurves/ComboLayersFinal/source_layers.log) · [实打日志](../../Saved/Codex/PyriosComboSourceCurves/ComboLayersFinal/play.log)
+
 ## 首刀横劈的入刃位置与扫向
 
 原片在蓄势的末帧还看不到刀面，下一姿态先在画面右前方出现白刃，再横过角色前方扫到左侧。此前第一道白弧先亮在画面左后方，收势仍斜挂在右侧。现按这三个姿态校准首刀原 Prefab 在 UE 角色 Mesh 下的父变换，沿用原局部旋转曲线的 11 个键、刀面尺寸和材质。原游戏逐招调用中的父变换尚未取得，此处为原片拟合值。

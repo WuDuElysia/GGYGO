@@ -59,7 +59,7 @@ def load_configuration():
     return config, phases, specs
 
 
-def emitter_changes(ref, rows, phase, source_spec):
+def emitter_changes(ref, rows, phase, source_spec, *, parameter=None):
     """只变更已读回的 Delay 和阶段局部年龄表达式；保留其余当前参数。"""
     update = rows['EmitterUpdateScript']
     states = [m for m in update if m['moduleName'] == 'EmitterState']
@@ -67,7 +67,7 @@ def emitter_changes(ref, rows, phase, source_spec):
     inputs = {x['name']: x['value'] for x in states[0]['inputs']}
     require(inputs['Life Cycle Mode']['value']['displayName'] == 'Self'
             and inputs['Loop Behavior']['value']['displayName'] == 'Once', '生命周期不是 Self / Once')
-    parameter = phase_parameter(phase)
+    parameter = parameter or phase_parameter(phase)
     delay = expression(format(float(source_spec['delay']), '.17g') + ' + ' + parameter)
     changes = []
 
