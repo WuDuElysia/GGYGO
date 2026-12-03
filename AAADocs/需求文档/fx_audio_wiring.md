@@ -4,13 +4,15 @@
 
 **本次佩洛伊斯特效还原的验收要求**　佩洛伊斯每个动作的正式特效均使用对应的绝区零导出 Prefab、网格、纹理、材质和曲线。以原游戏的实际调用和同动作画面确定哪些层播放。原片没有的附加表现不添加，缺失的挂点、时序或渲染证据注明来源和不确定性。亮度等用户指定调整落在对应原资产的 UE 绘制层。
 
-## 二段上挑与三段空中斩的额外绘制
+## 三段普攻的额外绘制与动作挂点
 
-从普攻 GA 的正式引用读回二、三段共 8 个 Niagara 系统、245 个绘制槽。旧自制刀光、残痕等 10 个额外绘制槽在修改前已经关闭。二段 `02_03_Burst` 另有两个启用的 Ribbon，分别对应 `X-WeaponTrailCustom` 和 `XWeaponTrailProxy`。原包两处的 MeshFilter 均未保存静态网格；转换计划给它们各自生成了半径 1.2 米、扫角 160° 的同一套推定几何。本招已关闭这两条刀带，主弧沿用 `02_01_Trail`。
+普攻 GA 正式引用的 9 个 Niagara 系统共 254 个绘制槽，其中 213 个启用。逐槽核过 Prefab 路径、材质和挂点。首刀沿用原弧面，从角色右前入刃向左扫。二段 `02_01_Trail` 的七个网格共用擦地点和 82% 尺度，六个颜色层只在弧尾渐收，保留前缘刀纹。先前关闭的两条推定 Ribbon、横穿画边的烟和斜白线继续关闭。
 
-上挑前的白柱来自 `02_04_Decal/root/Hit_Glow02_di`。地面组现按原片擦地姿态在动作 0.10 秒启动，向角色收近 120 厘米，并收窄两张辉光片。单独隔离 `An_Smoke_Ground (7)` 和 `Trail_Fire_02 (5)` 后确定它们分别产生横穿画边的白烟和斜白线，本招关闭这两个绘制层，保留触地闪光、碎石和火星。上述数值为 UE 机位对时和定位。第三段起手多出的一把实体剑来自 `03_01_weapon` 的独立武器网格。斩痕外的黑色气带来自 `03_04_Aura` 的 `Particle System (1)`、`Particle System (2)`、`Smoke_side` 和 `smokering`。已在本招关闭这些绘制，保留三道主斩、源残影、辉光和落斩裂痕。现有原包事件尚未给出二、三段的原始角色挂点，第三段的斩线方向与蓝晕仍有视觉差异。
+三段 `03_03 / 03_05 / 03_09_MeleeTrail` 的 `andi / andi_main` 在原包均为黑色底面。UE 制作脚本曾给三个底面额外绑定提亮截面的材质，现接回原材质，刃缘由各自的源节点绘制。中间一道的 13 个刀面与扭曲层围绕同一中心收至 70%。`03_02_Hit` 的三条拉伸线沿首道斩击轴绘制，低速和停住时仍指向出刀方向。`03_17_Flash` 的 19 个起跳星芒按正式 Montage 剑柄骨骼 `Ctr_Weapon_A_01` 的轨迹绘制，落地爆闪和裂缝继续使用地面位置。
 
-正式资产读回共有 12 个绘制槽由开启改为关闭。UE 5.9 单机 D3D12 打靶连续实拍 555 帧，三次命中将靶生命由 1000 降至 990、970、940，正常收招并释放特效。此次覆盖单机固定测试场地，联机和 Cook 未验。[原片、修前与修后三栏慢放](../../Saved/Codex/PyriosComboSourceCurves/ComboLayersFinal/Pyrios_Combo_Original_Before_After.mp4) · [关键帧](../../Saved/Codex/PyriosComboSourceCurves/ComboLayersFinal/Combo_Layers.jpg) · [资源读回](../../Saved/Codex/PyriosComboSourceCurves/ComboLayersFinal/source_layers.log) · [实打日志](../../Saved/Codex/PyriosComboSourceCurves/ComboLayersFinal/play.log)
+材质参数取自原包。尺度、斩线朝向与星芒挂点按原片和 UE 动作校准，缺少能直接确认原游戏宿主骨骼的调用数据。
+
+UE 5.9 D3D12 单机从正式普攻入口连续实拍 555 帧。三段各命中一次，靶生命 1000 → 990 → 970 → 940，正常收招且特效组件全部释放。逐帧对比可见二段后弧淡出、三段起手大块灰白刀面消退，起跳闪光离地随手。仍有差异：三段残影斩线的分离程度、落斩亮度与原片不同。对照机位与时序按原片动作匹配，联机、Cook 未验。[原片与 UE 整套慢放](../../Saved/Codex/PyriosComboSourceCurves/ComboOriginalReview/Pyrios_Combo_Original_UE59.mp4) · [原片、修前、修后关键帧](../../Saved/Codex/PyriosComboSourceCurves/ComboOriginalReview/Audit.jpg) · [实际资源核对日志](../../Saved/Codex/PyriosComboSourceCurves/ComboFullReview/inspect.log) · [实打日志](../../Saved/Codex/PyriosComboSourceCurves/ComboOriginalReview/play.log)
 
 ## 首刀横劈的入刃位置与扫向
 

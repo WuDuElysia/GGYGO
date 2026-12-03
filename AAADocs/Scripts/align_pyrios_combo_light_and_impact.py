@@ -144,6 +144,31 @@ def align_ground(ref, emitter, spec):
     return changed
 
 
+# 三道空间斩的底面使用原包黑色材质。刃缘和高光另有自己的原节点。
+AIR_DARK = {'03_03_MeleeTrail', '03_05_MeleeTrail', '03_09_MeleeTrail'}
+
+
+def restore_dark_surface(system, name, index, props, original, plan):
+    color = plan['params']['_MultiplyParticleColor']['value']
+    if tuple(color[:3]) != (0, 0, 0):
+        raise ValueError('空中斩底色与原包不符 ' + original)
+    current = source_slots(props)
+    if current == {original}:
+        return False
+    adapted = DIRECTORY + '/MI_Relief_' + original.rsplit('/', 1)[-1]
+    slots = props['OverrideMaterials']
+    if current != {adapted} or len(slots) != 1 or slots[0].get('userParamBinding', {}).get('parameter', {}).get('name') not in (None, 'None'):
+        raise RuntimeError('空中斩底面不是本工程的截面材质 ' + name)
+    material = ue.load_asset(original)
+    if not material:
+        raise RuntimeError('无法载入原包底面 ' + original)
+    delta = {'bOverrideMaterials': True, 'OverrideMaterials': [{'ExplicitMat': material.get_path_name()}]}
+    result = LIB.authoring_set_renderer_data(system, name, index, json.dumps(delta))
+    if not result.succeeded:
+        raise RuntimeError(result.error)
+    return True
+
+
 def apply(*, preview=False):
     plans, _ = read_plans()
     details = ROOT/'Saved/Codex/PyriosFXDetails'
@@ -168,7 +193,7 @@ def apply(*, preview=False):
             member = members.get(name.removesuffix('_UEFX'))
             if not member:
                 continue
-            prefab, spec, _ = member
+            prefab, spec, materials = member
             short = prefab.removeprefix(PREFIX)
             if short in GROUND:
                 changed |= align_ground(ref, name, spec)
@@ -181,6 +206,10 @@ def apply(*, preview=False):
             original = spec['renderer']['material']
             for _, index, props in renderers(system, name):
                 if not props['bIsEnabled'] or not props.get('OverrideMaterials'):
+                    continue
+                if short in AIR_DARK and leaf in ('andi', 'andi_main'):
+                    changed |= restore_dark_surface(system, name, index, props, original, materials[original])
+                    blades.add(short)
                     continue
                 if original not in adapted:
                     adapted[original] = shade(ue.load_asset(original), leaf in ('andi','andi_main'), tints[short])
