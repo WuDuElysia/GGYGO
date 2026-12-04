@@ -199,16 +199,31 @@ def drawing_changes(source, current, enabled):
     return delta
 
 
-def original_tint_delta(current, material_plan, node, resources):
+# 仅放大原发射器的 RGB，保留 Alpha、纹理、溶解以及按寿命衰减的曲线。
+NORMAL_FX = 'Eff_Pyrois_Attack_Normal_'
+BLOOM_GAINS = {
+    (NORMAL_FX+'01_01_Trail', 'root/Trail/rot/bloom'): 3.0,
+    (NORMAL_FX+'02_01_Trail', 'root/Trail/rot/bloom'): 3.0,
+    (NORMAL_FX+'03_03_MeleeTrail', 'root/andi_main/bloom'): 5.0,
+    (NORMAL_FX+'03_05_MeleeTrail', 'root/Trail/rot/bloom'): 5.0,
+    (NORMAL_FX+'03_09_MeleeTrail', 'root/andi_main/bloom'): 5.0,
+    (NORMAL_FX+'03_12_Trail', 'root/Trail/rot/bloom'): 3.0,
+    (NORMAL_FX+'03_14_Trail', 'root/Trail/rot/bloom'): 3.0,
+    (NORMAL_FX+'03_16_Boom', 'root (1)/Root (3)/floor_Lightning'): 5.0,
+}
+
+
+def original_tint_delta(current, material_plan, node, resources, *, gain=None):
     material_id, = node['ParticleSystemRenderer']['materials']
     source = resources[material_id]
     if source['name'] != material_plan['material']:
         raise ValueError('原粒子与 UE 材质不匹配 ' + node['path'])
     name = '_MultiplyParticleColor'
     color = source['colors'][name]
-    if node['path'] == '/Eff_Pyrois_Attack_Normal_03_16_Boom/root (1)/Root (3)/floor_Lightning':
-        # 保留此前已调亮的电纹。三个通道统一补偿 UE 曝光，避免改变原材质的蓝白比例。
-        color = {axis: value if axis == 'a' else value * 3.0 for axis, value in color.items()}
+    if gain is None:
+        prefab, path = node['path'].lstrip('/').split('/', 1)
+        gain = BLOOM_GAINS.get((prefab, path), 1.0)
+    color = {axis: value if axis == 'a' else value * gain for axis, value in color.items()}
     params = current['MaterialParameters']
     vectors = params['vectorParameters']
     existing = next((v for v in vectors if v['materialParameterName'] == name), None)
@@ -219,23 +234,34 @@ def original_tint_delta(current, material_plan, node, resources):
     return {'MaterialParameters': dict(params, vectorParameters=other_vectors + [override])}
 
 
-def landing_crack_parameters(current, material_plan):
+def bloom_parameters(current, material_plan, prefab_name, node_path):
     root = Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_dir())) / 'Saved/Codex/PyriosFXDetails'
-    prefab = json.loads((root / 'Prefabs/Eff_Pyrois_Attack_Normal_03_16_Boom.json').read_bytes())
-    node, = [n for n in prefab['nodes'] if n['path'].endswith('/Root (3)/floor_Lightning')]
+    prefab = json.loads((root / 'Prefabs' / (prefab_name + '.json')).read_bytes())
+    node, = [n for n in prefab['nodes'] if n['path'] == '/' + prefab_name + '/' + node_path]
     return original_tint_delta(current, material_plan, node, json.loads((root / 'materials_and_resources.json').read_bytes()))
 
 
-def restore_landing_glow(plans):
-    # 此投影母材质的参数直接来自原包；降回单位增益，避免宽辉光淹没地表裂纹。
-    paths = {spec['renderer']['material'] for members in plans.values() for prefab, spec, _ in members.values()
-             if prefab == 'Eff_Pyrois_Attack_Normal_03_16_Boom' and spec['path'] == 'root (1)/Root (3)/Glow_Decal_Big'
-             and spec['renderer']['kind'] == 'projected_decal'}
-    if len(paths) != 1:
-        raise RuntimeError('落斩地面辉光需要唯一的原包投影材质，实际为 '+str(paths))
-    material = ue.load_asset(paths.pop())
-    if not isinstance(material, ue.MaterialInstanceConstant):
-        raise RuntimeError('落斩地面辉光的转换材质未载入')
+def restore_landing_glow(plans, *, preview=False):
+    # 按原 Prefab 分开校准裂缝亮芯和外圈辉光，保留投影材质原有的遮罩和覆盖率。
+    gains = {
+        (NORMAL_FX+'03_15_Decal', 'root/decal (1)'): 9.0,
+        (NORMAL_FX+'03_15_Decal', 'root/Hit_Glow02_di/PBR_tuohen (4)'): 12.0,
+        (NORMAL_FX+'03_16_Boom', 'root (1)/PBR_tuohen (3)'): 12.0,
+        (NORMAL_FX+'03_16_Boom', 'root (1)/Root (3)/Glow_Decal_Big'): 1.5,
+    }
+    slots = {(prefab, spec['path']): spec['renderer']['material']
+             for members in plans.values() for prefab, spec, _ in members.values()
+             if (prefab, spec['path']) in gains and spec['renderer']['kind'] == 'projected_decal'}
+    if slots.keys() != gains.keys() or len(set(slots.values())) != len(gains):
+        raise RuntimeError('落斩的三个地纹槽和外围辉光须各自绑定导出的投影材质')
+    for key, path in slots.items():
+        material = ue.load_asset(path)
+        if not isinstance(material, ue.MaterialInstanceConstant):
+            raise RuntimeError('无法载入落斩投影材质 '+path)
+        set_landing_emission(material, gains[key], preview)
+
+
+def set_landing_emission(material, gain, preview):
     library = ue.MaterialEditingLibrary
     parent = material.get_editor_property('parent')
     color_name = '_MultiplyParticleColor'
@@ -244,7 +270,6 @@ def restore_landing_glow(plans):
     # 转换母材质的默认值直接来自导出材质。
     color = library.get_material_default_vector_parameter_value(parent, color_name)
     gain_name = 'UE_EmissiveOutputScale'
-    gain = 1.0
     stored = library.get_material_instance_vector_parameter_value(material, color_name)
     same_color = all(math.isclose(getattr(stored, k), getattr(color, k), rel_tol=1e-6) for k in 'rgba')
     same_gain = math.isclose(library.get_material_instance_scalar_parameter_value(material, gain_name), gain)
@@ -254,7 +279,7 @@ def restore_landing_glow(plans):
         raise RuntimeError('落斩地面辉光写入原色失败 '+material.get_path_name())
     if not same_gain and not library.set_material_instance_scalar_parameter_value(material, gain_name, gain):
         raise RuntimeError('落斩地面辉光写入失败 '+material.get_path_name())
-    if not ue.EditorAssetLibrary.save_loaded_asset(material, False):
+    if not preview and not ue.EditorAssetLibrary.save_loaded_asset(material, False):
         raise RuntimeError('落斩地面辉光保存失败 '+material.get_path_name())
 
 
@@ -315,9 +340,9 @@ def plan_system(system, original, plans, hidden, checked_materials):
                 if klass != kind or slot != index:
                     raise RuntimeError('渲染器类型与原槽不符 '+name)
                 delta = drawing_changes(source, current, source.get('bIsEnabled', True) and not suppressed)
-                if (key in members and prefab == 'Eff_Pyrois_Attack_Normal_03_16_Boom'
-                        and spec['path'] == 'root (1)/Root (3)/floor_Lightning' and rd['material'] in source_slots(source)):
-                    delta.update(landing_crack_parameters(current, materials[rd['material']]))
+                if (key in members and (prefab, spec['path']) in BLOOM_GAINS
+                        and rd['material'] in source_slots(source)):
+                    delta.update(bloom_parameters(current, materials[rd['material']], prefab, spec['path']))
             if delta:
                 result.append((name, index, delta))
     return result

@@ -54,7 +54,7 @@ D3D12 单机实打中，三道高光均在粒子存活时达到原材质的 6.44
 
 ### 落斩裂纹与整套特效核对
 
-第三段触地的表面裂痕使用原包 `Eff_Crack_198_MSH_01` 及其法线和遮罩。两个拖痕节点使用 `Eff_Crack_156`，各自按粒子寿命读取原 Custom1 曲线。电纹使用 `03_16_Boom/floor_Lightning` 的 `Eff_Crack_208`、原溶解与 0.6 秒寿命。电纹的 UE 亮度补偿对原 HDR 红绿蓝等比生效，外圈辉光使用独立的原 `Glow_Decal_Big` 材质和单位增益。三层表面地纹与足底共用原点，外圈辉光沿用自己的投影中心。修前这三层薄投影盒中心在平地上方 66.15 厘米，盒底仍悬空；此前量到的 0.5 厘米是电纹网格的高度。修后实测三层中心均为 0.5 厘米。单机 D3D12 在同机位打完三连，三段各命中一次；第三段 1.50 秒可见落点裂口和向外分叉的地纹，余光比参考片弱。
+第三段触地的表面裂痕使用原包 `Eff_Crack_198_MSH_01` 及其法线和遮罩。两个拖痕节点使用 `Eff_Crack_156`，各自按粒子寿命读取原 Custom1 曲线。电纹使用 `03_16_Boom/floor_Lightning` 的 `Eff_Crack_208`、原溶解与 0.6 秒寿命。裂纹材质从原遮罩取发光区域。主裂口和两层分叉分别校准 HDR 输出，后半段随原粒子色补曝光。三个颜色通道乘同一增益，黑色终点、覆盖率和寿命沿用原值。电纹与独立的原 `Glow_Decal_Big` 各自调光。三层表面地纹与足底共用原点，外圈辉光沿用自己的投影中心。修前这三层薄投影盒中心在平地上方 66.15 厘米，盒底仍悬空；此前量到的 0.5 厘米是电纹网格的高度。修后实测三层中心均为 0.5 厘米。单机 D3D12 同机位实打时，触地后可见蓝白裂口，冲击退去后落点仍有紫蓝余光。亮色测试场的外圈蓝晕比原片窄。
 
 落剑的竖弧由 `03_14_Trail` 的七个原粒子节点绘制。高光和刃缘换回原转换材质，高光、刃缘、辉光和闪纹使用各自的原 HDR 色。UE 宿主时点依据当前 Montage 的蒙皮刀尖确定，四份 Prefab 在原有相对时序上整体后移两个 60 Hz 模拟步。粒子、父节点旋转、材质动画与仿射网格共用变更后的相位。原游戏在这一刻是否另外切换剑身材质仍缺调用记录。[原落剑 Prefab](../../Saved/Codex/PyriosFXDetails/Prefabs/Eff_Pyrois_Attack_Normal_03_14_Trail.json) · [原触地 Prefab](../../Saved/Codex/PyriosFXDetails/Prefabs/Eff_Pyrois_Attack_Normal_03_16_Boom.json) · [制作脚本](../Scripts/apply_pyrios_slam_materials.py)
 
@@ -70,7 +70,7 @@ UE 5.9 单机 D3D12 实打中，修前地纹在第三段 0.817 秒已经出现�
 
 从普通第三段状态沿控制器第 81 号 Clip 槽追到动作原件：495 条 Transform 绑定、14 条 Animator 绑定，事件和材质对象引用曲线均为空，唯一状态行为是 `StateNormalizedTime`。另一个容易混用的调用属于 **强化第三段**。它从该状态的第 45 帧起在 `Ctr_Weapon_A_01` 挂 `Enhance_03_06_weapon`，同时对两把武器应用 `SecondaryEmission_03`。普通第三段的竖弧 `03_14_Trail` 有自己的高光子节点。普通落剑这一瞬另行调用了哪个效果或材质参数、使用哪根骨骼、何时启停，仍缺直接记录。在已有 CAB 依赖索引和本机基础／更新配置中回查 19 个三段 Prefab 容器地址，均未得到这条调用。本轮未改 UE 表现资产。[原包调用核对](../../Saved/Codex/PyriosComboSourceCurves/SlamWeaponCaller/SlamWeaponSource.log)
 
-修正表面裂纹投影后，以同一机位实打重录了第三段从落剑到收刀的 141 个连续渲染帧（0.667–3.000 秒），按原片姿态对时、以四分之一速度播放。参考片在地纹完全消失前切镜，后段仅展示 UE。坡面、联机和 Cook 未验证。[原包裂纹图](../../Saved/Codex/PyriosComboSourceCurves/FloorCrackFinal/Source.jpg) · [同帧修前与修后](../../Saved/Codex/PyriosComboSourceCurves/FloorCrackFinal/Ground_Before_After.jpg) · [原片与实打慢放](../../Saved/Codex/PyriosComboSourceCurves/FloorCrackFinal/Pyrios_Normal03_Slam_To_Fade.mp4) · [实打日志](../../Saved/Codex/PyriosComboSourceCurves/FloorCrackFinal/play.log)
+12 月 4 日在 UE 5.9 调整了三段普攻的七处原刀光辉光层，并校准裂纹、地面电纹和外圈辉光的 HDR 输出。Pyrios 自己的相机使用场景 Bloom，强度 2.8、阈值 1.25、尺寸系数 1.4，均为 UE 调色值。独立实例从磁盘重载后，同机位用同一镜头设置各打了一遍三连，仅切换引擎 Bloom 开关。两遍各保留 555 个连续渲染帧，均三次命中、自然收招，特效组件释放。落地点的裂口持续可辨，开启 Bloom 时峰值亮芯周围出现额外的蓝白光晕。落剑慢放保留 0.667–3.000 秒的 141 个连续帧，以四分之一速度播放。原片在地纹完全消失前切镜，尾段仅展示 UE。坡面、联机与 Cook 未验证。[原包裂纹图](../../Saved/Codex/PyriosComboSourceCurves/FloorCrackFinal/Source.jpg) · [三连修改前后](../../Saved/Codex/PyriosComboSourceCurves/PyriosBloom/Pyrios_Combo_Bloom.mp4) · [原片与落剑实打慢放](../../Saved/Codex/PyriosComboSourceCurves/PyriosBloom/Pyrios_Normal03_Slam_To_Fade.mp4) · [场景 Bloom 开关](../../Saved/Codex/PyriosComboSourceCurves/PyriosBloom/EngineBloom.jpg) · [实打日志](../../Saved/Codex/PyriosComboSourceCurves/PyriosBloom/play.log)
 
 ### 既有接线
 
