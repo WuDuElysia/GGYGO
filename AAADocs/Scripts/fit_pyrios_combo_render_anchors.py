@@ -1,269 +1,259 @@
-"""按源导出校准佩洛伊斯三段普攻的刀面、斩线和起跳星芒。"""
+"""从导出的 Prefab 与对应的转换计划恢复佩洛伊斯二、三段的几何输入。"""
 import json
-import math
+import re
+import struct
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 import unreal as ue
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from align_pyrios_combo_light_and_impact import AIR_DARK, restore_dark_surface
-from bind_pyrios_combo_motion import bind_clock, inputs_in
-from pyrios_blade_reach import update_slash_inputs
-from refine_pyrios_blade import assign, tool
-from refine_pyrios_combat import systems
-from restore_pyrios_exported_fx import LIB, emitters, read_plans, renderers, source_slots
+from apply_pyrios_combo_source_curves import SOURCE, read_source
+from bind_pyrios_combo_motion import particle_inputs
 from pyrios_source_slashes import save_authored_material
-from zzz_fx_material_ue import configure_native_custom
-from zzz_fx_niagara_ue import COMPILE, NiagaraBuilder
+from refine_pyrios_blade import tool
+from refine_pyrios_combat import systems
+from restore_pyrios_exported_fx import (
+    LIB, MOUNT, SKILL, SOURCE_PROJECT, drawing_changes, emitters, read_plans, renderers, source_slots,
+)
+from zzz_fx_niagara_ue import NS, NiagaraBuilder
 
 PREFIX = 'Eff_Pyrois_Attack_Normal_'
-LINES = 'root/root_MeleeTrail (1)/Part_02 (1)/LinePoint/'
-FLASH = 'System.PyriosJumpBladeOrigin'
-WEAPON = 'Ctr_Weapon_A_01'
-MONTAGE = '/Game/Characters/Player/Pyrios/Animation/Attack/AM_Pyrios_Attack_Normal_03'
-CURVES = '/Game/Characters/Player/Pyrios/FX/SourceMotion'
-EDITOR = ue.EditorAssetLibrary
+TRAILS = {'02_01_Trail', '03_03_MeleeTrail', '03_05_MeleeTrail', '03_09_MeleeTrail',
+          '03_11_Trail', '03_12_Trail', '03_14_Trail'}
+HITS = {'03_02_Hit', '03_07_Hit', '03_08_Hit'}
+PREFABS = TRAILS | HITS | {'03_17_Flash'}
+GEOMETRY = {'Particles.Position', 'Particles.Velocity', 'Particles.MeshOrientation', 'Particles.Scale',
+            'Particles.UEFX_DrawSize', 'Particles.SpriteSize', 'Particles.SpriteRotation', 'Particles.USize',
+            'Emitter.UEFX_ComponentPosition', 'Emitter.UEFX_ComponentOrientation', 'Emitter.UEFX_ComponentScale'}
+FITTED_INPUTS = {'Particles.' + key for key in (
+    'UppercutDrawPosition', 'UppercutDrawScale', 'AirLineDrawPosition', 'AirLineDrawVelocity',
+    'SpaceBladeDrawScale', 'SpaceBladeDrawPosition', 'EchoDrawPosition', 'JumpFlashDrawPosition',
+)} | {'System.PyriosJumpBladeOrigin'}
+STAGES = (('emitter_spawn', 'EmitterSpawnScript'), ('emitter_update', 'EmitterUpdateScript'),
+          ('spawn', 'ParticleSpawnScript'), ('update', 'ParticleUpdateScript'))
 
 
-def weapon_curve():
-    """采样正式 Montage 的第一段动画，在角色 Mesh 空间记录剑柄。"""
-    montage = ue.load_asset(MONTAGE)
-    track, = montage.get_editor_property('slot_anim_tracks')
-    segment = track.get_editor_property('anim_track').get_editor_property('anim_segments')[0]
-    seq = segment.get_editor_property('anim_reference')
-    if not seq or segment.get_editor_property('start_pos') != 0 or segment.get_editor_property('looping_count') != 1:
-        raise ValueError('起跳段的 Montage 配置已经变化')
-    rate = segment.get_editor_property('anim_play_rate') * seq.get_editor_property('rate_scale')
-    options = ue.AnimPoseEvaluationOptions()
-    pose_lib = ue.AnimPoseExtensions
-    channels = [[], [], []]
-    for frame in range(25, 62):
-        time = frame / 60
-        source_time = segment.get_editor_property('anim_start_time') + time * rate
-        if source_time > segment.get_editor_property('anim_end_time'):
-            raise ValueError('剑柄采样超出起跳动作')
-        pose = pose_lib.get_anim_pose_at_time(seq, source_time, options)
-        if not pose_lib.is_valid(pose) or WEAPON not in map(str, pose_lib.get_bone_names(pose)):
-            raise ValueError('动作缺少剑柄骨骼 ' + WEAPON)
-        point = pose_lib.get_bone_pose(pose, WEAPON, ue.AnimPoseSpaces.WORLD).translation
-        # 正式角色实打逐帧测得，序列采样坐标到 Mesh 组件坐标有固定的根平移（厘米）。
-        point += ue.Vector(0, -2.02, -63.0)
-        for channel, value in zip(channels, (point.x, point.y, point.z)):
-            key = ue.RichCurveKey()
-            key.time, key.value = time, value
-            key.interp_mode = ue.RichCurveInterpMode.RCIM_LINEAR
-            channel.append(key)
-    name = 'CV_Pyrios_Normal03_JumpBladeOrigin'
-    path = CURVES + '/' + name
-    if EDITOR.does_asset_exist(path):
-        asset = ue.load_asset(path)
-        if not isinstance(asset, ue.CurveVector) or EDITOR.get_metadata_tag(asset, 'SourceMontage') != MONTAGE:
-            raise RuntimeError('剑柄曲线路径已被占用 ' + path)
+@lru_cache(None)
+def prefab_data(prefab):
+    data = read_source('Prefabs/' + prefab + '.json')
+    nodes = {}
+    for node in data['nodes']:
+        path = node['path'].removeprefix('/' + prefab).lstrip('/')
+        nodes.setdefault(path, []).append(node)
+    return data, nodes
+
+
+def source_node(prefab, spec):
+    data, nodes = prefab_data(prefab)
+    candidates = nodes[spec['path'].strip('/')]
+    if len(candidates) == 1:
+        node, = candidates
     else:
-        factory = ue.CurveFactory()
-        factory.set_editor_property('curve_class', ue.CurveVector)
-        asset = ue.AssetToolsHelpers.get_asset_tools().create_asset(name, CURVES, ue.CurveVector, factory)
-    if not asset:
-        raise RuntimeError('无法制作剑柄曲线')
-    curves = []
-    for values in channels:
-        curve = ue.RichCurve()
-        curve.set_keys(values)
-        curves.append(curve)
-    if [c.export_text() for c in asset.get_editor_property('float_curves')] != [c.export_text() for c in curves]:
-        asset.modify()
-        asset.set_editor_property('float_curves', curves)
-        EDITOR.set_metadata_tag(asset, 'SourceMontage', MONTAGE)
-        if not EDITOR.save_loaded_asset(asset, False):
-            raise RuntimeError('剑柄曲线保存失败')
-    return asset
+        # 同名 Line (2) 可能有相反的缩放，必须按原 Transform 的 GameObject 指针区分。
+        key = re.search(r'_Transform_(N?\d+)(?:_|$)', spec['name'])
+        if not key:
+            raise ValueError('同名节点缺少 Transform ID：' + spec['name'])
+        raw = SOURCE / 'Assets' / str(data['block']) / data['cab'] / 'Transform'
+        file_id, go, *trs = struct.unpack_from('<iq4f3f3f', (raw / (key[1].replace('N', '-') + '.dat')).read_bytes())
+        node, = [n for n in candidates if n['go'] == str(go)]
+        values = [node[k][axis] for k, axes in [('rotation', 'xyzw'), ('position', 'xyz'), ('scale', 'xyz')] for axis in axes]
+        if file_id != 0 or trs != values:
+            raise ValueError('Transform 与导出节点不一致：' + spec['name'])
+    if 'source_simulation_space' in spec:
+        ps = node['emitter']
+        if spec['source_simulation_space'] != {0: 'local', 1: 'world'}[ps['moveWithTransform']] or spec['source_scaling_mode'] != ps['scalingMode']:
+            raise ValueError('原粒子的模拟空间或缩放模式不匹配：' + spec['name'])
+    return node
 
 
-def draw_inputs(ref, emitter, stage, values, work):
-    loc = dict(system=ref, emitterName=emitter, scriptName=stage)
-    existing = inputs_in(loc)
-    old = {'Particles.' + k: v for k, (_, v) in values.items() if 'Particles.' + k in existing}
-    missing = {k: v for k, v in values.items() if 'Particles.' + k not in existing}
+@lru_cache(None)
+def clip_library():
+    return read_source('materials_and_resources.json')
+
+
+def geometry_inputs(prefab, spec, stage):
+    values = {}
+    for key, _, expr in spec.get(stage, []):
+        if key in GEOMETRY or key.startswith(('Particles.UAffine', 'Particles.UChain')):
+            values.setdefault(key, []).append(expr)
+    if stage in ('spawn', 'update'):
+        _, nodes = prefab_data(prefab)
+        anim = nodes[''][0].get('animation')
+        if anim and anim['m_Enabled'] and anim['m_PlayAutomatically']:
+            for key, expr in particle_inputs(spec, stage, clip_library()[anim['defaultClip']]).items():
+                if len(values[key]) != 1:
+                    raise ValueError('自动播放曲线的写入位置不唯一：' + key)
+                values[key] = [expr]
+    return values
+
+
+def restore_modules(loc, expected, modules, stack):
+    # 保持同一属性的多次有序写入，例如先算原尺寸曲线，再叠加噪声。
+    found = {}
+    changed = False
+    for module, saved in zip(modules, stack, strict=True):
+        if module['moduleName'] != saved['moduleName']:
+            raise ValueError('Niagara 堆栈顺序与输入不符：' + str(loc))
+        if not module.get('bIsSetParametersModule'):
+            continue
+        names = {v['name'] for v in module['inputs']}
+        ref = dict(loc, moduleName=module['moduleName'])
+        extras = names & FITTED_INPUTS
+        if names and extras == names:
+            tool(NS + 'RemoveModule', moduleRef=ref)
+            changed = True
+            continue
+        for name in extras:
+            tool(NS + 'RemoveSetParameterEntry', moduleRef=ref, parameterName=name)
+            changed = True
+        for pin in saved.get('inputs', []):
+            key = pin['name']
+            if key not in expected:
+                continue
+            index = found.get(key, 0)
+            if index >= len(expected[key]):
+                raise ValueError(f'{loc} 的 {key} 比原制作计划多一次写入')
+            found[key] = index + 1
+            expr = expected[key][index]
+            if pin['value'].get('value', {}).get('hlslExpression') != expr:
+                tool(NS + 'SetStackInputData', stackInputRef=dict(ref, inputNameStack=[key]),
+                     inputData=NiagaraBuilder.hlsl(expr))
+                changed = True
+    missing = [k for k, exprs in expected.items() if found.get(k, 0) != len(exprs)]
     if missing:
-        work.append(assign(stage, emitter=emitter, **missing))
-    return (update_slash_inputs(tool, loc, old) if old else False) or bool(missing)
+        raise ValueError(f'{loc} 缺少原几何赋值：{missing}')
+    return changed
 
 
-def bind_draw(system, emitter, index, props, bindings):
-    delta = {}
-    for field, (original, name) in bindings.items():
-        current = props[field]['paramMapVariable']['name']
-        if current == 'Particles.' + name:
+def remove_system_fit(loc):
+    modules = tool(NS + 'GetScriptStackTopology', scriptRef=loc)['modules']
+    return restore_modules(loc, {}, modules, modules)
+
+
+def restore_emitter(ref, emitter, prefab, spec):
+    loc = dict(system=ref, emitterName=emitter)
+    topology = tool(NS + 'GetEmitterTopology', emitterRef=loc)
+    # 整个发射器只创建两次 UE 编辑视图，按引擎输出顺序划分四个脚本。
+    stack = tool(NS + 'GetEmitterInputValues', emitterRef=loc)
+    offset = 0
+    changed = False
+    for stage, name in STAGES:
+        modules = topology[name[0].lower() + name[1:]]['modules']
+        end = offset + len(modules)
+        changed |= restore_modules(dict(loc, scriptName=name), geometry_inputs(prefab, spec, stage),
+                                   modules, stack[offset:end])
+        offset = end
+    if offset != len(stack):
+        raise ValueError('发射器存在未识别的额外脚本：' + emitter)
+    return changed
+
+
+def renderer_delta(original, current):
+    # 原转换槽负责单位、轴向、静态网格枢轴；颜色和材质曲线仍由原招式驱动。
+    fields = ('PositionBinding', 'VelocityBinding', 'ScaleBinding', 'MeshOrientationBinding', 'SpriteSizeBinding', 'Meshes')
+    delta = drawing_changes({k: original[k] for k in fields if k in original},
+                            {k: current[k] for k in fields if k in current}, True)
+    delta.pop('bIsEnabled', None)
+    params = current.get('MaterialParameters', {})
+    scalars = params.get('scalarParameters', [])
+    kept = [v for v in scalars if v['materialParameterName'] != 'PyriosUppercutTailTrim']
+    if kept != scalars:
+        delta['MaterialParameters'] = dict(params, scalarParameters=kept)
+    return delta
+
+
+def clear_fitted_frame(master):
+    prefix = master.get_path_name()
+    changed = False
+    for node in ue.ObjectIterator(ue.MaterialExpressionCustom):
+        if not node.get_path_name().startswith((prefix + ':', prefix + '.')):
             continue
-        if current != 'Particles.' + original:
-            raise RuntimeError('发现未识别的绘制绑定 ' + emitter + ' ' + field + ' ' + current)
-        delta[field] = NiagaraBuilder.attribute_binding('Particles.' + name)
-    if delta:
-        result = LIB.authoring_set_renderer_data(system, emitter, index, json.dumps(delta))
-        if not result.succeeded:
-            raise RuntimeError(result.error)
-    return bool(delta)
+        code = node.get_editor_property('code')
+        if '// PyriosBladeFrame' in code:
+            node.modify()
+            node.set_editor_property('code', '\n'.join(line for line in code.splitlines() if '// PyriosBladeFrame' not in line))
+            changed = True
+    if changed:
+        save_authored_material(master, True)
 
 
-def world_vector(local):
-    q = 'Engine.Owner.Rotation'
-    return f'({local} + 2.0 * cross({q}.xyz, cross({q}.xyz, {local}) + {q}.w * {local}))'
+def restore_system(system, converted, plan):
+    ref = {'refPath': system.get_path_name()}
+    masters = set()
+    selected = {name: item for name, item in plan.items() if item[0].removeprefix(PREFIX) in PREFABS}
+    live = emitters(system)
+    changed = False
+    slot_count = 0
+    for key, (prefab, spec, _) in selected.items():
+        source_node(prefab, spec)
+        emitter = key if key in live else key + '_UEFX'
+        playing = renderers(system, emitter)
+        if not any(props['bIsEnabled'] for _, _, props in playing):
+            continue
+        baseline = {i: (kind, props) for kind, i, props in renderers(converted, emitter)}
+        for kind, i, props in playing:
+            if not props['bIsEnabled']:
+                continue
+            source_kind, source = baseline[i]
+            if kind != source_kind:
+                raise RuntimeError('原绘制槽类型不一致：' + emitter)
+            delta = renderer_delta(source, props)
+            if delta:
+                result = LIB.authoring_set_renderer_data(system, emitter, i, json.dumps(delta))
+                if not result.succeeded or renderer_delta(source, json.loads(result.property_values)):
+                    raise RuntimeError('绘制槽未恢复：' + emitter + ' ' + result.error)
+                changed = True
+            if prefab.removeprefix(PREFIX) in ('03_03_MeleeTrail', '03_05_MeleeTrail', '03_09_MeleeTrail') and spec['renderer'].get('mesh_affine'):
+                masters.update(source_slots(props) | source_slots(source))
+            slot_count += 1
+        changed |= restore_emitter(ref, emitter, prefab, spec)
+        # Toolset 的编辑视图会保留临时图，逐个发射器回收，避免大组合把整图留到下一帧。
+        ue.collect_garbage()
+    if any(item[0].endswith(('03_12_Trail', '03_17_Flash')) for item in selected.values()):
+        for script in ('SystemSpawnScript', 'SystemUpdateScript'):
+            changed |= remove_system_fit(dict(system=ref, emitterName='', scriptName=script))
+    return changed, slot_count, masters
 
 
-def swivel(vector):
-    # 残影首道的拉伸线沿速度绘制。只转动渲染坐标，粒子积分使用原速度。
-    axis = world_vector('float3(-1,0,0)')
-    angle = math.radians(61)
-    cosine, sine = math.cos(angle), math.sin(angle)
-    return (f'({vector} * {cosine:.5f} + cross({axis}, {vector}) * {sine:.5f} '
-            f'+ {axis} * dot({axis}, {vector}) * {1 - cosine:.5f})')
-
-
-def trim_uppercut_material(system, emitter, index, props):
-    # 各层沿原网格 UV 收尾。开关只在上挑绘制槽上启用，共享材质的默认输出保持原值。
-    slots = source_slots(props)
-    if len(slots) != 1:
-        raise RuntimeError('上挑材质槽不唯一 ' + emitter)
-    material = ue.load_asset(next(iter(slots))).parent
-    edit = ue.MaterialEditingLibrary
-    parameter = 'PyriosUppercutTailTrim'
-    label = '上挑弧尾覆盖'
-    mask = edit.get_material_property_input_node(material, ue.MaterialProperty.MP_OPACITY)
-    if not mask:
-        raise RuntimeError('上挑刀面缺少原透明度 ' + emitter)
-    authored = isinstance(mask, ue.MaterialExpressionCustom) and mask.get_editor_property('description') == label
-    if not authored:
-        weight = edit.create_material_expression(material, ue.MaterialExpressionScalarParameter, 780, 1180)
-        weight.set_editor_property('parameter_name', parameter)
-        weight.set_editor_property('default_value', 0.0)
-        age = edit.create_material_expression(material, ue.MaterialExpressionParticleRelativeTime, 780, 1260)
-        for prop, kind in [(ue.MaterialProperty.MP_OPACITY, 'CMOT_Float1'),
-                           (ue.MaterialProperty.MP_EMISSIVE_COLOR, 'CMOT_Float3')]:
-            original = edit.get_material_property_input_node(material, prop)
-            pin = edit.get_material_property_input_node_output_name(material, prop)
-            if not original:
-                raise RuntimeError('上挑原颜色输出缺失 ' + emitter)
-            expression = edit.create_material_expression(material, ue.MaterialExpressionCustom, 1060,
-                                                         1040 if kind == 'CMOT_Float1' else 1220)
-            code = ('float tail = smoothstep(.34, .71, Parameters.TexCoords[0].x);\n'
-                    'float onset = 1.0 - smoothstep(.32, .70, Age);\n'
-                    'return Source * (1.0 - tail * onset * Limit);')
-            configure_native_custom(ue, expression, ['Source', 'Age', 'Limit'], code, kind, label,
-                                    native_sync=lambda _, fn: fn())
-            for source, output, target in [(original, pin, 'Source'), (age, '', 'Age'), (weight, '', 'Limit')]:
-                if not edit.connect_material_expressions(source, output, expression, target):
-                    raise RuntimeError('上挑遮罩接线失败 ' + emitter)
-            if not edit.connect_material_property(expression, '', prop):
-                raise RuntimeError('上挑输出接线失败 ' + emitter)
-    color = edit.get_material_property_input_node(material, ue.MaterialProperty.MP_EMISSIVE_COLOR)
-    if not isinstance(color, ue.MaterialExpressionCustom) or color.get_editor_property('description') != label:
-        raise RuntimeError('上挑刃纹发光输出未接入 ' + emitter)
-    save_authored_material(material, not authored)
-    params = props['MaterialParameters']
-    scalars = params['scalarParameters']
-    if any(row['materialParameterName'] == parameter and row['value'] == 1 for row in scalars):
-        return False
-    values = [v for v in scalars if v['materialParameterName'] != parameter]
-    values.append(dict(materialParameterName=parameter, value=1.0))
-    delta = dict(MaterialParameters=dict(params, scalarParameters=values))
-    result = LIB.authoring_set_renderer_data(system, emitter, index, json.dumps(delta))
-    if not result.succeeded:
-        raise RuntimeError(result.error)
-    return True
-
-
-def apply():
+def apply(system_name=None):
     plans, _ = read_plans()
-    curve = weapon_curve()
-    anchor = world_vector('(' + FLASH + ' * Engine.Owner.Scale)')
-    pivot = '(Engine.Owner.Position + ' + world_vector('float3(-250,258,81)') + ')'
-    destination = '(Engine.Owner.Position + ' + world_vector('float3(0,52,56)') + ')'
-    covered = {'upper': 0, 'line': 0, 'flash': 0, 'dark': 0, 'space': 0}
-    for path in systems():
-        table = plans.get(path.rsplit('/', 1)[-1], {})
-        selected = {}
-        for name, (prefab, spec, _) in table.items():
-            leaf = spec['path']
-            if prefab == PREFIX + '02_01_Trail' and leaf.startswith('root/Trail/rot/'):
-                selected[name] = 'upper'
-            elif prefab == PREFIX + '03_02_Hit' and leaf.startswith(LINES) and leaf.rsplit('/', 1)[-1] in ('Line', 'Line (2)'):
-                selected[name] = 'line'
-            elif prefab == PREFIX + '03_05_MeleeTrail':
-                selected[name] = 'space'
-            elif prefab.removeprefix(PREFIX) in AIR_DARK and leaf.rsplit('/', 1)[-1] in ('andi', 'andi_main'):
-                selected[name] = 'dark'
-            elif prefab == PREFIX + '03_17_Flash':
-                selected[name] = 'flash'
-        if not selected:
-            continue
-        system = ue.load_asset(path)
-        ref = {'refPath': system.get_path_name()}
-        changed = bind_clock(ref, {FLASH: (curve, 0.0)}) if 'flash' in selected.values() else False
-        work, slots = [], []
-        for emitter in sorted(emitters(system)):
-            mode = selected.get(emitter.removesuffix('_UEFX'))
-            if not mode:
+    paths = [path for path in systems() if '_Normal02_' in path or '_Normal03_' in path]
+    if system_name:
+        paths = [p for p in paths if p.rsplit('/', 1)[-1] == system_name]
+        if len(paths) != 1:
+            raise ValueError('正式普攻未引用该系统：' + system_name)
+    directory = (SOURCE_PROJECT/'Content'/SKILL).as_posix() + '/'
+    ue.SystemLibrary.execute_console_command(None, 'PackageName.RegisterMountPoint ' + MOUNT + ' ' + directory)
+    try:
+        for path in paths:
+            name = path.rsplit('/', 1)[-1]
+            table = plans[name]
+            if not any(prefab.removeprefix(PREFIX) in PREFABS for prefab, _, _ in table.values()):
                 continue
-            draws = [(i, props) for _, i, props in renderers(system, emitter) if props['bIsEnabled']]
-            if not draws:
-                continue
-            prefab, spec, materials = table[emitter.removesuffix('_UEFX')]
-            if prefab.removeprefix(PREFIX) in AIR_DARK and spec['path'].rsplit('/', 1)[-1] in ('andi', 'andi_main'):
-                original = spec['renderer']['material']
-                for i, props in draws:
-                    changed |= restore_dark_surface(system, emitter, i, props, original, materials[original])
-                covered['dark'] += 1
-                if mode == 'dark':
-                    continue
-            if mode == 'upper':
-                if spec['path'].rsplit('/', 1)[-1] != 'Main_Distor':
-                    for i, props in draws:
-                        changed |= trim_uppercut_material(system, emitter, i, props)
-                # 围绕擦地处等比收拢所有原刀面，扭曲和刃纹随同一个圆弧移动。
-                values = {'UppercutDrawScale': ('Vector', 'Particles.Scale * 0.82'),
-                          'UppercutDrawPosition': ('Position', '(Particles.Position - float3(0,0,-66.15)) * 0.82 + float3(0,0,-66.15)')}
-                bindings = {'ScaleBinding': ('Scale', 'UppercutDrawScale'), 'PositionBinding': ('Position', 'UppercutDrawPosition')}
-            elif mode == 'space':
-                # 第二道空间刀面以已校准的 Prefab 中心收拢，材质和扭曲共用同一尺度。
-                center = 'float3(23,-29,34)'
-                values = {'SpaceBladeDrawScale': ('Vector', 'Particles.Scale * 0.70'),
-                          'SpaceBladeDrawPosition': ('Position', f'{center} + (Particles.Position - {center}) * 0.70')}
-                bindings = {'ScaleBinding': ('Scale', 'SpaceBladeDrawScale'), 'PositionBinding': ('Position', 'SpaceBladeDrawPosition')}
-            elif mode == 'line':
-                # 源拉伸粒子的速度只有 0.001～0.01 米/秒。停住后仍应沿出刀轴绘制。
-                # 原转换同时用这个有符号尺寸计算原图四边形与 Niagara 包围盒。
-                size = 'Particles.UEFX_DrawSize'
-                original, = [expr for key, _, expr in spec['update'] if key == size]
-                script = dict(system=ref, emitterName=emitter, scriptName='ParticleUpdateScript')
-                changed |= update_slash_inputs(tool, script, {size: '(' + original + ') * float2(0.55, 1.50)'})
-                values = {'AirLineDrawPosition': ('Position', destination + ' + ' + swivel('(Particles.Position - ' + pivot + ')')),
-                          'AirLineDrawVelocity': ('Vector', world_vector('normalize(float3(0,-1,0.24))'))}
-                bindings = {'PositionBinding': ('Position', 'AirLineDrawPosition'), 'VelocityBinding': ('Velocity', 'AirLineDrawVelocity')}
-            else:
-                # 原世界空间发射和每层相对偏移继续执行，在最终绘制处共用剑柄曲线。
-                values = {'JumpFlashDrawPosition': ('Position', 'Particles.Position + ' + anchor)}
-                bindings = {'PositionBinding': ('Position', 'JumpFlashDrawPosition')}
-            for stage in ('ParticleSpawnScript', 'ParticleUpdateScript'):
-                changed |= draw_inputs(ref, emitter, stage, values, work)
-            slots.extend((emitter, i, props, bindings) for i, props in draws)
-            covered[mode] += 1
-        if work:
-            applied = tool(COMPILE + 'ApplyAuthoringStackBatch', system=ref, workItems=work)
-            if not applied.get('bApplied'):
-                raise RuntimeError(str(applied))
-        for emitter, i, props, bindings in slots:
-            changed |= bind_draw(system, emitter, i, props, bindings)
-        if changed:
-            state = LIB.compile_authoring_batch(system)
-            if not state.native_ready or not state.system_valid:
-                raise RuntimeError(LIB.read_system_compile_diagnostics(system).export_text())
-            if not EDITOR.save_loaded_asset(system, False):
-                raise RuntimeError('系统保存失败 ' + path)
-        ue.log('[PyriosComboAnchors] ' + path)
-    if covered != {'upper': 7, 'line': 3, 'flash': 19, 'dark': 3, 'space': 13}:
-        raise RuntimeError('实际绘制层与导出层不符 ' + str(covered))
+            system = ue.load_asset(path)
+            converted = ue.load_asset(MOUNT + name)
+            if not isinstance(system, ue.NiagaraSystem) or not isinstance(converted, ue.NiagaraSystem):
+                raise RuntimeError('缺少原转换系统：' + name)
+            # 独立制作实例若配置了单任务上限，就在整组同步编辑后再启动原生编译。
+            paused = LIB.get_authoring_compile_task_limit() == 1 and LIB.try_set_authoring_compile_task_limit(1, 0)
+            try:
+                changed, slots, materials = restore_system(system, converted, table)
+            finally:
+                if paused and not LIB.try_set_authoring_compile_task_limit(0, 1):
+                    raise RuntimeError('Niagara 编译队列未恢复')
+            for master in {ue.load_asset(p).parent for p in materials}:
+                clear_fitted_frame(master)
+            if changed:
+                state = LIB.compile_authoring_batch(system)
+                if not state.native_ready or not state.system_valid:
+                    raise RuntimeError(LIB.read_system_compile_diagnostics(system).export_text())
+                if not ue.EditorAssetLibrary.save_loaded_asset(system, False):
+                    raise RuntimeError('Niagara 系统保存失败：' + name)
+            ue.log(f'[PyriosPrefab] {name}：{slots} 个启用绘制槽与原转换一致，修改={changed}')
+    finally:
+        ue.SystemLibrary.execute_console_command(None, 'PackageName.UnregisterMountPoint ' + MOUNT + ' ' + directory)
 
 
 if __name__ == '__main__':

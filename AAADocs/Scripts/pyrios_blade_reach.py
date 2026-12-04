@@ -5,12 +5,9 @@ from pyrios_source_slashes import FACE_MATERIALS, LIB, SOURCE_FIELDS, SOURCE_SUR
 from zzz_fx_niagara_ue import NiagaraBuilder, NS
 
 
-# 前三道空间斩已有 1.32 的刀面底尺；贴地宽光与独立光晕不在此表中。
+# 二、三段按原 Prefab 的层级缩放。
 COMBO_RADIUS = {
     'Normal01': {'M00': (1.0, 1.0)},
-    'Normal02': {'M00': (1.29, 1.29)},
-    'Normal03': {'M00': (1.52, .42), 'M04': (1.52, .42), 'M09': (1.52, .42),
-                 'M11': (1.34, 1.34), 'M12': (1.38, 1.38), 'M14': (1.12, 1.12)},
 }
 # 模型坐标系不同：原刀面在 XY，锥形折射面在 XZ。直线刻痕只拉长 X。
 MESH_AXES = {
