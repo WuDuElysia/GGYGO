@@ -4,6 +4,14 @@
 
 **本次佩洛伊斯特效还原的验收要求**　佩洛伊斯每个动作的正式特效均使用对应的绝区零导出 Prefab、网格、纹理、材质和曲线。以实际动作调用确定播放条件，以原 Prefab 的父子变换和模拟空间确定局部挂点与尺寸。原片用于实机对照验收。原片没有的附加表现不添加，缺失的挂点、时序或渲染证据注明来源和不确定性。亮度等用户指定调整落在对应原资产的 UE 绘制层。
 
+## 普通与强化普攻的双剑切换
+
+按原包 `Pyrois_WeaponControl` 的 60 Hz 动作帧接入两把剑。普通一段第 2 帧显直剑，二段沿用直剑，三段第 9 帧仍持直剑，第 10 帧起换为长弧刃。强化一至四段均从起手持长弧刃。原模型的直剑是 `Pyrois_Weapon_02`（A 骨链），长弧刃是 `Pyrois_Weapon_01`（B 骨链）。UE 导入后两把共用同一材质槽，按各自蒙皮三角形的 UV 分区控制显隐，角色描边读取同一动画曲线。时间均按动作本身计算。[制作脚本](../Scripts/wire_pyrios_weapon_forms.py)
+
+原包 `Pyrois_Attack_Normal_Enhance_03_MaterialEffect` 对两把剑应用相同的二次发光。强化第三段第 45 帧开启，该段收招和强化第四段的前 30 帧开启，第 30 帧关闭。普通三连尚无对应材质调用证据。实机使用武器原材质的二次发光分支，原材质特效覆盖的具体色值与强度仍未获得。[同姿态发光开关对照](../../Saved/Codex/PyriosComboSourceCurves/WeaponSwitch/Pyrios_Weapon_Glow_AB.jpg)
+
+UE 5.9 增量编译通过。Windows D3D12 单机正式攻击键打完三连，各段均命中，靶生命 1000 → 990 → 970 → 940，自然收招。555 帧连续录制中剑身和描边同步切换。强化四段及各段收招用实际玩家的 FullBody 槽播放原动作，核对了武器与发光窗口。强化段的按键和命中、联机和 Cook 均未验。[普通三连实打慢放](../../Saved/Codex/PyriosComboSourceCurves/WeaponSwitch/Pyrios_Weapon_Normal_Slow.mp4) · [强化动作慢放](../../Saved/Codex/PyriosComboSourceCurves/WeaponSwitch/Pyrios_Weapon_Enhanced_Slow.mp4) · [实机日志](../../Saved/Codex/PyriosComboSourceCurves/WeaponSwitch/verify.log)
+
 ## 二、三段普攻的 Prefab 局部变换
 
 二段 `02_01_Trail` 的七个弧面继承 `root/Trail` 的原局部缩放 (1, 0.47, 1)，再继承 `rot` 的 0.8 倍缩放及默认片段的 12 个旋转键。原材质控制弧尾透明度。移除项目此前按画面加的缩放、抬腕偏移和弧尾裁切。
