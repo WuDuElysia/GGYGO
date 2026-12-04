@@ -64,6 +64,14 @@ UE 5.9 单机 D3D12 实打中，修前地纹在第三段 0.817 秒已经出现�
 
 当前系统可追到 41 个原 Prefab。已导出的首刀武器层、三组换武器和三组闪避拖尾共七个 Prefab 尚未接入这批系统。换武器有独立状态条件，闪避及 Rush 沿用原玩法边界。三段普攻的原宿主调用与逐帧着色分支仍未确认，本轮只验证单机，未测联机或 Cook。
 
+### 普通第三段的剑身亮光（12 月 4 日）
+
+当前补丁的 `Pyrois_WeaponControl` 以第 10 帧为界。普通 `Attack_Normal_03` 前一段显示 `Pyrois_Weapon_02`，后一段显示 `Pyrois_Weapon_01`。两个窗口都启用 `HasWPNModifer`，向两个 Renderer 应用 `MA_Common_Dither_01`。换武器的 `FireEffect` 在各自 Modifier 移除且条件满足时才执行。独立角色 Prefab 里的两把武器各有一个材质槽，都指向 `MAT_Pyrois_Weapon01`。其序列化默认值 `_Emission`、`_SecondaryEmission`、`_SpecialWeaponEmission` 均为 0。角色上内置的粒子 `FX_Light` 位于胸骨 `Bip001 Spine2` 下。
+
+从普通第三段状态沿控制器第 81 号 Clip 槽追到动作原件：495 条 Transform 绑定、14 条 Animator 绑定，事件和材质对象引用曲线均为空，唯一状态行为是 `StateNormalizedTime`。另一个容易混用的调用属于 **强化第三段**。它从该状态的第 45 帧起在 `Ctr_Weapon_A_01` 挂 `Enhance_03_06_weapon`，同时对两把武器应用 `SecondaryEmission_03`。普通第三段的竖弧 `03_14_Trail` 有自己的高光子节点。普通落剑这一瞬另行调用了哪个效果或材质参数、使用哪根骨骼、何时启停，仍缺直接记录。在已有 CAB 依赖索引和本机基础／更新配置中回查 19 个三段 Prefab 容器地址，均未得到这条调用。本轮未改 UE 表现资产。[原包调用核对](../../Saved/Codex/PyriosComboSourceCurves/SlamWeaponCaller/SlamWeaponSource.log)
+
+从既有 D3D12 打靶实拍截出第三段 0.667–3.000 秒的 141 个连续渲染帧，按原片姿态对时、以四分之一速度播放。参考片切镜前原版地纹依然可见，同时段 UE 的地纹已经明显变淡。切镜后只展示 UE。未新增实机运行。[落剑至地纹消散对照](../../Saved/Codex/PyriosComboSourceCurves/SlamWeaponCaller/Pyrios_Normal03_Slam_To_Fade.mp4)
+
 ### 既有接线
 
 - 旧制作脚本关闭了原刀面、焰头、焰尾与侧纹，另画项目刀弧。现行入口按解包制作计划恢复发射器的材质、纹理、网格变换和 Niagara 属性绑定。保留原 Prefab 里默认关闭的两组烟雾，停用四个人工刀面及两层自制砸地绘制。撤下五个命中 Cue 借用的 Kevin 星火，每招自己的命中声音继续使用。
