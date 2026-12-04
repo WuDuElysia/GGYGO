@@ -3,6 +3,7 @@ import gzip
 import json
 import math
 import os
+import re
 from pathlib import Path
 
 import unreal as ue
@@ -41,6 +42,35 @@ UNMATCHED_COMBO_LAYERS = {
 }
 
 
+# UE 普攻第三段的实际蒙皮剑尖在 0.833 秒离地约 63 厘米，0.850 秒降到约 5.6 厘米。
+# 调整宿主触发相位；各原粒子的相对延时、运动轨与寿命独立保留。
+SLAM_PHASES = {
+    'Eff_Pyrois_Attack_Normal_03_14_Trail': 47 / 60,
+    'Eff_Pyrois_Attack_Normal_03_15_Decal': 50 / 60,
+    'Eff_Pyrois_Attack_Normal_03_16_Boom': 50 / 60,
+    'Eff_Pyrois_Attack_Normal_03_18_Flash': 50 / 60,
+}
+
+
+def align_slam_phase(spec):
+    target = SLAM_PHASES.get(spec.get('source_prefab'))
+    if target is None:
+        return
+    phase = spec['project_phase']
+    if phase['configuration_mode'] != 'ProjectConfigured':
+        raise ValueError('宿主相位已有新来源，需要核对 ' + spec['source_prefab'])
+    start = phase['start_seconds']
+    phase['start_seconds'] = target
+    spec['delay'] += target - start
+    # 原矩阵和材质参数中内联的片段时钟也要跟随此次触发，绝对场景时钟不变。
+    def shift(match):
+        value = float(match[1])
+        return f'System.Age - {target:.17g}' if math.isclose(value, start, abs_tol=1e-8) else match[0]
+    for stage in ('spawn', 'update', 'emitter_spawn', 'emitter_update'):
+        for pin in spec.get(stage, []):
+            pin[2] = re.sub(r'System\.Age - ([0-9.]+(?:[eE][-+]?[0-9]+)?)', shift, pin[2])
+
+
 def read_plans():
     sources = SOURCE_PROJECT / 'Saved/Codex'
     actions = sources / 'FXProduction_20261026_R1/Preparation_20261028_R14/preparation.json.gz'
@@ -61,6 +91,8 @@ def read_plans():
     phase_dir = sources / 'PyriosActionFX_20261111/AttackPhasePreparation_20261112'
     for file in phase_dir.glob('NS_*.json'):
         plan = json.loads(file.read_bytes())
+        for spec in plan['specs']:
+            align_slam_phase(spec)
         plans[file.stem] = {
             spec['name']: (spec.get('source_prefab', plan['name']), spec, plan['materials'])
             for spec in plan['specs']}
@@ -167,11 +199,16 @@ def drawing_changes(source, current, enabled):
     return delta
 
 
-def landing_crack_parameters(current, material_plan):
-    # 在 UE 曝光下保留近白亮芯，限制红绿通道，避免裂纹消退时整片褪成白色。
+def original_tint_delta(current, material_plan, node, resources):
+    material_id, = node['ParticleSystemRenderer']['materials']
+    source = resources[material_id]
+    if source['name'] != material_plan['material']:
+        raise ValueError('原粒子与 UE 材质不匹配 ' + node['path'])
     name = '_MultiplyParticleColor'
-    red, green, blue, alpha = material_plan['params'][name]['value']
-    color = dict(r=red * .55, g=green * 2.1, b=blue * 15.0, a=alpha)
+    color = source['colors'][name]
+    if node['path'] == '/Eff_Pyrois_Attack_Normal_03_16_Boom/root (1)/Root (3)/floor_Lightning':
+        # 保留此前已调亮的电纹。三个通道统一补偿 UE 曝光，避免改变原材质的蓝白比例。
+        color = {axis: value if axis == 'a' else value * 3.0 for axis, value in color.items()}
     params = current['MaterialParameters']
     vectors = params['vectorParameters']
     existing = next((v for v in vectors if v['materialParameterName'] == name), None)
@@ -182,11 +219,15 @@ def landing_crack_parameters(current, material_plan):
     return {'MaterialParameters': dict(params, vectorParameters=other_vectors + [override])}
 
 
-def restore_landing_glow(plans):
-    from pyrios_material_plan import unity_color_to_linear
+def landing_crack_parameters(current, material_plan):
+    root = Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_dir())) / 'Saved/Codex/PyriosFXDetails'
+    prefab = json.loads((root / 'Prefabs/Eff_Pyrois_Attack_Normal_03_16_Boom.json').read_bytes())
+    node, = [n for n in prefab['nodes'] if n['path'].endswith('/Root (3)/floor_Lightning')]
+    return original_tint_delta(current, material_plan, node, json.loads((root / 'materials_and_resources.json').read_bytes()))
 
-    # 两版落斩 Unit05 共用这份投影材质。源 Shader 将颜色声明为 [HDR] Color，
-    # 投影导入却直接使用了序列化值。在此沿用其它原包粒子材质的 HDR 换算。
+
+def restore_landing_glow(plans):
+    # 此投影母材质的参数直接来自原包；降回单位增益，避免宽辉光淹没地表裂纹。
     paths = {spec['renderer']['material'] for members in plans.values() for prefab, spec, _ in members.values()
              if prefab == 'Eff_Pyrois_Attack_Normal_03_16_Boom' and spec['path'] == 'root (1)/Root (3)/Glow_Decal_Big'
              and spec['renderer']['kind'] == 'projected_decal'}
@@ -200,11 +241,10 @@ def restore_landing_glow(plans):
     color_name = '_MultiplyParticleColor'
     if not isinstance(parent, ue.Material) or color_name not in map(str, library.get_vector_parameter_names(parent)):
         raise RuntimeError('落斩地面辉光缺少导出的原色参数 '+material.get_path_name())
-    # 转换母材质的参数默认值直接来自原包；重复运行时始终从该值换算。
-    source = library.get_material_default_vector_parameter_value(parent, color_name)
-    color = ue.LinearColor(*unity_color_to_linear((source.r, source.g, source.b)), source.a)
+    # 转换母材质的默认值直接来自导出材质。
+    color = library.get_material_default_vector_parameter_value(parent, color_name)
     gain_name = 'UE_EmissiveOutputScale'
-    gain = 5.0
+    gain = 1.0
     stored = library.get_material_instance_vector_parameter_value(material, color_name)
     same_color = all(math.isclose(getattr(stored, k), getattr(color, k), rel_tol=1e-6) for k in 'rgba')
     same_gain = math.isclose(library.get_material_instance_scalar_parameter_value(material, gain_name), gain)

@@ -22,7 +22,7 @@
 
 ## 三连刀光受光与落地爆点
 
-三连的刀刃高光与暗面沿用对应原 Prefab 的网格、纹理、动态材质参数和透明度曲线。Pyrios 专用材质用原刀面的世界空间方向、纹理横向和镜头方向计算亮脊、过渡和暗面。高光受原像素发光和遮罩约束。这里的截面受光是 UE 适配。原片中第三道横斩的蓝晕仍较宽。[制作脚本](../Scripts/align_pyrios_combo_light_and_impact.py)
+三连的刀刃高光与暗面沿用对应原 Prefab 的网格、纹理、动态材质参数和透明度曲线。除第三段最后的落剑使用其原材质外，Pyrios 专用材质用原刀面的世界空间方向、纹理横向和镜头方向计算亮脊、过渡和暗面。高光受原像素发光和遮罩约束。这里的截面受光是 UE 适配。原片中第三道横斩的蓝晕仍较宽。[制作脚本](../Scripts/align_pyrios_combo_light_and_impact.py)
 
 砸地爆闪、冲击环、碎石和裂缝以角色脚底为原点。实打在第三段动作 0.817 秒测得 Mesh 原点离地 66.15 厘米，爆闪和裂缝中心调整到离地 0.50 厘米。贴花保留投影盒的高度，实际纹理落在场地表面。八个 Niagara 系统写回后，重开正式工程，在 D3D12 下连续录制 555 帧，三段各命中一次，靶生命从 1000 降到 940，自然收招并回收特效。本次覆盖单机平地打靶，未测坡地、Cook 和联机。[原片与本次实打慢放](../../Saved/Codex/PyriosComboSourceCurves/BladeFootLive/Pyrios_Combo_Original_vs_UE.mp4) · [修改前后同动作对照](../../Saved/Codex/PyriosComboSourceCurves/BladeFootLive/Contact_and_Light.jpg) · [实打日志](../../Saved/Codex/PyriosComboSourceCurves/BladeFootLive/play.log) · [安装日志](../../Saved/Codex/PyriosComboSourceCurves/BladeFootContact/install.log)
 
@@ -54,7 +54,11 @@ D3D12 单机实打中，三道高光均在粒子存活时达到原材质的 6.44
 
 ### 落斩裂纹与整套特效核对
 
-第三段砸地的表面裂痕使用原包的 `Eff_Crack_198_MSH_01` 及配套法线和遮罩，拖痕使用 `Eff_Crack_156`。发亮的电纹沿用 `03_16_Boom/floor_Lightning` 的 `Eff_Crack_208`、原透明度、溶解与 0.6 秒寿命。在 UE 绘制槽分别调整红、绿、蓝通道，保留撞击时的白芯和消退时的蓝边。外侧辉光来自同一 Prefab 的 `Glow_Decal_Big`。原 Shader 将 `_MultiplyParticleColor` 声明为 HDR Color，原投影转换直接使用了序列化数值。该实例现采用其它原包粒子材质使用的 HDR 底色换算，并单独调整 UE 发光强度。换算和强度属于 UE 校色。同机位仅在测试实例换成深色地板后，外圈蓝色更明显。与原片相比，UE 辉光仍铺得偏宽，裂纹分布更接近环形。[同一特效在两种地面上的实拍](../../Saved/Codex/PyriosComboSourceCurves/LandingColor/落斩地面底色对照.jpg) 修正后在单机 D3D12 测试关实打三连，三次命中将靶血量由 1000 降至 940，收招后特效释放，连续实拍 555 帧。[本轮实打日志](../../Saved/Codex/PyriosComboSourceCurves/LandingColor/play.log) · [触地对时的原片与两版实机](../../Saved/Codex/PyriosComboSourceCurves/LandingColor/落斩颜色慢放.mp4) · [触地和消退的三帧对照](../../Saved/Codex/PyriosComboSourceCurves/LandingColor/落斩颜色对照.jpg)
+第三段触地的表面裂痕使用原包 `Eff_Crack_198_MSH_01` 及其法线和遮罩。两个拖痕节点使用 `Eff_Crack_156`，各自按粒子寿命读取原 Custom1 曲线。电纹使用 `03_16_Boom/floor_Lightning` 的 `Eff_Crack_208`、原溶解与 0.6 秒寿命。电纹的 UE 亮度补偿对原 HDR 红绿蓝等比生效，外圈辉光使用独立的原 `Glow_Decal_Big` 材质和单位增益。场地受光仍影响纹理的可见程度。
+
+落剑的竖弧由 `03_14_Trail` 的七个原粒子节点绘制。高光和刃缘换回原转换材质，高光、刃缘、辉光和闪纹使用各自的原 HDR 色。UE 宿主时点依据当前 Montage 的蒙皮刀尖确定，四份 Prefab 在原有相对时序上整体后移两个 60 Hz 模拟步。粒子、父节点旋转、材质动画与仿射网格共用变更后的相位。原游戏在这一刻是否另外切换剑身材质仍缺调用记录。[原落剑 Prefab](../../Saved/Codex/PyriosFXDetails/Prefabs/Eff_Pyrois_Attack_Normal_03_14_Trail.json) · [原触地 Prefab](../../Saved/Codex/PyriosFXDetails/Prefabs/Eff_Pyrois_Attack_Normal_03_16_Boom.json) · [制作脚本](../Scripts/apply_pyrios_slam_materials.py)
+
+UE 5.9 单机 D3D12 实打中，修前地纹在第三段 0.817 秒已经出现。当前动作在这一帧的蒙皮刀尖离地约 336 厘米。修后地纹首次出现在 0.850 秒，刀尖离地约 5.6 厘米，此时落斩的高光、刃缘和辉光仍在播放。整套三连分别命中一次，靶生命从 1000 降至 940，自然收招，连续保留 555 个视口帧。原片的冲击中心更集中，游戏内武器材质切换、联机和 Cook 本轮未验证。[原片、修改前与本次实打](../../Saved/Codex/PyriosComboSourceCurves/ImpactSource/Pyrios_Slam_Original_Before_After.mp4) · [整套三连](../../Saved/Codex/PyriosComboSourceCurves/ImpactSource/Pyrios_Combo_Original_UE59.mp4) · [实打日志](../../Saved/Codex/PyriosComboSourceCurves/ImpactSource/play.log)
 
 本轮核过角色、GA、动作和 Cue 等 144 个相关包的直接引用，在 UE 中检查 22 个 Niagara 系统（含 Rush、前后闪避候选）、431 个绘制槽和 240 份转换材质。19 个直接引用的系统均在核对范围，五个命中 Cue 未引用替代粒子。另按原 Prefab 核对九处投影贴花及前后闪避候选的七个绘制层。后闪烟材质中 `Eff_Noise_005` 是源文件保存的溶解纹理，原材质的 `_UseDissolveTex=0`，对应变体未启用该采样。三连、特殊技、强化特殊技在测试关分别打出 3、3、5 次命中，正常收招、释放特效。普攻保留 555 帧连续实拍。[UE 资源核对与打靶日志](../../Saved/Codex/PyriosComboSourceCurves/LandingCrack/play.log)
 

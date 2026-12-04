@@ -148,20 +148,17 @@ def align_ground(ref, emitter, spec):
 AIR_DARK = {'03_03_MeleeTrail', '03_05_MeleeTrail', '03_09_MeleeTrail'}
 
 
-def restore_dark_surface(system, name, index, props, original, plan):
-    color = plan['params']['_MultiplyParticleColor']['value']
-    if tuple(color[:3]) != (0, 0, 0):
-        raise ValueError('空中斩底色与原包不符 ' + original)
+def restore_source_surface(system, name, index, props, original):
     current = source_slots(props)
     if current == {original}:
         return False
     adapted = DIRECTORY + '/MI_Relief_' + original.rsplit('/', 1)[-1]
     slots = props['OverrideMaterials']
     if current != {adapted} or len(slots) != 1 or slots[0].get('userParamBinding', {}).get('parameter', {}).get('name') not in (None, 'None'):
-        raise RuntimeError('空中斩底面不是本工程的截面材质 ' + name)
+        raise RuntimeError('刀面不是本工程的截面材质 ' + name)
     material = ue.load_asset(original)
     if not material:
-        raise RuntimeError('无法载入原包底面 ' + original)
+        raise RuntimeError('无法载入原包刀面 ' + original)
     delta = {'bOverrideMaterials': True, 'OverrideMaterials': [{'ExplicitMat': material.get_path_name()}]}
     result = LIB.authoring_set_renderer_data(system, name, index, json.dumps(delta))
     if not result.succeeded:
@@ -207,8 +204,11 @@ def apply(*, preview=False):
             for _, index, props in renderers(system, name):
                 if not props['bIsEnabled'] or not props.get('OverrideMaterials'):
                     continue
-                if short in AIR_DARK and leaf in ('andi', 'andi_main'):
-                    changed |= restore_dark_surface(system, name, index, props, original, materials[original])
+                dark = short in AIR_DARK and leaf in ('andi', 'andi_main')
+                if dark and tuple(materials[original]['params']['_MultiplyParticleColor']['value'][:3]) != (0, 0, 0):
+                    raise ValueError('空中斩底色与原包不符 ' + original)
+                if dark or short == '03_14_Trail':
+                    changed |= restore_source_surface(system, name, index, props, original)
                     blades.add(short)
                     continue
                 if original not in adapted:

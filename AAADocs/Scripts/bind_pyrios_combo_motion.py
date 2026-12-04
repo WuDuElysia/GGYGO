@@ -191,7 +191,7 @@ def particle_inputs(spec, stage, clip):
 
 
 def ground_curves(prefabs=None):
-    layouts = {IMPACT: {"floor_Lightning","Glow_Decal_Big"},
+    layouts = {IMPACT: {"floor_Lightning", "Glow_Decal_Big", "PBR_tuohen (3)"},
                COMBO+"03_15_Decal": {"PBR_tuohen (4)","decal (1)"}}
     result = {}
     for prefab, leaves in layouts.items():
