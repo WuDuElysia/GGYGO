@@ -64,6 +64,12 @@ UE 5.9 单机 D3D12 实打中，修前地纹在第三段 0.817 秒已经出现�
 
 当前系统可追到 41 个原 Prefab。已导出的首刀武器层、三组换武器和三组闪避拖尾共七个 Prefab 尚未接入这批系统。换武器有独立状态条件，闪避及 Rush 沿用原玩法边界。三段普攻的原宿主调用与逐帧着色分支仍未确认，本轮只验证单机，未测联机或 Cook。
 
+### 普通第三段的砸地飞石
+
+原 Prefab 的 `03_15_Decal/root/Rocl (1)` 在 20° 锥内发射 5 块，`03_16_Boom` 下的 `Particle_Rock0 (1)` 在 60° 锥内发射 6 块。两组均引用 `Stone_03`、`Stone_04`。后者已从原网格导入，保留 64 个三角形和 UV0。原渲染器未给出两个网格的抽取权重，UE 以等概率在出生时选一次，实体和发光绘制共用此选择。粒子速度在更新之间保留，局部空间的一组同时保留累计位移，继续使用原锥角、初速、重力范围和寿命。
+
+单机 D3D12 打靶，三连三次命中、自然收招。首次采到飞石的动作时刻为 0.850 秒，两组分别有 5、6 块。两种网格都出现在实打中，连续帧可见石块升起、向外散开再下落。两组本次采样的最高点分别约 4.0 米和 1.6 米。随机轨迹及权重未与原游戏逐粒核对。 [同机位修改前后](../../Saved/Codex/PyriosComboSourceCurves/SlamStoneFinal/Stone_Flight.jpg) · [原片与实打慢放](../../Saved/Codex/PyriosComboSourceCurves/SlamStoneFinal/Pyrios_Slam_Stones.mp4) · [运行日志](../../Saved/Codex/PyriosComboSourceCurves/SlamStoneFinal/play.log)
+
 ### 普通第三段的剑身亮光（12 月 4 日）
 
 当前补丁的 `Pyrois_WeaponControl` 以第 10 帧为界。普通 `Attack_Normal_03` 前一段显示 `Pyrois_Weapon_02`，后一段显示 `Pyrois_Weapon_01`。两个窗口都启用 `HasWPNModifer`，向两个 Renderer 应用 `MA_Common_Dither_01`。换武器的 `FireEffect` 在各自 Modifier 移除且条件满足时才执行。独立角色 Prefab 里的两把武器各有一个材质槽，都指向 `MAT_Pyrois_Weapon01`。其序列化默认值 `_Emission`、`_SecondaryEmission`、`_SpecialWeaponEmission` 均为 0。角色上内置的粒子 `FX_Light` 位于胸骨 `Bip001 Spine2` 下。

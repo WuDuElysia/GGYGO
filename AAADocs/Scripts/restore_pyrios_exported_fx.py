@@ -306,6 +306,7 @@ def set_landing_emission(material, gain, preview):
 
 
 def plan_system(system, original, plans, hidden, checked_materials):
+    from restore_pyrios_slam_stones import NODES as stone_nodes, ALT_OBJECT as stone_alt
     result = []
     names, converted = emitters(system), emitters(original)
     if converted-names or names-converted-OVERLAYS:
@@ -361,6 +362,11 @@ def plan_system(system, original, plans, hidden, checked_materials):
                 klass, slot, source = reference[index]
                 if klass != kind or slot != index:
                     raise RuntimeError('渲染器类型与原槽不符 '+name)
+                if key in members and (prefab, spec['path']) in stone_nodes:
+                    # 转换基线只建了第一个飞石网格，第二个取自同一原 Prefab。
+                    first, = source['Meshes']
+                    second = dict(first, mesh={'refPath':stone_alt})
+                    source = dict(source, Meshes=[first,second])
                 delta = drawing_changes(source, current, source.get('bIsEnabled', True) and not suppressed)
                 if (key in members and (prefab, spec['path']) in BLOOM_GAINS
                         and rd['material'] in source_slots(source)):
@@ -381,6 +387,9 @@ def restore(only_skills=False):
     ue.SystemLibrary.execute_console_command(None, 'PackageName.RegisterMountPoint '+MOUNT+' '+directory)
     try:
         paths = systems()
+        if not only_skills:
+            from restore_pyrios_slam_stones import apply as restore_stones
+            restore_stones(plans, paths)
         rush = '/Game/'+SKILL+'/NS_Pyrios_Rush_MainComposition_291964a4dd84'
         checked_materials = set()
         work = []
