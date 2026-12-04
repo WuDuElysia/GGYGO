@@ -8,6 +8,18 @@ from projected_fx_material_plan import validate_plan
 from zzz_fx_material_ue import ref
 
 
+def native_decal_coverage(code, *, pbr):
+    """将源透明返回写成零覆盖，使重叠贴花的正常模板操作能完成。"""
+    outputs = 'OpacityOut=0.0; '
+    if pbr:
+        outputs += 'BaseColorOut=0.0; MetallicOut=0.0; RoughnessOut=1.0; NormalOut=float3(0,0,1); '
+    transparent = outputs + 'return float3(0,0,0);'
+    # 源程序输出零颜色及全透射的分支由转换器以这个常量标记。保留其它 DXBC 控制流。
+    code = code.replace('if (4294967295u != 0u) { clip(-1.0); }', transparent)
+    return code.replace('if(NormalLength<=0.0) { clip(-1.0); }',
+                        'if(NormalLength<=0.0) { ' + transparent + ' }')
+
+
 class ProjectedFXMaterialBuilder(NapAvatarSimpleBuilder):
     """复用既有AssetSession与材质图作者基础操作，FX独占批次/保存和运行宿主。"""
     validate_plan = staticmethod(validate_plan)
@@ -112,7 +124,8 @@ class ProjectedFXMaterialBuilder(NapAvatarSimpleBuilder):
         if len(inputs) != len(set(inputs)) or set(inputs) - set(sources):
             raise ValueError('投影Custom输入重复或缺真实图提供者')
         outputs = [(name, 'CMOT_Float' + str(dimension)) for name, dimension in shader['outputs'].items()]
-        main = self._custom(material, inputs, shader['code'], 'CMOT_Float3', sources, 0, additional_outputs=outputs)
+        code = native_decal_coverage(shader['code'], pbr=shader['surface'] == 'native_pbr')
+        main = self._custom(material, inputs, code, 'CMOT_Float3', sources, 0, additional_outputs=outputs)
         self._verify_additional_outputs(main, shader['outputs'])
         self._output(main, 'OpacityOut', 'MP_Opacity')
         if shader['surface'] == 'native_pbr':

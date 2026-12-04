@@ -25,15 +25,13 @@ DISPLAY_GAIN = {'HighLight_main': 2.0, 'HighLight': 2.0, 'light_edge': 5.0, 'lin
                 'Line_Side': 3.0, 'Line_Side (1)': 3.0, 'Shining': 2.0}
 
 
-def expose_crack_tail(ref, emitter, spec):
-    # 用原粒子当前最亮通道给衰减后段补曝光，沿用原 RGB 比例。原色为零时自然熄灭。
+def restore_crack_color(ref, emitter, spec):
+    # 使用原粒子色驱动裂纹的显色与消退。
     pin = 'Particles.UEFX_SourceColor'
     if [(k, expr) for k, _, expr in spec['update'] if k == pin] != [(pin, 'Particles.Color')]:
         raise RuntimeError('地纹投影需要原粒子色 ' + emitter)
-    peak = 'max(Particles.Color.r, max(Particles.Color.g, Particles.Color.b))'
-    gain = 'clamp(pow(0.32 / max(0.001, ' + peak + '), 0.82), 1.0, 40.0)'
-    expr = 'float4(Particles.Color.rgb * ' + gain + ', Particles.Color.a)'
-    return update_slash_inputs(tool, dict(system=ref, emitterName=emitter, scriptName='ParticleUpdateScript'), {pin: expr})
+    return update_slash_inputs(tool, dict(system=ref, emitterName=emitter, scriptName='ParticleUpdateScript'),
+                               {pin: 'Particles.Color'})
 
 
 def set_pyrios_camera_bloom(preview=False):
@@ -99,7 +97,7 @@ def apply(*, bloom_only=False, preview=False):
                 changed |= restore_burst_clock({'refPath': system.get_path_name()}, name, spec, 0.0)
             key = prefab, spec['path']
             if key in GROUND_CRACKS:
-                changed |= expose_crack_tail({'refPath': system.get_path_name()}, name, spec)
+                changed |= restore_crack_color({'refPath': system.get_path_name()}, name, spec)
                 found.add(key)
                 continue
             if key not in nodes:

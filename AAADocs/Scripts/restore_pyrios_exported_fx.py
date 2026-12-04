@@ -244,9 +244,9 @@ def bloom_parameters(current, material_plan, prefab_name, node_path):
 def restore_landing_glow(plans, *, preview=False):
     # 按原 Prefab 分开校准裂缝亮芯和外圈辉光，保留投影材质原有的遮罩和覆盖率。
     gains = {
-        (NORMAL_FX+'03_15_Decal', 'root/decal (1)'): 9.0,
-        (NORMAL_FX+'03_15_Decal', 'root/Hit_Glow02_di/PBR_tuohen (4)'): 12.0,
-        (NORMAL_FX+'03_16_Boom', 'root (1)/PBR_tuohen (3)'): 12.0,
+        (NORMAL_FX+'03_15_Decal', 'root/decal (1)'): 3.0,
+        (NORMAL_FX+'03_15_Decal', 'root/Hit_Glow02_di/PBR_tuohen (4)'): 3.0,
+        (NORMAL_FX+'03_16_Boom', 'root (1)/PBR_tuohen (3)'): 3.0,
         (NORMAL_FX+'03_16_Boom', 'root (1)/Root (3)/Glow_Decal_Big'): 1.5,
     }
     slots = {(prefab, spec['path']): spec['renderer']['material']
@@ -258,7 +258,29 @@ def restore_landing_glow(plans, *, preview=False):
         material = ue.load_asset(path)
         if not isinstance(material, ue.MaterialInstanceConstant):
             raise RuntimeError('无法载入落斩投影材质 '+path)
+        restore_landing_coverage(material.parent, pbr=key[1] != 'root (1)/Root (3)/Glow_Decal_Big', preview=preview)
         set_landing_emission(material, gains[key], preview)
+
+
+def restore_landing_coverage(master, *, pbr, preview):
+    from build_projected_fx_materials import native_decal_coverage
+
+    library = ue.MaterialEditingLibrary
+    opacity = library.get_material_property_input_node(master, ue.MaterialProperty.MP_OPACITY)
+    if not isinstance(opacity, ue.MaterialExpressionCustom):
+        raise RuntimeError('地纹透明度未连接原投影程序 ' + master.get_path_name())
+    source = opacity.get_editor_property('code')
+    updated = native_decal_coverage(source, pbr=pbr)
+    if updated == source:
+        return
+    master.modify()
+    opacity.modify()
+    opacity.set_editor_property('code', updated)
+    errors = library.recompile_material(master)
+    if errors is None or errors:
+        raise RuntimeError('地纹投影材质编译失败 ' + str(errors))
+    if not preview and not ue.EditorAssetLibrary.save_loaded_asset(master, False):
+        raise RuntimeError('地纹投影材质保存失败 ' + master.get_path_name())
 
 
 def set_landing_emission(material, gain, preview):
