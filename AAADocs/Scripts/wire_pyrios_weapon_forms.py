@@ -1,31 +1,58 @@
 """按 Pyrois_WeaponControl 和强化普攻材质调用制作角色动画曲线及剑身材质。"""
 from pathlib import Path
 import sys
+import json
 import unreal as ue
 
 PROJECT = Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_dir()))
 sys.path.insert(0, str(PROJECT / "AAADocs/Scripts"))
-from build_pyrios_materials import node, connect, scalar_param, add_custom
+from build_pyrios_materials import node, connect, scalar_param, add_custom, compile_surface
 
 BASE = "/Game/Characters/Player/Pyrios/"
 MAT = BASE + "Materials/Generated/"
-SEQ = BASE + "Animation/Avatar_Male_Size03_Pyrois_Ani_Attack_Normal_"
+ANIMATION = BASE + "Animation/"
+PREFIX = "Avatar_Male_Size03_Pyrois_Ani_"
+SOURCE_WINDOWS = PROJECT / "AAADocs/Assets/Pyrios/Rendering/Pyrois_WeaponWindows.json"
 E = ue.EditorAssetLibrary
 M = ue.MaterialEditingLibrary
 MP = ue.MaterialProperty
 FLOAT = ue.CustomMaterialOutputType.CMOT_FLOAT1
 ACTIVE, FORM, GLOW = "PyriosWeaponWindow", "PyriosWeaponForm", "PyriosWeaponEmission"
-# 帧为源动作内的 60 Hz 帧。1 直剑，-1 长弧刃，0 两把均收起。
-FORMS = {
-    "01": [(0, 0), (2, 1), (61, 0)], "01_End": [(0, 0)],
-    "02": [(0, 1)], "02_End": [(0, 1), (30, 0)],
-    "03": [(0, 1), (10, -1)], "03_End": [(0, -1), (150, 0)],
+BOTH = "PyriosBothWeaponsVisible"
+EMISSION = {
+    "Attack_Normal_Enhance_03": [(0, 0), (45, 1)],
+    "Attack_Normal_Enhance_03_End": [(0, 1), (30, 0)],
+    "Attack_Normal_Enhance_04": [(0, 1), (30, 0)],
 }
-for i, end in enumerate((98, 83, 130, 71), 1):
-    FORMS[f"Enhance_{i:02d}"] = [(0, -1)]
-    FORMS[f"Enhance_{i:02d}_End"] = [(0, -1), (end, 0)]
-EMISSION = {"Enhance_03": [(0, 0), (45, 1)], "Enhance_03_End": [(0, 1), (30, 0)],
-            "Enhance_04": [(0, 1), (30, 0)]}
+
+
+def weapon_keys(entry):
+    """两个 Renderer 各有自己的显示窗口，端点按源状态的 60 Hz 半开区间读取。"""
+    straight = entry.get("straight", [])
+    arc = entry.get("arc", [])
+    frames = sorted({0} | {f for bounds in straight + arc for f in bounds if f is not None})
+    form_keys, overlap_keys = [], []
+    for f in frames:
+        a = any(lo <= f and (hi is None or f < hi) for lo, hi in straight)
+        b = any(lo <= f and (hi is None or f < hi) for lo, hi in arc)
+        form = -1 if b else int(a)
+        overlap = int(a and b)
+        if not form_keys or form != form_keys[-1][1]:
+            form_keys.append((f, form))
+        if not overlap_keys or overlap != overlap_keys[-1][1]:
+            overlap_keys.append((f, overlap))
+    return form_keys, overlap_keys
+
+
+def animation_path(clip):
+    folder, _, name = clip.rpartition("/")
+    return ANIMATION + (folder + "/" if folder else "") + PREFIX + name
+
+
+def state_path(state, entry):
+    if entry.get("variant"):
+        return ANIMATION + "StateVariants/AS_Pyrios_" + state
+    return animation_path(entry["clip"])
 
 
 def save(asset):
@@ -53,24 +80,39 @@ def put_curve(seq, name, keys):
 
 
 def wire_sequences():
-    assets = {n: ue.load_asset(SEQ+n) for n in FORMS}
-    skel = assets["01"].get_editor_property("skeleton")
-    for n, seq in assets.items():
-        if not seq or seq.get_editor_property("skeleton") != skel:
-            raise RuntimeError("源动画或骨架不符 " + n)
+    states = json.loads(SOURCE_WINDOWS.read_text(encoding="utf8"))
+    skeleton = ue.load_asset(BASE + "Avatar_Male_Size03_Pyrois_Model_Skeleton")
+    jobs = {}
+    for state, entry in states.items():
+        source_path = animation_path(entry["clip"])
+        path = state_path(state, entry)
+        form, overlap = weapon_keys(entry)
+        curves = {ACTIVE: [(0, 1)], FORM: form, BOTH: overlap, GLOW: EMISSION.get(state, [(0, 0)])}
+        if path in jobs:
+            if curves != jobs[path][1]:
+                raise RuntimeError("同一动画的状态曲线冲突 " + state)
+            continue
+        seq = ue.load_asset(source_path)
+        if not seq or seq.get_editor_property("skeleton") != skeleton:
+            raise RuntimeError("源动画或骨架不符 " + source_path)
         rate = seq.get_editor_property("DataModelInterface").get_frame_rate()
         if rate.numerator != 60 * rate.denominator:
-            raise RuntimeError("采样率不符 " + n)
-    for key in (ACTIVE, FORM, GLOW):
-        if key not in map(str, skel.get_curve_meta_data_names()):
-            skel.add_curve_meta_data(key, False)
-        skel.set_curve_meta_data_material(key, True)
-    save(skel)
-    for n, seq in assets.items():
-        put_curve(seq, ACTIVE, [(0, 1)])
-        put_curve(seq, FORM, FORMS[n])
-        if n in EMISSION:
-            put_curve(seq, GLOW, EMISSION[n])
+            raise RuntimeError("采样率不符 " + source_path)
+        jobs[path] = (source_path, curves)
+    for key in (ACTIVE, FORM, BOTH, GLOW):
+        if key not in map(str, skeleton.get_curve_meta_data_names()):
+            skeleton.add_curve_meta_data(key, False)
+        skeleton.set_curve_meta_data_material(key, True)
+    save(skeleton)
+    for path, (source_path, curves) in jobs.items():
+        if path != source_path and not E.does_asset_exist(path):
+            if not E.duplicate_asset(source_path, path):
+                raise RuntimeError("创建独立状态动作失败 " + path)
+        seq = ue.load_asset(path)
+        for name, keys in curves.items():
+            if keys == [(0, 0)] and not ue.AnimationLibrary.does_curve_exist(seq, name, ue.RawCurveTrackTypes.RCT_FLOAT):
+                continue
+            put_curve(seq, name, [(f, v) for f, v in keys if f <= round(seq.sequence_length * 60)])
         save(seq)
 
 
@@ -96,9 +138,22 @@ def mask_texture():
 
 def mask_graph(mat, tex, outline, weapon_index):
     marker = "Pyrios weapon form visibility"
-    if any(isinstance(e, ue.MaterialExpressionCustom) and e.get_editor_property("description")==marker
-           for e in M.get_material_expressions(mat)):
-        return
+    code = (
+        "float show = Window > 0.0001 && ((Straight > 0.5 && Both > 0.5 * Window) || "
+        "(Straight > 0.5 ? Form : -Form) > 0.5 * Window) ? 1 : 0;"
+    )
+    code += f" return Hull * (abs(Slot - {weapon_index}.0) < 0.5 ? show : 1);" if outline else " return show;"
+    for expr in M.get_material_expressions(mat):
+        if isinstance(expr, ue.MaterialExpressionCustom) and expr.get_editor_property("description") == marker:
+            pins = list(expr.get_editor_property("inputs"))
+            if "Both" not in {str(p.get_editor_property("input_name")) for p in pins}:
+                overlap_parameter = scalar_param(mat, BOTH, -1350, 1980, 0)
+                pin = ue.CustomInput()
+                pin.set_editor_property("input_name", "Both")
+                expr.set_editor_property("inputs", pins + [pin])
+                connect(overlap_parameter, expr, "Both")
+            expr.set_editor_property("code", code)
+            return
     opacity = M.get_material_property_input_node(mat, MP.MP_OPACITY_MASK)
     pins = []
     if outline:
@@ -111,10 +166,8 @@ def mask_graph(mat, tex, outline, weapon_index):
                   sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_MASKS)
     pins += [("Straight", lookup, "R"),
              ("Window", scalar_param(mat,ACTIVE,-1350,1650,0), ""),
-             ("Form", scalar_param(mat,FORM,-1350,1820,0), "")]
-    # 原片段与基础姿态混合时，两个曲线同权重，保持帧边界的判别。
-    code = "float show = Window <= 0.0001 ? 1 : ((Straight > 0.5 ? Form : -Form) > 0.5 * Window ? 1 : 0);"
-    code += f" return Hull * (abs(Slot - {weapon_index}.0) < 0.5 ? show : 1);" if outline else " return show;"
+             ("Form", scalar_param(mat,FORM,-1350,1820,0), ""),
+             ("Both", scalar_param(mat,BOTH,-1350,1980,0), "")]
     expr = add_custom(mat,-750,1300,code,pins,marker,FLOAT)
     if not M.connect_material_property(expr,"",MP.MP_OPACITY_MASK):
         raise RuntimeError("武器遮罩接线失败")
@@ -143,7 +196,7 @@ def wire_materials():
                 result=add_custom(mat,-2940,2250,"return max(Base, (Weapon > 0.5 && Window > 0.001) ? 1.0 : 0.0);",
                       [("Base",src,"R"),("Weapon",slot,""),("Window",gate,"")],marker,FLOAT)
                 connect(result,custom,"_SecondaryEmission")
-        M.recompile_material(mat)
+        compile_surface(mat)
         save(mat)
     overrides=weapon.get_editor_property("base_property_overrides")
     overrides.set_editor_property("bOverride_BlendMode",True)
@@ -162,6 +215,8 @@ def wire_character():
     bp=ue.load_asset("/Game/BP/Character/Player/BP_PC_Pyrios")
     cdo=ue.get_default_object(bp.generated_class())
     mesh=cdo.mesh
+    if mesh.get_editor_property("bPropagateCurvesToFollowers"):
+        return
     mesh.modify()
     mesh.set_editor_property("bPropagateCurvesToFollowers",True)
     bp.modify()

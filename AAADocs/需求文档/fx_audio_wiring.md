@@ -4,6 +4,14 @@
 
 **本次佩洛伊斯特效还原的验收要求**　佩洛伊斯每个动作的正式特效均使用对应的绝区零导出 Prefab、网格、纹理、材质和曲线。以实际动作调用确定播放条件，以原 Prefab 的父子变换和模拟空间确定局部挂点与尺寸。原片用于实机对照验收。原片没有的附加表现不添加，缺失的挂点、时序或渲染证据注明来源和不确定性。亮度等用户指定调整落在对应原资产的 UE 绘制层。
 
+## 全动作的双剑显隐
+
+角色战斗模型默认藏起两把剑，只有原包要求显示的动作窗口才亮剑。按动画控制器的实际片段引用对应到 UE：`Pyrois_WeaponControl` 有 51 个这样的状态，`AvatarSkill_Pyrois` 另给七段处决全程显示长弧刃。本机 119 段角色动画的原始绑定只有 Transform 和 Animator，没有额外的 Renderer 显隐轨或动画事件。[各状态对应的动画与原包帧窗](../Assets/Pyrios/Rendering/Pyrois_WeaponWindows.json)
+
+以下帧号从各动作或收招片段的开头按 60 Hz 计数，区间结束帧起即收剑。普通站立、跑走与前后闪避双剑隐藏。长待机第 5 帧和冲刺攻击第 3 帧出现直剑，突击支援第 8 帧出现直剑。强化特殊技第 90 帧收起长弧刃。反弹子弹和它的收招共用一个原动画，后一状态前 6 帧同时显示双剑，随后只留长弧刃。濒死和死亡也共用一个原动画，濒死藏剑，死亡从起手持长弧刃到第 290 帧。共用片段而显隐或发光不同的四个状态在 UE 的 `Animation/StateVariants` 下有独立资产。
+
+UE 5.9 D3D12 单机在实际玩家身上检查 119 段身体动作和四个状态变体，共 549 个采样点，剑身与描边一致。三连实打命中三次，结束后普通待机持续藏剑。特殊技、强化特殊技在测试局临时授予后从输入触发，分别命中三次、五次。七个处决 Sequencer 分别播放，开场均显示长弧刃。未开放的状态以动作播放验证，联机、Cook 和原版独立 UI 场景的外部显隐控制未验证。[实机显隐对照](../../Saved/Codex/PyriosComboSourceCurves/WeaponAllActions/Pyrios_Weapon_Windows.jpg) · [三连从出剑到回待机](../../Saved/Codex/PyriosComboSourceCurves/WeaponAllActions/Pyrios_Weapon_Hide_Combo.mp4) · [状态采样](../../Saved/Codex/PyriosComboSourceCurves/WeaponAllActions/play_test.log) · [处决预演](../../Saved/Codex/PyriosComboSourceCurves/WeaponAllActions/cinematic_test.log)
+
 ## 普通与强化普攻的双剑切换
 
 按原包 `Pyrois_WeaponControl` 的 60 Hz 动作帧接入两把剑。普通一段第 2 帧显直剑，二段沿用直剑，三段第 9 帧仍持直剑，第 10 帧起换为长弧刃。强化一至四段均从起手持长弧刃。原模型的直剑是 `Pyrois_Weapon_02`（A 骨链），长弧刃是 `Pyrois_Weapon_01`（B 骨链）。UE 导入后两把共用同一材质槽，按各自蒙皮三角形的 UV 分区控制显隐，角色描边读取同一动画曲线。时间均按动作本身计算。[制作脚本](../Scripts/wire_pyrios_weapon_forms.py)
