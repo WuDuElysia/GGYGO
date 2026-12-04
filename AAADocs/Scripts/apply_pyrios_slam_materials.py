@@ -6,7 +6,7 @@ import sys
 import unreal as ue
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from align_pyrios_combo_light_and_impact import restore_source_surface
+from align_pyrios_combo_light_and_impact import GROUND_CRACKS, align_ground, restore_source_surface
 from apply_pyrios_combo_source_curves import read_source, script_parameters
 from bind_pyrios_combo_motion import IMPACT, apply as bind_motion, attr_name, bind_clock, particle_inputs, source_tracks
 from pyrios_blade_reach import update_slash_inputs
@@ -93,6 +93,8 @@ def apply():
                 changed |= align_trail(ref, emitter, spec, materials, node, clip, scripts)
                 trail_start = spec['project_phase']['start_seconds']
             key = prefab, spec['path']
+            if key in GROUND_CRACKS:
+                changed |= align_ground(ref, emitter, spec)
             if key not in nodes:
                 continue
             original = spec['renderer']['material']

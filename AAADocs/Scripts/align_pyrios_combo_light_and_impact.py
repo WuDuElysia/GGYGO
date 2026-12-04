@@ -19,6 +19,11 @@ from zzz_fx_niagara_ue import NS, NiagaraBuilder
 DIRECTORY = '/Game/Characters/Player/Pyrios/FX/Dawn/OriginalBladeLight'
 PREFIX = 'Eff_Pyrois_Attack_Normal_'
 GROUND = {'03_15_Decal', '03_16_Boom', '03_18_Flash'}
+GROUND_CRACKS = {
+    (PREFIX+'03_15_Decal', 'root/decal (1)'),
+    (PREFIX+'03_15_Decal', 'root/Hit_Glow02_di/PBR_tuohen (4)'),
+    (PREFIX+'03_16_Boom', 'root (1)/PBR_tuohen (3)'),
+}
 TRAILS = {'01_01_Trail', '02_01_Trail', '03_03_MeleeTrail', '03_05_MeleeTrail',
           '03_09_MeleeTrail', '03_11_Trail', '03_12_Trail', '03_14_Trail'}
 TITLE = '原刀纹截面受光'
@@ -106,8 +111,9 @@ def shade(source, underside, tint):
     return mi
 
 def align_ground(ref, emitter, spec):
-    # 投影体原点在地面上方，实际受光面由场地深度确定。投影中心降到脚底会切到盒边。
-    projector = spec['renderer']['kind'] == 'projected_decal'
+    # 三层原包 PBR 地纹投影盒较薄，须与足底对齐才会覆盖地面。大范围辉光仍沿用源投影中心。
+    keep_projector_origin = (spec['renderer']['kind'] == 'projected_decal'
+                             and (spec.get('source_prefab'), spec['path']) not in GROUND_CRACKS)
     changed = False
     for stage, script in (('spawn','ParticleSpawnScript'), ('update','ParticleUpdateScript')):
         # 世界空间连同噪声的源空间逆变换一起校正。局部粒子只平移最终绝对位置。
@@ -133,7 +139,7 @@ def align_ground(ref, emitter, spec):
                     updated = expr if DROP in expr or 'Particles.Position' in expr else '(' + expr + ' - ' + DROP + ')'
                 else:
                     original_frame = expr.replace(FLOOR, OWNER)
-                    updated = original_frame if projector else original_frame.replace(OWNER, FLOOR)
+                    updated = original_frame if keep_projector_origin else original_frame.replace(OWNER, FLOOR)
                 found.add(key)
                 if updated != expr:
                     tool(NS+'SetStackInputData', stackInputRef=dict(m,inputNameStack=[key]),
