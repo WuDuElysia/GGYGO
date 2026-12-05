@@ -16,6 +16,10 @@
 
 原包控制器的普通第三段与收招状态都绑定同一个 `MoleMole.StateNormalizedTime`。该实例的序列化数据中没有音频事件和触发帧。按片段和 Prefab 的对象引用以及 12 个 Wwise 事件号码复查，仍缺少从这两个状态到砸地声音的调用。正式工程的独立落剑声待接。[原状态、片段及行为映射](../../Saved/Codex/PyriosGroundAudioHalfRes/state_rows.log) · [调用检索](../../Saved/Codex/PyriosGroundAudioHalfRes/slam_links.log)
 
+补查普通第三段的拟音分支。`Play_SFX_Char_Foley_Pyrois_Attack_Normal_03_End` 的 Wwise ID 为 791941840。当前安装包的事件 Bank 指向唯一 Play 动作、声音对象和媒体 613259373。解码得到 6.015 秒单声道音频，约 0.81 秒开始出声，较重的两处在 1.05 和 2.54 秒。这些时间均从音频文件开头算起。[单独试听](../../Saved/Codex/PyriosGroundAudioHalfRes/SlamRetrace/Foley_Normal03_End.wav) · [事件与媒体](../../Saved/Codex/PyriosGroundAudioHalfRes/SlamRetrace/Foley_End_Wwise.txt)
+
+普通第三段主体与收招的 60 Hz 原动画完整读到结尾，两份动画里的事件数均为零。本次用十二个已有技能／命中采样及新找到的收招拟音对照原片。两处落剑附近的原片混音均未给出能唯一认定采样的匹配，同法在 UE 实录里可以识别已接入的起刀声和命中声。原包调用收招拟音的时点、独立砸地声的选样和触发条件待核。对照按地面首闪对时，第一遍播放原片声，第二遍播放 UE 实打声。[带声落剑对照](../../Saved/Codex/PyriosGroundAudioHalfRes/SlamRetrace/落剑听辨_先原版再UE.mp4) · [两份动画事件表](../../Saved/Codex/PyriosGroundAudioHalfRes/SlamRetrace/clip_events.log)
+
 原包的 `BlitForOffScreenParticles` 将粒子 RGB 加到按透射率衰减的场景 RGB 上。着色程序提供普通采样和四重多重采样两类路径，后者在一个半分辨率像素覆盖的 2×2 输出像素中分别取不同样本。`Nap Bloom` 另有亮部提取和高斯模糊。原游戏砸地当帧选用的路径和 Bloom 参数仍待核。
 
 UE 5.9 D3D12 在固定机位分别以 100% 和 50% 透明层分辨率实打，均三次命中并自然收招。GPU 记录的扭曲前透明层绘制区域从 702×395 降到 351×197，两次均为单样本。本次 50% 双线性合成的落地竖弧和地纹余光更弱，正式工程沿用全分辨率。对照录像按实际渲染帧对齐，音轨取自左侧全分辨率实打。[同机位带声三连](../../Saved/Codex/PyriosGroundAudioHalfRes/Pyrios_Slam_Full_Half.mp4) · [GPU 绘制区域与采样数](../../Saved/Codex/PyriosGroundAudioHalfRes/gpu_sizes.log)
