@@ -18,7 +18,9 @@
 
 补查普通第三段的拟音分支。`Play_SFX_Char_Foley_Pyrois_Attack_Normal_03_End` 的 Wwise ID 为 791941840。当前安装包的事件 Bank 指向唯一 Play 动作、声音对象和媒体 613259373。解码得到 6.015 秒单声道音频，约 0.81 秒开始出声，较重的两处在 1.05 和 2.54 秒。这些时间均从音频文件开头算起。[单独试听](../../Saved/Codex/PyriosGroundAudioHalfRes/SlamRetrace/Foley_Normal03_End.wav) · [事件与媒体](../../Saved/Codex/PyriosGroundAudioHalfRes/SlamRetrace/Foley_End_Wwise.txt)
 
-普通第三段主体与收招的 60 Hz 原动画完整读到结尾，两份动画里的事件数均为零。本次用十二个已有技能／命中采样及新找到的收招拟音对照原片。两处落剑附近的原片混音均未给出能唯一认定采样的匹配，同法在 UE 实录里可以识别已接入的起刀声和命中声。原包调用收招拟音的时点、独立砸地声的选样和触发条件待核。对照按地面首闪对时，第一遍播放原片声，第二遍播放 UE 实打声。[带声落剑对照](../../Saved/Codex/PyriosGroundAudioHalfRes/SlamRetrace/落剑听辨_先原版再UE.mp4) · [两份动画事件表](../../Saved/Codex/PyriosGroundAudioHalfRes/SlamRetrace/clip_events.log)
+本机安装包中已核对普通第三段六个技能事件、六个命中事件和一个收招拟音事件。每个事件都能沿 Wwise 播放动作定位到一份原始 WEM，十三份媒体均已完整解码。[原包音频与事件清单](../../Saved/Codex/PyriosGroundAudioHalfRes/SlamRetrace/OriginalPackage/Pyrois_Normal03_原包音频.zip)
+
+普通第三段主体与收招的动画只绑定 Transform 和 Animator，两份动画的事件表均为空。砸地特效 Prefab 的默认动画确实指向 `Eff_Pyrois_Attack_Normal_03_08_Hit`，这份动画和同招的 `02_Hit`、`07_Hit` 也均无动画事件。武器配置中第 10 帧触发换剑与过渡特效。仍缺落剑触地时请求哪一个声音事件、是否要求命中和具体触发帧的原包记录，独立砸地声待接。[角色动画绑定](../../Saved/Codex/PyriosGroundAudioHalfRes/SlamRetrace/OriginalPackage/clip_bindings.log) · [特效动画事件](../../Saved/Codex/PyriosGroundAudioHalfRes/SlamRetrace/OriginalPackage/fx_clips.log)
 
 原包的 `BlitForOffScreenParticles` 将粒子 RGB 加到按透射率衰减的场景 RGB 上。着色程序提供普通采样和四重多重采样两类路径，后者在一个半分辨率像素覆盖的 2×2 输出像素中分别取不同样本。`Nap Bloom` 另有亮部提取和高斯模糊。原游戏砸地当帧选用的路径和 Bloom 参数仍待核。
 
