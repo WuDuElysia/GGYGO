@@ -4,6 +4,14 @@
 
 **本次佩洛伊斯特效还原的验收要求**　佩洛伊斯每个动作的正式特效均使用对应的绝区零导出 Prefab、网格、纹理、材质和曲线。以实际动作调用确定播放条件，以原 Prefab 的父子变换和模拟空间确定局部挂点与尺寸。原片用于实机对照验收。原片没有的附加表现不添加，缺失的挂点、时序或渲染证据注明来源和不确定性。亮度等用户指定调整落在对应原资产的 UE 绘制层。
 
+## 走跑脚步、普通三段落剑声与泛光
+
+走路和跑步各使用原 Wwise 角色分支在已导出地表中共有的四个脚步采样。六段移动动画按踝骨、趾骨进入支撑的帧触发声音，随当次落地的脚移动。UE 5.9 单机从起步、跑步切到步行再刹停，录得连续 22 次左右脚交替，站稳后安静。[制作脚本](../Scripts/wire_pyrios_footsteps.py) · [脚步录音](../../Saved/Codex/PyriosSoundLight_Dec05/Footsteps.wav) · [落脚记录](../../Saved/Codex/PyriosSoundLight_Dec05/Footsteps/steps.log)
+
+修复 UE 5.9 实机混音导出路径。单机三连命中三次，靶生命由 1000 降至 940。第三段起刀声在打靶与空挥时均可辨认，命中音只在击中时出现。第三段起刀采样约 0.625 秒后已接近静音，约 0.8 秒落剑时仍缺独立音效。按 12 个原 Wwise 事件的名称及 ID 检索基础包和补丁内 94,078 份 TextAsset，仅在两份声音索引找到匹配，落剑声的选样和触发帧待核。[带声实机打靶](../../Saved/Codex/PyriosSoundLight_Dec05/Pyrios_Combo_Audio.mp4) · [原包检索](../../Saved/Codex/PyriosSoundLight_Dec05/package_scan.log)
+
+在第三段起刀后 0.883 秒和 1.083 秒，用同一机位比较砸地的正式 Bloom 与关闭 Bloom 画面。正式 Bloom 会扩散蓝白亮部，深色地面也使裂纹周围的余光更可见。原材质包含半分辨率透明特效路径，UE 当前按全分辨率绘制。原版最终合成和色调映射仍缺同条件数据，尚不能量化两条渲染管线对亮度差异的贡献。[同机位泛光和地面对照](../../Saved/Codex/PyriosSoundLight_Dec05/Bloom.jpg)
+
 ## 全动作的双剑显隐
 
 角色战斗模型默认藏起两把剑，只有原包要求显示的动作窗口才亮剑。按动画控制器的实际片段引用对应到 UE：`Pyrois_WeaponControl` 有 51 个这样的状态，`AvatarSkill_Pyrois` 另给七段处决全程显示长弧刃。本机 119 段角色动画的原始绑定只有 Transform 和 Animator，没有额外的 Renderer 显隐轨或动画事件。[各状态对应的动画与原包帧窗](../Assets/Pyrios/Rendering/Pyrois_WeaponWindows.json)

@@ -8,8 +8,11 @@ GGYGO_ACTION_FX_OUT 指定输出；GGYGO_ACTION_FX_SCENARIOS 默认 Combo,Specia
 """
 import json
 import os
+import shutil
 import time
 import traceback
+import uuid
+import wave
 from pathlib import Path
 
 import unreal as ue
@@ -90,7 +93,8 @@ class Run:
             self.observe()
         elif self.state == "draining":
             self.poll_images()
-            if not self.s["pending"] or time.monotonic() > self.deadline:
+            self.collect_recording()
+            if (not self.s["pending"] and not self.s.get("bounce")) or time.monotonic() > self.deadline:
                 for item in self.s["pending"]:
                     item["status"] = "timeout"
                     item.pop("task").release()
@@ -457,19 +461,44 @@ class Run:
                 if label == "action_observation":
                     s.setdefault("action_observations", []).append(s[label])
         if s.get("recording"):
+            name = "Pyrios_" + uuid.uuid4().hex
+            saved = Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_saved_dir()))
+            s["bounce"] = saved / "BouncedWavFiles" / (name + ".wav")
             ue.AudioMixerLibrary.stop_recording_output(s["world"], ue.AudioRecordingExportType.WAV_FILE,
-                                                       "master", str(s["folder"]), None)
+                                                       name, "", None)
             s["recording"] = False
         if s.get("trace"):
             ue.SystemLibrary.execute_console_command(s["world"], "Trace.Stop", s["pc"])
             s["trace"] = False
         self.deadline, self.state = time.monotonic() + 15, "draining"
 
+    def collect_recording(self):
+        # UE 5.9 异步写入实例自己的 BouncedWavFiles，尾帧可读后再交付本次录音。
+        s = self.s
+        source = s.get("bounce")
+        if not source:
+            return
+        try:
+            with wave.open(str(source), "rb") as recording:
+                count = recording.getnframes()
+                if count <= 0:
+                    return
+                recording.setpos(count - 1)
+                if len(recording.readframes(1)) != recording.getnchannels() * recording.getsampwidth():
+                    return
+        except (FileNotFoundError, PermissionError, EOFError, wave.Error):
+            return
+        shutil.copyfile(source, s["folder"] / "master.wav")
+        source.unlink()
+        s.pop("bounce")
+        s["recording_written"] = True
+
     def write_scene(self):
         s = self.s
         final = s.get("action_observation", {})
         expected_steps = set(range(self.last_combo_step + 1)) if s["name"] == "Combo" else {0}
         s["checks"] = {
+            "mixer_wav_written": s.get("recording_written", False),
             "montage_steps_observed": s["observed_steps"] == expected_steps,
             "natural_end": final.get("natural_completion_history_complete", False),
             "not_cancelled": final.get("original_ga_full_exit_completed", False)
