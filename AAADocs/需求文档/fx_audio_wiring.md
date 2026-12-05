@@ -12,6 +12,14 @@
 
 在第三段起刀后 0.883 秒和 1.083 秒，用同一机位比较砸地的正式 Bloom 与关闭 Bloom 画面。正式 Bloom 会扩散蓝白亮部，深色地面也使裂纹周围的余光更可见。原材质包含半分辨率透明特效路径，UE 当前按全分辨率绘制。原版最终合成和色调映射仍缺同条件数据，尚不能量化两条渲染管线对亮度差异的贡献。[同机位泛光和地面对照](../../Saved/Codex/PyriosSoundLight_Dec05/Bloom.jpg)
 
+本次步行演示在移动测试场从起步录到停稳。角色以 Walk 速度 200 移动，记录到左右脚的 23 次播放，声音取自同一场游戏的主混音。[带声步行实机](../../Saved/Codex/PyriosGroundAudioHalfRes/Pyrios_Walking.mp4)
+
+原包控制器的普通第三段与收招状态都绑定同一个 `MoleMole.StateNormalizedTime`。该实例的序列化数据中没有音频事件和触发帧。按片段和 Prefab 的对象引用以及 12 个 Wwise 事件号码复查，仍缺少从这两个状态到砸地声音的调用。正式工程的独立落剑声待接。[原状态、片段及行为映射](../../Saved/Codex/PyriosGroundAudioHalfRes/state_rows.log) · [调用检索](../../Saved/Codex/PyriosGroundAudioHalfRes/slam_links.log)
+
+原包的 `BlitForOffScreenParticles` 将粒子 RGB 加到按透射率衰减的场景 RGB 上。着色程序提供普通采样和四重多重采样两类路径，后者在一个半分辨率像素覆盖的 2×2 输出像素中分别取不同样本。`Nap Bloom` 另有亮部提取和高斯模糊。原游戏砸地当帧选用的路径和 Bloom 参数仍待核。
+
+UE 5.9 D3D12 在固定机位分别以 100% 和 50% 透明层分辨率实打，均三次命中并自然收招。GPU 记录的扭曲前透明层绘制区域从 702×395 降到 351×197，两次均为单样本。本次 50% 双线性合成的落地竖弧和地纹余光更弱，正式工程沿用全分辨率。对照录像按实际渲染帧对齐，音轨取自左侧全分辨率实打。[同机位带声三连](../../Saved/Codex/PyriosGroundAudioHalfRes/Pyrios_Slam_Full_Half.mp4) · [GPU 绘制区域与采样数](../../Saved/Codex/PyriosGroundAudioHalfRes/gpu_sizes.log)
+
 ## 全动作的双剑显隐
 
 角色战斗模型默认藏起两把剑，只有原包要求显示的动作窗口才亮剑。按动画控制器的实际片段引用对应到 UE：`Pyrois_WeaponControl` 有 51 个这样的状态，`AvatarSkill_Pyrois` 另给七段处决全程显示长弧刃。本机 119 段角色动画的原始绑定只有 Transform 和 Animator，没有额外的 Renderer 显隐轨或动画事件。[各状态对应的动画与原包帧窗](../Assets/Pyrios/Rendering/Pyrois_WeaponWindows.json)
