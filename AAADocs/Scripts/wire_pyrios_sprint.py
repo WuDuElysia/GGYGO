@@ -1,4 +1,4 @@
-"""从前闪原曲线的首次前向极值制作冲刺段，并将步态交回当前 CMC。"""
+"""按原控制器 Evade_Front → Run_Loop 的第 18 帧决策，保留前闪完整收势。"""
 import unreal as ue
 
 BASE = "/Game/Characters/Player/Pyrios/"
@@ -9,6 +9,12 @@ PAWN_DATA = BASE + "DA/DA_Pawn_Pyrios"
 SLOT = "FullBody"
 SECTION = "Default"
 TAG = "InputTag.Sprint"
+# 原 AnimatorController 的 Base Layer.Sub_Move.Evade_Front → Run_Loop。
+DECISION_FRAME = 18
+TRANSITION_DURATION = 0.20
+POINT = "Event.Montage.EvadeToRun"
+TRACK = "ActionSignal"
+TRANSITION = "TryTakeGroundMovementTransition"
 E = ue.EditorAssetLibrary
 BP = ue.BlueprintEditorLibrary
 
@@ -32,14 +38,12 @@ def pin(node, name):
 
 
 def make_montage(clip):
-    # 原源的累计前向位移曲线，时间来自真实关键帧。
-    times, values = ue.AnimationLibrary.get_float_keys(clip, "RootMotion_PosX")
-    require(len(values) > 1 and len(times) == len(values) and max(values) > values[0], "前闪缺有效前向位移曲线")
-    peak = max(range(len(values)), key=values.__getitem__)
-    end = times[peak]
+    end = clip.get_play_length()
     rate = clip.get_editor_property("data_model_interface").get_frame_rate()
+    require(rate.numerator == 60 and rate.denominator == 1, "前闪源的采样率已改变")
     frame = round(end * rate.numerator / rate.denominator)
-    require(0 < end < clip.get_play_length(), "源前冲终点无效")
+    point_seconds = DECISION_FRAME * rate.denominator / rate.numerator
+    require(0 < point_seconds < end, "接跑分支不在前闪内")
     if E.does_asset_exist(MONTAGE):
         montage = E.load_asset(MONTAGE)
     else:
@@ -61,49 +65,70 @@ def make_montage(clip):
     controller = montage.get_editor_property("Controller")
     controller.set_frame_rate(rate, False)
     controller.set_number_of_frames(ue.FrameNumber(frame), False)
-    for name, seconds in [("blend_in", .06), ("blend_out", .07)]:
+    for name, seconds in [("blend_in", .06), ("blend_out", TRANSITION_DURATION)]:
         blend = montage.get_editor_property(name)
         blend.set_editor_property("blend_time", seconds)
         montage.set_editor_property(name, blend)
     montage.set_editor_property("blend_out_trigger_time", rate.denominator / rate.numerator)
     require(abs(montage.get_play_length() - end) < .001, "Montage 未保留配置的帧区间")
+    library = ue.AnimationLibrary
+    matches = [e for e in library.get_animation_notify_events(montage) if e.notify
+               and isinstance(e.notify, ue.AnimNotify_PlayMontageNotify)
+               and str(e.notify.get_editor_property("notify_name")) == POINT]
+    if matches:
+        require(len(matches) == 1 and abs(library.get_anim_notify_event_trigger_time(matches[0]) - point_seconds) < .001,
+                "已有冲刺通知位置与原控制器不一致")
+    else:
+        if TRACK not in map(str, library.get_animation_notify_track_names(montage)):
+            library.add_animation_notify_track(montage, TRACK)
+        notify = library.add_animation_notify_event(montage, TRACK, point_seconds, ue.AnimNotify_PlayMontageNotify)
+        require(notify and notify.get_outer() == montage, "原 Montage 分支点创建失败")
+        notify.set_editor_property("notify_name", POINT)
     save(montage)
-    return montage, {"frame": frame, "end_s": end, "forward_cm": values[peak] - values[0],
-                     "source_length": clip.get_play_length(), "frame_rate": str(rate)}
+    return montage, {"decision_frame": DECISION_FRAME, "decision_s": point_seconds, "source_length": end}
 
 
-def wire_completion(bp):
-    editor = ue.BlueprintGraphEditor.get_graph_editor(BP.find_event_graph(bp))
-    event = editor.find_event_node("OnGroundMovementCompleted")
-    if not event:
-        event = BP.add_event_override(bp, "OnGroundMovementCompleted", ue.IntPoint(0, 0))
-    require(event, "缺少动作正常完成事件")
-    flow = pin(event, "then")
-    movement = pin(event, "Movement")
-    links = flow.list_connected_pins()
-    if links:
-        branch = links[0].get_owning_node()
-        require(len(links) == 1 and branch.get_class().get_name() == "K2Node_IfThenElse", "完成事件已有其它执行接线")
-        condition, = pin(branch, "Condition").list_connected_pins()
-        target, = pin(branch, "then").list_connected_pins()
-        intent, request = condition.get_owning_node(), target.get_owning_node()
+def wire_transition(bp):
+    main = ue.BlueprintGraphEditor.get_graph_editor(BP.find_event_graph(bp))
+    old = main.find_event_node("OnGroundMovementCompleted")
+    if old:
+        # 只迁移上一版的接跑链，保留蓝图中其余事件。
+        link, = pin(old, "then").list_connected_pins()
+        branch = link.get_owning_node()
+        require(branch.get_class().get_name() == "K2Node_IfThenElse", "原完成事件已有其它逻辑")
+        predicate, = pin(branch, "Condition").list_connected_pins()
+        action, = pin(branch, "then").list_connected_pins()
+        intent, request = predicate.get_owning_node(), action.get_owning_node()
         require(str(intent.get_node_title()).replace(" ", "") == "HasMoveInput"
                 and str(request.get_node_title()).replace(" ", "") == "RequestRunOnNextMove"
-                and not pin(branch, "else").list_connected_pins(), "已有完成接线与预期不符")
-        for node in (intent, request):
-            source, = pin(node, "self").list_connected_pins()
-            require(source.get_owning_node() == event and str(source.get_pin_name()) == "Movement", "完成事件的移动组件来源不符")
-    else:
-        owner = "/Script/GGYGO.GGYGOCharacterMovementComponent."
-        intent = editor.add_call_function_node(owner + "HasMoveInput")
-        request = editor.add_call_function_node(owner + "RequestRunOnNextMove")
-        branch = editor.add_branch_node()
-        # 静止 CMC 可以跳过步态求值，仅在收尾确有输入时留下接跑请求。
-        for output, input_pin in [(movement, pin(intent, "self")), (movement, pin(request, "self")),
-                                  (pin(intent, "ReturnValue"), pin(branch, "Condition")),
-                                  (flow, pin(branch, "execute")), (pin(branch, "then"), pin(request, "execute"))]:
-            require(output.try_create_connection(input_pin), "冲刺完成接线失败")
-    for node, x, y in [(event, 0, 0), (intent, 300, 175), (branch, 610, 0), (request, 900, 0)]:
+                and not pin(branch, "else").list_connected_pins(), "原接跑逻辑发生变化")
+        main.remove_nodes([old, branch, intent, request])
+    graph = BP.find_graph(bp, TRANSITION)
+    if graph:
+        return
+    graph = BP.add_function_override(bp, TRANSITION)
+    require(graph, "无法创建作者点判定图")
+    editor = ue.BlueprintGraphEditor.get_graph_editor(graph)
+    flow = editor.find_graph_entry_pin()
+    entry = flow.get_owning_node()
+    results = [n for n in editor.list_all_nodes() if n.get_class().get_name() == "K2Node_FunctionResult"]
+    accepted = results[0] if results else editor.add_return_node()
+    declined = editor.add_return_node()
+    require(flow.break_pin_links(), "无法接管新建函数的默认执行线")
+    owner = "/Script/GGYGO.GGYGOCharacterMovementComponent."
+    intent = editor.add_call_function_node(owner + "HasMoveInput")
+    request = editor.add_call_function_node(owner + "RequestRunOnNextMove")
+    branch = editor.add_branch_node()
+    movement = pin(entry, "Movement")
+    for output, target in [(flow, pin(branch, "execute")), (movement, pin(intent, "self")),
+                           (movement, pin(request, "self")), (pin(intent, "ReturnValue"), pin(branch, "Condition")),
+                           (pin(branch, "then"), pin(request, "execute")), (pin(request, "then"), pin(accepted, "execute")),
+                           (pin(branch, "else"), pin(declined, "execute"))]:
+        require(output.try_create_connection(target), "接跑判定蓝图连线失败")
+    require(pin(accepted, "ReturnValue").set_pin_value("true") and pin(declined, "ReturnValue").set_pin_value("false"),
+            "接跑／收势返回值无效")
+    for node, x, y in [(entry, 0, 0), (intent, 320, 180), (branch, 650, 0), (request, 940, -50),
+                       (accepted, 1260, -50), (declined, 940, 180)]:
         node.set_node_pos(ue.IntPoint(x, y))
 
 
@@ -122,11 +147,16 @@ def author():
     parent = ue.GGYGOGroundMovementAbility.static_class()
     bp = E.load_asset(ABILITY) if E.does_asset_exist(ABILITY) else BP.create_blueprint_asset_with_parent(ABILITY, parent)
     require(bp and isinstance(ue.get_default_object(bp.generated_class()), ue.GGYGOGroundMovementAbility), "无法配置独立冲刺能力")
-    wire_completion(bp)
+    wire_transition(bp)
     compile_bp(bp)
     defaults = ue.get_default_object(bp.generated_class())
-    for field, value in [("movement_montage", montage), ("motion_slot", SLOT), ("motion_section", SECTION)]:
+    for field, value in [("movement_montage", montage), ("motion_slot", SLOT), ("motion_section", SECTION),
+                         ("transition_notify_name", POINT)]:
         defaults.set_editor_property(field, value)
+    # 更新 GeneratedClass 初始化列表，使新授予的能力实例复制本次编辑的默认值。
+    compile_bp(bp)
+    require(str(ue.get_default_object(bp.generated_class()).get_editor_property("transition_notify_name")) == POINT,
+            "编译后的能力默认值缺少接跑点")
     save(bp)
     sets = pawn.get_editor_property("ability_sets")
     ability_set = next(s for s in sets if s.get_name() == "DA_AbilitySet_Pyrios")

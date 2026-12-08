@@ -11,7 +11,7 @@
 | 需求 | 负责人 | 状态 | 需求记录 |
 | --- | --- | --- | --- |
 | Pyrios 全动作原包特效 | FX 原会话（Codex） | 核对全部动作的原包调用和现有接线，优先闪避、TurnBack、特殊技和强化特殊技。 | [角色动作特效](../需求文档/fx_audio_wiring.md) · [原动画节点手册](../Assets/Pyrios/Pyrios_原动画节点.html) |
-| Pyrios 冲刺接跑 | Movement 原会话（Codex） | 返修中。默认左 Shift 与改键已通过。上一版以第 97 帧截短前闪；用户要求查原接跑信号，在该点持方向接 Run，无方向保留完整收势。[能力实现](https://github.com/WuDuElysia/GGYGO_Source/commit/26dd355) | [Pyrios 冲刺接跑](../需求文档/Pyrios冲刺接跑.md) |
+| Pyrios 冲刺接跑 | Movement 原会话（Codex） | UE 5.9 单机验收通过。默认左 Shift 可改键。原前闪第 18 帧持方向接 Run，无方向完整收势，第 370 帧自然退出；收势中重按方向不补判。[能力实现](https://github.com/WuDuElysia/GGYGO_Source/commit/578a237) | [Pyrios 冲刺接跑](../需求文档/Pyrios冲刺接跑.md) |
 | Pyrios 普攻镜头跟随 | Codex | 三段普攻启用水平阻尼跟随，首刀最大滞后 78 厘米。单机打靶及空挥通过，观感待试玩。 | [普攻镜头跟随](../需求文档/普攻镜头跟随.md) |
 | 残虹战斗角色 | Codex | 常态五连、第二形态四连、双终结技及切形态均已单机打靶命中。136 条有系统路径的特效通知已挂回动作，七条缺失路径。常态首刀已按源发射器重建并实机打靶，原版独立收刀待对照。[连段接口](https://github.com/WuDuElysia/GGYGO_Source/commit/c18cf22) | [残虹战斗角色](../需求文档/残虹战斗角色.md) |
 | 工程整理与 055 Kuhara 特效 | Codex | 工程入口、工具目录和改键菜单已整理。055 的 54 份分层学习系统和四处直接通知已演示。「情报猎手」已补吸附、五发弹道与命中反馈，完成单机整招实拍；原网格、材质与其它通知仍有缺项。[情报猎手修复](https://github.com/WuDuElysia/GGYGO/commit/c31f1f9f8e5a669b1ce52d344b2cb07948144dfc) | [工程整理与 055 特效](../需求文档/工程整理与055特效.md) |
