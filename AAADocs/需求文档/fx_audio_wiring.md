@@ -4,6 +4,28 @@
 
 **本次佩洛伊斯特效还原的验收要求**　佩洛伊斯每个动作的正式特效均使用对应的绝区零导出 Prefab、网格、纹理、材质和曲线。以实际动作调用确定播放条件，以原 Prefab 的父子变换和模拟空间确定局部挂点与尺寸。原片用于实机对照验收。原片没有的附加表现不添加，缺失的挂点、时序或渲染证据注明来源和不确定性。亮度等用户指定调整落在对应原资产的 UE 绘制层。
 
+## 2026-12-08 全动作 FX 核对与强化切入
+
+原包 `Pyrois_Attack_Normal_Enhance_03_MaterialEffect` 的同一个 `MaterialModifier` 对两把武器应用二次发光。原制作脚本覆盖三个强化普攻状态，遗漏两个强化切入状态。已补写第一段 `SwitchIn_Attack_Ex_01_01` 从第 60 帧到片段结束，第二段 `SwitchIn_Attack_Ex_01_02` 从第 0 帧到第 30 帧前。第二段写在其独立状态变体。原武器材质的颜色和强度沿用工程已有实现。[制作脚本](../Scripts/wire_pyrios_weapon_forms.py) · [修改前后曲线](../../Saved/Codex/PyriosAllActionFX_20261208/emission_readback.json)
+
+在 UE 5.9 D3D12 的正式玩家角色上播放这两个片段，武器材质参数在第一段第 59／60 帧从 0 变为 1，第二段第 29／30 帧从 1 变为 0。两个边界共 21 张连续视口截图。另在 `L_Movement_Test` 经玩家输入分别打完三连、特殊技和强化特殊技，连续视口 555／387／337 帧，命中 3／3／5 次，三个场次均自然收招并释放特效。两种特殊技通过原测试夹具在内存中临时授予。这轮未验联机与 Cook。[切入边界图](../../Saved/Codex/PyriosAllActionFX_20261208/switch_boundaries.jpg) · [材质逐帧读回](../../Saved/Codex/PyriosAllActionFX_20261208/emission_playback.json) · [玩家输入录像](../../Saved/Codex/PyriosAllActionFX_20261208/玩家动作特效.mp4) · [实打结果](../../Saved/Codex/PyriosAllActionFX_20261208/SkillPlayback/run.json)
+
+本机 3.4.0 的 57 份配置已逐个解出。两份控制器分别完整解析出 102 个状态、99 个 Clip 槽。前闪、后闪、TurnBack 的状态分别指向各自的身体动作。前闪到 Run_Loop 的条件含移动状态和第 18 帧阈值，已交 Movement。四个 TurnBack 和五个前后闪 Prefab 已在导出中定位；动作触发这些烟雾、拖尾的帧、挂点及停止条目仍缺。长待机已找到两个实际 AttachEffect 调用，起手第 149 帧进入尘粒窗口，循环态进入时挂武器 A 闪光；两态均配置唯一尘粒 Modifier。独立 Prefab、条件调用和接入 UE 的系统分别可查。[状态与条件](../../Saved/Codex/PyriosAllActionFX_20261208/action_bindings.json) · [控制器过渡](../../Saved/Codex/PyriosAllActionFX_20261208/controller_4238237749.json) · [原包调用](../../Saved/Codex/PyriosAllActionFX_20261208/calls.json) · [导出 Prefab](../../Saved/Codex/PyriosAllActionFX_20261208/sources.json)
+
+### 长待机起手与循环
+
+两套长待机特效已接入正式角色蓝图。原配置让起手和循环共用唯一尘粒实例，循环态另在 `Ctr_Weapon_A_01` 挂武器闪光。角色蓝图指定系统和挂点，身体动作曲线给出启停窗口。通用 C++ 组件在骨骼姿态更新后读曲线，跨片段维持同一实例，在曲线关闭或角色退出时清理。两套 Niagara 共 14 个启用的发射器。实测发现原包每个发射器最多保留一个活粒子，原转换器遗漏该上限，导致地面投影很快用尽材质实例并退出。导入器现保留原 `maxNumParticles`，两套资产已按源值写回。[角色配置](../Scripts/wire_pyrios_afk_fx.py) · [播放组件](../../Source/GGYGO/FX/Components/GGYGOAnimationCurveFXComponent.cpp) · [发射器读回](../../Saved/Codex/PyriosAllActionFX_20261208/afk_limits.json)
+
+UE 5.9 D3D12 在正式玩家角色上通过临时 Montage 播放两个原动作，连续读取 102 个渲染帧。起手第 148 帧没有尘粒，第 149 帧组件已挂上，下一帧 Niagara 进入激活状态。切到循环时沿用同一尘粒，武器 A 闪光启用，两层跨循环边界保持同一实例，打断后全部释放。录像跳至循环末端以覆盖重复边界。项目资产引用查询未找到这两个身体动作的引用者，自动进入长待机仍待接通；原脚本的精确淡出时长也待核。[半速实拍](../../Saved/Codex/PyriosAllActionFX_20261208/长待机动作边界.mp4) · [逐帧实例与挂点](../../Saved/Codex/PyriosAllActionFX_20261208/afk_playback.json) · [动作引用查询](../../Saved/Codex/PyriosAllActionFX_20261208/afk_referencers.json)
+
+### 前后闪避、TurnBack、Rush 和强化切入的剩余调用
+
+前闪两份、后闪三份、TurnBack 四份 Prefab 均已按各自序列化文件核回直接网格、材质和纹理。九份中共 45 个发射器通过离线制作检查，后闪 `03_Trail` 和 TurnBack `02_Smoke` 两份已通过完整渲染制作预检。两者仍缺从动作到 Prefab 的实际起止帧与挂点。TurnBack `03_Trail` 的原屏幕特效组件还写有 `Avatar_Default_RadialBlur_02`；跟随组件里的 `StageCollider` 是原序列化文本，字段定义已剥离。其余绘制层仍有体积阴影、材质变体和速度朝向未核定。已对 20 份能用原 Animator 身份确认的角色资源文件补查 51,653 个对象，未找到指向九份资源的动作调用。[制作状态及逐层缺项](../../Saved/Codex/PyriosAllActionFX_20261208/motion_material_status.json) · [两份完整制作预检](../../Saved/Codex/PyriosAllActionFX_20261208/motion_ready_batch.json) · [跟随与屏幕特效字段](../../Saved/Codex/PyriosAllActionFX_20261208/motion_plugin_fields.json)
+
+Rush 已确认从原第 3 帧亮直剑，退出武器状态时按当前武器条件在 `Ctr_Weapon_A_01` 播放换武器表现。`Common_01/02/03_MOD` 的三份原网格、纹理、材质和自动播放的曲线已逐个核对。换武器层还缺两种材质的完整着色变体、碎片继承速度的来源，金色分支另有写入深度的绘制层。项目已有 Rush 主刀光素材，实际原动作触发主刀光的帧与挂点仍缺。跑步中按普攻的入口由动画线在第四个连段步骤实施。[Rush 动作配置](Pyrios移动与攻击动画节点.md) · [源状态与分支](../../Saved/Codex/PyriosAllActionFX_20261208/action_bindings.json)
+
+强化特殊技原 `GoldenModifer` 的状态窗是第 0–90 帧。实打读回原 `09_MOD` 确实挂在武器 A。精确的原淡出完成帧未确认。另外两段切入 `SwitchIn_Attack_Ex_02/03` 的金色武器调用各自从第 0 帧开始，原上界分别为 45 和 130，挂点均为武器 A。两份 Prefab 指向同一 CAB 和 Clip 对象；当前安装有两份不同的原位置曲线，最后一个关键帧分别在第 60 帧与 99 帧。旧目录所列的单一来源已迁移，两份数据均已保留。正式工程尚缺这两套金色系统。[切入候选版本与渲染缺项](../../Saved/Codex/PyriosAllActionFX_20261208/golden_switch_versions.json) · [强化特殊技实机挂点](../../Saved/Codex/PyriosAllActionFX_20261208/SkillPlayback/ExSpecial/observations.json)
+
 ## 走跑脚步、普通三段落剑声与泛光
 
 走路和跑步各使用原 Wwise 角色分支在已导出地表中共有的四个脚步采样。六段移动动画按踝骨、趾骨进入支撑的帧触发声音，随当次落地的脚移动。UE 5.9 单机从起步、跑步切到步行再刹停，录得连续 22 次左右脚交替，站稳后安静。[制作脚本](../Scripts/wire_pyrios_footsteps.py) · [脚步录音](../../Saved/Codex/PyriosSoundLight_Dec05/Footsteps.wav) · [落脚记录](../../Saved/Codex/PyriosSoundLight_Dec05/Footsteps/steps.log)

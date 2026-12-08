@@ -2331,8 +2331,9 @@ def emitter_spec(node, path_nodes, clip, ue_assets, material_paths, material_pla
             else "SourceCurrentEmitterTRS"} if project_motion is not None and ps.get("ClampVelocityModule") else {}),
         "source_particle_lights": "NativeSameParticleRenderer" if light is not None else
             "explicit_null_template" if ps.get("LightsModule") else "disabled",
-        **({"native_particle_limit": light["native_particle_limit"]}
-           if light is not None and "native_particle_limit" in light else {}),
+        # 原上限作用于整个发射器；高频率的持续粒子可只允许一个活粒子。
+        "native_particle_limit": im["maxNumParticles"],
+        "source_max_particles": im["maxNumParticles"],
         **({"additional_renderers": additional_renderers} if additional_renderers else {}),
         "renderer": renderer,
         **({"source_particle_trail": particle_trail, "requires_persistent_ids": True} if particle_trail is not None else {}),

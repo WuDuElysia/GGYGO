@@ -20,6 +20,11 @@ PROGRAM_FILE = HERE / 'projected_fx_programs.json'
 
 # 下标绑定准确程序字节；不把相似变体的寄存器位置套用到其它程序。
 DECAL_CUTS = {
+    '7530714c0851fd92': dict(normal_sample=38, projection=(47, 70), local='r3.xyz',
+        world='r2.xyz', main=114, normal_end=161, normal='r5.zwzz', normal_z='r1.w',
+        receiver=(164, 172), roughness=168, metallic='r3.w', rough='r5.y',
+        emission_end=177, base='r6.xyz', opacity_end=189, emission='r8.xyzx',
+        lighting_tail=604, alpha='r0.z', color='r0.xyw'),
     'd7fdbec172180b22': dict(normal_sample=41, projection=(50, 73), local='r3.xyz',
         world='r2.xyz', main=117, normal_end=164, normal='r7.zwzz', normal_z='r3.w',
         receiver=(167, 175), roughness=171, emission_end=180, base='r8.xyz',
@@ -144,14 +149,16 @@ def _lower_decal(original, hash64):
         inserts[cut['normal_end']] = ['mov o3.xy, ' + normal, 'mov o3.z, ' + cut['normal_z']]
         receiver_start, receiver_end = cut['receiver']
         roughness = a[cut['roughness']]
-        metallic = 'r3.w' if hash64 == '6390ece1999f1286' else 'r7.x'
-        rough = 'r4.x' if hash64 == '6390ece1999f1286' else 'r7.y'
+        metallic = cut.get('metallic', 'r3.w' if hash64 == '6390ece1999f1286' else 'r7.x')
+        rough = cut.get('rough', 'r4.x' if hash64 == '6390ece1999f1286' else 'r7.y')
         replacements[receiver_start] = (receiver_end, [roughness,
             'mov o2.x, ' + metallic, 'mov o2.y, ' + rough])
         # 源receiver albedo混合由UE DBuffer合成承担；不能采尚未生产的GBuffer。
         replacements[cut['emission_end'] + 1] = (cut['emission_end'] + 3, [])
-        replacements[cut['opacity_end'] + 1] = (cut['lighting_tail'], [
-            'mul o4.xyz, ' + cut['emission'] + ', ' + cut['emission_fade']])
+        # 部分变体将自发光直接加到场景颜色，只有带 fade 乘数的源程序才相乘。
+        emission = ('mul o4.xyz, ' + cut['emission'] + ', ' + cut['emission_fade']
+                    if 'emission_fade' in cut else 'mov o4.xyz, ' + cut['emission'])
+        replacements[cut['opacity_end'] + 1] = (cut['lighting_tail'], [emission])
         # 保留源alpha的脚本fade/VerticalAlphaFade，颜色由原生PBR负责。
         tail_end = cut['lighting_tail'] + 5
         replacements[tail_end] = (len(a), ['mov o0.w, ' + cut['alpha'], 'ret'])

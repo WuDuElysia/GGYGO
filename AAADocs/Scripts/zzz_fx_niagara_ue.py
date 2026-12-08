@@ -1016,10 +1016,13 @@ class NiagaraBuilder:
         if "native_particle_limit" in spec:
             limit = spec["native_particle_limit"]
             lights = [r for r in [rd]+spec.get("additional_renderers", []) if r["kind"] == "light"]
-            if (type(limit) is not int or limit <= 0 or len(lights) != 1
-                    or lights[0]["contract"].get("native_particle_limit") != limit
-                    or lights[0]["contract"].get("allocation_policy") != "NiagaraFixedCount"):
-                raise ValueError("原生粒子上限缺准确灯模板及源数量依据")
+            light_limits = [r["contract"]["native_particle_limit"] for r in lights if "native_particle_limit" in r["contract"]]
+            # 既有制作数据仅在灯模板带数量约束时保存上限；新制作数据直接保留 InitialModule 字段。
+            source_limit = spec.get("source_max_particles")
+            if (type(limit) is not int or limit < 0 or any(value != limit for value in light_limits)
+                    or (source_limit is None and light_limits != [limit])
+                    or (source_limit is not None and (type(source_limit) is not int or source_limit != limit))):
+                raise ValueError("原生粒子上限与源 InitialModule 或灯模板不符")
         NiagaraBuilder.validate_native_depth_velocity_spec(spec)
         if rd["kind"] == "particle_trail_ribbon":
             NiagaraBuilder.validate_particle_trail_spec(spec)
@@ -1192,7 +1195,7 @@ class NiagaraBuilder:
                     raise ValueError("Field sprite certificate does not cover its geometry streams/bounds")
 
         facing = rd.get("material_facing")
-        if facing is not None and (facing != "CameraPositionWithViewRoll" or rd["kind"] != "sprite"
+        if facing is not None and (facing not in ("CameraPositionWithViewRoll", "CameraPlaneWithoutViewRoll") or rd["kind"] != "sprite"
                 or rd.get("field_renderer") is not None or geometry is None
                 or (rd["facing_mode"], rd["alignment"]) != ("FaceCamera", "Unaligned")
                 or tuple(rd["pivot_uv"]) != (.5, .5)):
@@ -2163,7 +2166,7 @@ class NiagaraBuilder:
                         wpo_radius = self.configure_wpo_bounds(renderer for spec in specs
                             for renderer in (spec["renderer"], *spec.get("additional_renderers", [])))
                         for e in self.ns("GetSystemSummary", system=self.sref)["emitters"]:
-                            self.ns("RemoveEmitter", emitterToRemove=self.loc(e["emitterName"]))
+                            self.ns("RemoveEmitter", emitterRef=self.loc(e["emitterName"]))
                         if any(spec.get("source_mode") == "Emitter" for spec in specs):
                             self.ns("SetSystemData", system=self.sref, systemData={"propertyValues": json.dumps({"bFixedBounds": False})})
                     self._stack_work = []

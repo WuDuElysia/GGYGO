@@ -71,13 +71,27 @@ def sprite_contract(source, path, *, project_geometry=None, signed_field=False):
     plane = (project_geometry or {}).get(plane_key)
     if plane is not None and signed_field:
         raise RendererError("%s field renderer has no declared custom-plane stream consumer" % path)
-    material_facing = not stretched and source["m_RenderMode"] == 0 and source["m_RenderAlignment"] == 3 and not signed_field
+    material_facing = None
+    native_facing = "FaceCameraPlane"
+    if stretched:
+        # VelocityAligned 的基底由粒子速度和视线决定，相机 Roll 不参与。
+        native_facing = "FaceCamera"
+    elif source["m_RenderMode"] == 0 and source["m_RenderAlignment"] == 3:
+        if source["m_AllowRoll"]:
+            native_facing = "FaceCamera"
+            if not signed_field:
+                material_facing = "CameraPositionWithViewRoll"
+        else:
+            native_facing = "FaceCameraPosition"
+    elif plane is None and source["m_RenderMode"] == 0 and not source["m_AllowRoll"]:
+        native_facing = "FaceCamera"
+        material_facing = "CameraPlaneWithoutViewRoll"
     if material_facing and project_geometry is None:
         raise RendererError("%s source Facing requires its explicit ProjectConfigured material geometry adapter" % path)
     if plane is None and not stretched and (source["m_RenderMode"] != 0 or source["m_RenderAlignment"] not in (
             (0, 3) if signed_field or project_geometry is not None else (0,))):
         raise RendererError("%s only View Billboard or explicit Stretch is implemented" % path)
-    if not source["m_AllowRoll"] and plane is None:
+    if not source["m_AllowRoll"] and plane is None and (signed_field or project_geometry is None):
         raise RendererError("%s billboard without camera roll requires a facing adapter" % path)
     pivot = vector(source, "m_Pivot", path)
     if any(pivot) and project_geometry is None:
@@ -115,15 +129,14 @@ def sprite_contract(source, path, *, project_geometry=None, signed_field=False):
                          project_order=(project_geometry or {}).get("scene_sort")),
             # Stretch 沿 Native VelocityAligned 基底；View 保持相机平面。
             # Facing 须逐 View 朝相机位置，不用 FaceCamera 冒称已实现。
-            "facing_mode": "CustomFacingVector" if plane is not None else
-                "FaceCamera" if stretched or source["m_RenderAlignment"] == 3 else "FaceCameraPlane",
+            "facing_mode": "CustomFacingVector" if plane is not None else native_facing,
             **({"field_basis": "NativeVelocityAligned" if stretched else
                 "CameraPositionWithViewRoll" if source["m_RenderAlignment"] == 3 else "NativeViewPlane"}
                if signed_field else {}),
             "alignment": "CustomAlignment" if plane is not None else "VelocityAligned" if stretched else "Unaligned",
             **({"project_plane": dict(plane), "source_render_alignment": source["m_RenderAlignment"],
                 "source_allow_roll": source["m_AllowRoll"]} if plane is not None else {}),
-            **({"material_facing": "CameraPositionWithViewRoll"} if material_facing else {}),
+            **({"material_facing": material_facing} if material_facing else {}),
             # Niagara DynamicBounds 不计 Pivot，也不取负尺寸绝对值。项目图
             # 用正的保守尺寸扩界，WPO 消费真实带符号尺寸及 Pivot，原中心不变。
             "pivot_uv": (.5, .5) if project_geometry is not None else pivot_uv, "source_pivot": pivot,
@@ -385,9 +398,9 @@ def validate_sprite_geometry(geometry):
         raise RendererError("Sprite transport and native bounds describe different geometry")
 
 
-def _facing_frame_code():
+def _facing_frame_code(kind):
     """沿原 Native 粒子近似，仅为新增 Facing 显式选择相机帧。"""
-    return """float3 UEFX_OldR = Parameters.TangentToWorld[0];
+    frame = """float3 UEFX_OldR = Parameters.TangentToWorld[0];
 float3 UEFX_OldD = Parameters.TangentToWorld[1];
 float2 UEFX_Spin = float2(dot(UEFX_OldR,ResolvedView.ViewRight),dot(UEFX_OldR,-ResolvedView.ViewUp));
 float UEFX_SpinSquared = dot(UEFX_Spin,UEFX_Spin);
@@ -396,14 +409,23 @@ bool UEFX_Previous = UEFX_PreviousView>0.5;
 float3 UEFX_ViewR = UEFX_Previous ? ResolvedView.PrevViewToTranslatedWorld[0].xyz : ResolvedView.ViewRight;
 float3 UEFX_ViewU = UEFX_Previous ? ResolvedView.PrevViewToTranslatedWorld[1].xyz : ResolvedView.ViewUp;
 float3 UEFX_ViewF = UEFX_Previous ? ResolvedView.PrevViewToTranslatedWorld[2].xyz : ResolvedView.ViewForward;
-float3 UEFX_ToCamera = CamPos-PPos;
+"""
+    if kind == "CameraPlaneWithoutViewRoll":
+        # 视线平行世界竖轴时，以固定世界水平轴确定平面的朝上方向。
+        frame += """float3 UEFX_Facing = -UEFX_ViewF;
+float3 UEFX_UpReference = abs(UEFX_Facing.z)>0.999999 ? float3(1,0,0) : float3(0,0,1);
+float3 UEFX_R = normalize(cross(UEFX_Facing,UEFX_UpReference));
+"""
+    else:
+        frame += """float3 UEFX_ToCamera = CamPos-PPos;
 float UEFX_FacingSquared = dot(UEFX_ToCamera,UEFX_ToCamera);
 float3 UEFX_Facing = UEFX_FacingSquared>0.0 ? UEFX_ToCamera*rsqrt(UEFX_FacingSquared) : -UEFX_ViewF;
 float3 UEFX_R = cross(UEFX_Facing,UEFX_ViewU);
 if (dot(UEFX_R,UEFX_R)<1.e-10)
     UEFX_R = UEFX_ViewR-UEFX_Facing*dot(UEFX_ViewR,UEFX_Facing);
 UEFX_R = normalize(UEFX_R);
-float3 UEFX_D = cross(UEFX_Facing,UEFX_R);
+"""
+    return frame + """float3 UEFX_D = cross(UEFX_Facing,UEFX_R);
 float3 UEFX_Right = UEFX_R*UEFX_Spin.x+UEFX_D*UEFX_Spin.y;
 float3 UEFX_Down = UEFX_D*UEFX_Spin.x-UEFX_R*UEFX_Spin.y;
 """
@@ -461,10 +483,11 @@ return targetDelta*factor-(RawWorldPos-PPos);
                 "Parameters.TangentToWorld[1]", "UEFX_Down").replace(
                 "ResolvedView.TranslatedWorldToView", "UEFX_WorldToView").replace(
                 "ResolvedView.ViewToClip", "UEFX_ViewToClip")
-            code = _facing_frame_code() + """float3x3 UEFX_WorldToView = UEFX_Previous ? (float3x3)ResolvedView.PrevTranslatedWorldToView : (float3x3)ResolvedView.TranslatedWorldToView;
+            frame_code = _facing_frame_code(contract["material_facing"])
+            code = frame_code + """float3x3 UEFX_WorldToView = UEFX_Previous ? (float3x3)ResolvedView.PrevTranslatedWorldToView : (float3x3)ResolvedView.TranslatedWorldToView;
 float4x4 UEFX_ViewToClip = UEFX_Previous ? ResolvedView.PrevViewToClip : ResolvedView.ViewToClip;
 """ + code
-            normal = _facing_frame_code() + """float3 UEFX_OldN = cross(UEFX_OldR,UEFX_OldD);
+            normal = frame_code + """float3 UEFX_OldN = cross(UEFX_OldR,UEFX_OldD);
 float UEFX_OldNSquared = dot(UEFX_OldN,UEFX_OldN);
 UEFX_OldN *= UEFX_OldNSquared>0.0 ? rsqrt(UEFX_OldNSquared) : 0.0;
 float3 UEFX_NewN = cross(UEFX_Right,UEFX_Down);

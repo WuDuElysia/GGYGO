@@ -491,7 +491,7 @@ class Builder:
         viewport = plan.get("viewport_clamp") or {}
         facing = viewport.get("facing_adapter")
         if facing is not None and (contract != "color" or plan.get("mesh") or viewport.get("mode") != "ProjectConfigured"
-                or facing.get("kind") != "CameraPositionWithViewRoll"
+                or facing.get("kind") not in ("CameraPositionWithViewRoll", "CameraPlaneWithoutViewRoll")
                 or facing.get("previous_baseline") != "NativeParticleApproximationWithExplicitPreviousView"
                 or facing.get("normal_inputs") != ["CamPos", "PPos", "UEFX_PreviousView", "NativeNormal"]
                 or not isinstance(facing.get("normal_code"), str) or not facing["normal_code"]

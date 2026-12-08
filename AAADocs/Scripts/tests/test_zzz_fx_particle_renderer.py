@@ -36,6 +36,33 @@ class RecordingBuilder(NiagaraBuilder):
 
 
 class RendererTests(unittest.TestCase):
+    def test_emitter_preserves_source_live_particle_limit_without_lights(self):
+        for maximum in (0, 1, 100):
+            spec = {"renderer": {"kind": "sprite"}, "source_max_particles": maximum,
+                    "native_particle_limit": maximum}
+            NiagaraBuilder.validate_spec(spec)
+            spec["native_particle_limit"] = maximum + 1
+            with self.assertRaisesRegex(ValueError, "粒子上限"):
+                NiagaraBuilder.validate_spec(spec)
+
+    def test_billboards_keep_source_alignment_when_camera_roll_is_disabled(self):
+        source = dict(renderer(), m_Pivot=dict(x=0, y=0, z=0), m_AllowRoll=False,
+                      m_RenderMode=0, m_RenderAlignment=0, m_MaxParticleSize=1, m_MinParticleSize=0)
+        policy = dict(configuration_mode="ProjectConfigured", viewport_metric="NativeQuadProjectedAxisFraction",
+                      viewport_limit_scale=1)
+        plane = R.viewport_plan(source, None, "View", project_geometry=policy)
+        self.assertEqual(plane["facing_adapter"]["kind"], "CameraPlaneWithoutViewRoll")
+        self.assertIn("UEFX_Facing = -UEFX_ViewF", plane["code"])
+        source["m_RenderAlignment"] = 3
+        facing = R.sprite_contract(source, "Facing", project_geometry=policy)
+        self.assertEqual(facing["facing_mode"], "FaceCameraPosition")
+        self.assertNotIn("material_facing", facing)
+        source.update(m_RenderMode=1, m_VelocityScale=0, m_LengthScale=1, m_CameraVelocityScale=0)
+        stretch = R.sprite_contract(source, "Stretch", project_geometry=policy)
+        self.assertEqual((stretch["facing_mode"], stretch["alignment"]), ("FaceCamera", "VelocityAligned"))
+        with self.assertRaises(R.RendererError):
+            R.sprite_contract(source, "Distortion", project_geometry=policy, signed_field=True)
+
     def test_front_mesh_pivot_uses_centimetres_in_imported_mesh_basis(self):
         contract = R.mesh_contract(renderer(), "Front02/PS4")
         self.assertEqual(contract["pivot_offset"], (25, 0, 5))

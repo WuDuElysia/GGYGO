@@ -23,6 +23,9 @@ EMISSION = {
     "Attack_Normal_Enhance_03": [(0, 0), (45, 1)],
     "Attack_Normal_Enhance_03_End": [(0, 1), (30, 0)],
     "Attack_Normal_Enhance_04": [(0, 1), (30, 0)],
+    # Pyrois_Attack_Normal_Enhance_03_MaterialEffect 的同一 MaterialModifier 覆盖两个切入状态。
+    "SwitchIn_Attack_Ex_01_01": [(0, 0), (60, 1)],
+    "SwitchIn_Attack_Ex_01_02": [(0, 1), (30, 0)],
 }
 
 
