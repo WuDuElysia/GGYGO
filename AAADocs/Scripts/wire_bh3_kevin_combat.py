@@ -799,6 +799,77 @@ def read_boss_production_config():
     return cfg, production, abilities, by_key
 
 
+def configure_combat_transitions(apply=False, update_tree=True):
+    """原位制作已存在的正式角色、MovementSet 和 BT，并读回实际模板。"""
+    import unreal
+    cfg, prod, _, actions = read_boss_production_config()
+    editor = unreal.EditorAssetLibrary
+    paths = cfg['assets']
+    targets = [paths['pawn'], paths['movement'], prod['behavior_tree']]
+    dirty = {p.get_name() for p in unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages()}
+    require(not dirty.intersection(targets), '动作衔接目标有未保存工作')
+    pawn, movement, tree = [editor.load_asset(p) for p in targets]
+    bb = editor.load_asset(prod['blackboard'])
+    definition = editor.load_asset(paths['definition'])
+    data = editor.load_asset(paths['pawn_data'])
+    require(data.get_editor_property('MovementSet') == movement and definition.get_editor_property('BehaviorTree') == tree,
+            '正式 MovementSet 或行为树来源不匹配')
+    rate = prod['turn_rate_deg_per_second']
+    repeat = actions[prod['exclusive_repeat_action']]['action_tag']
+    require(math.isfinite(rate) and rate > 0.0, '需要正有限角速度')
+    def facing():
+        owner = unreal.get_default_object(compiled_blueprint(unreal, pawn))
+        return owner, owner.get_editor_property('CharacterMovement')
+    def blade():
+        fx = json.loads((CONFIG.parent / 'BH3_Kevin_FX_Config.json').read_text(encoding='utf-8-sig'))['blade_flame']
+        folder = fx['system'].rsplit('/', 1)[0]
+        handles = unreal.get_engine_subsystem(unreal.SubobjectDataSubsystem).k2_gather_subobject_data_for_blueprint(pawn)
+        lib = unreal.SubobjectDataBlueprintFunctionLibrary
+        cls = compiled_blueprint(unreal, editor.load_asset(folder + '/BP_Kevin_FlamePreparation'))
+        templates = [lib.get_object(lib.get_data(h)) for h in handles]
+        attached = [obj for obj in templates if obj and obj.get_class() == cls]
+        meshes = [obj for obj in templates if isinstance(obj, unreal.SkeletalMeshComponent)]
+        require(len(attached) == 1 and len(meshes) == 1 and meshes[0].does_socket_exist(fx['socket']), '剑焰组件或挂点不符')
+        ambient = attached[0].get_editor_property('LivingBlade')
+        systems = list(attached[0].get_editor_property('FlameSystems'))
+        require(ambient == editor.load_asset(folder + '/NS_Kevin_LivingBlade') and systems == [editor.load_asset(fx['system'])],
+                '剑焰模板资产不符')
+        return [attached[0].get_name(), ambient.get_path_name(), systems[0].get_path_name(), fx['socket']]
+    attachment = blade()
+    owner, cmc = facing()
+    original = [owner.get_editor_property('bUseControllerRotationYaw'), cmc.get_editor_property('bUseControllerDesiredRotation'),
+                cmc.get_editor_property('bOrientRotationToMovement'), movement.get_editor_property('bOrientRotationToMovement'),
+                movement.get_editor_property('RotationYawRate')]
+    native = unreal.GGYGOBossCombatAssetLibrary
+    tree_args = (tree, bb, definition, prod['decision_interval'], prod['target_update_interval'], prod['use_native_approach'])
+    if update_tree:
+        def validate(tag):
+            return native.validate_combat_tree(*tree_args, tag)
+        if apply:
+            # 复用已有 BB。只更新攻击分支，保留同包其它原生节点。
+            result = native.configure_action_repeat(tree, bb, definition, prod['decision_interval'],
+                                                   prod['target_update_interval'], prod['use_native_approach'], repeat)
+            require(result.get_editor_property('bSucceeded'), str(result.get_editor_property('Error')))
+        result = validate(repeat)
+        require(result.get_editor_property('bSucceeded'), str(result.get_editor_property('Error')))
+    if apply:
+        movement.set_editor_property('bOrientRotationToMovement', False)
+        movement.set_editor_property('RotationYawRate', rate)
+        owner.set_editor_property('bUseControllerRotationYaw', False)
+        cmc.set_editor_property('bUseControllerDesiredRotation', True)
+        cmc.set_editor_property('bOrientRotationToMovement', False)
+        unreal.BlueprintEditorLibrary.compile_blueprint(pawn)
+    owner, cmc = facing()
+    actual = [owner.get_editor_property('bUseControllerRotationYaw'), cmc.get_editor_property('bUseControllerDesiredRotation'),
+              cmc.get_editor_property('bOrientRotationToMovement'), movement.get_editor_property('bOrientRotationToMovement'),
+              movement.get_editor_property('RotationYawRate')]
+    require(actual == [False, True, False, False, rate] and blade() == attachment, '朝向配置或剑焰挂载读回失败')
+    if apply:
+        for obj in ([tree] if update_tree else []) + [movement, pawn]:
+            require(editor.save_loaded_asset(obj, only_if_is_dirty=False), '保存失败 ' + obj.get_path_name())
+    return dict(before=original, actual=actual, flame=attachment, repeat=repeat)
+
+
 def run_boss(apply=False, readback=False, expected_before=None):
     """完整 Boss 接线入口；只写 Pawn/Data/BB/BT，不创建或编辑 GA、动画、FX、声音。"""
     import unreal
@@ -807,7 +878,7 @@ def run_boss(apply=False, readback=False, expected_before=None):
     eal = unreal.EditorAssetLibrary
     outputs = [production['state_blueprint'], production['target_service'], production['blackboard'], production['behavior_tree']]
     outputs += [phase['action_set'] for phase in production['phases']]
-    outputs += [cfg['assets'][key] for key in ('ability_set', 'pawn_data', 'definition', 'pawn')]
+    outputs += [cfg['assets'][key] for key in ('ability_set', 'pawn_data', 'definition', 'pawn', 'movement')]
     require(len(set(outputs)) == len(outputs), 'duplicate production output')
     require(all(path.startswith(cfg['base'] + '/') for path in outputs), 'production output outside Kevin namespace')
     dirty = {package.get_name() for package in unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages()}
@@ -894,6 +965,10 @@ def run_boss(apply=False, readback=False, expected_before=None):
     require(pawn.get_blueprint_parent_class() == shared_pawn_class,
             'Kevin Pawn must inherit the shared Blueprint death policy')
     pawn_cdo = unreal.get_default_object(compiled_blueprint(unreal, pawn))
+    properties(pawn_cdo, {'bUseControllerRotationYaw': False})
+    movement = load_or_create(cfg['assets']['movement'], unreal.GGYGOMovementSet)
+    properties(movement, {'bOrientRotationToMovement': False, 'RotationYawRate': production['turn_rate_deg_per_second']})
+    save(movement)
     properties(pawn_cdo.get_editor_property('character_movement'),
                {'bUseControllerDesiredRotation': True, 'bOrientRotationToMovement': False})
     if apply:
@@ -965,7 +1040,7 @@ def run_boss(apply=False, readback=False, expected_before=None):
                            'CombatTargetService': compiled_blueprint(unreal, target_service)})
     operation = native.build_combat_tree if apply else native.validate_combat_tree
     tree_result = operation(tree, blackboard, definition, production['decision_interval'], production['target_update_interval'],
-                            production['use_native_approach'])
+                            production['use_native_approach'], by_key[production['exclusive_repeat_action']]['action_tag'])
     require(isinstance(tree_result, unreal.GGYGOBossCombatAssetResult), 'native combat tree returned an invalid result structure')
     require(tree_result.get_editor_property('bSucceeded') is True, 'native combat tree: ' + tree_result.get_editor_property('Error'))
     save(blackboard)

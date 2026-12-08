@@ -82,6 +82,8 @@
     "approach_distance": 100.0,
     "target_update_interval": 0.2,
     "decision_interval": 0.35,
+    "exclusive_repeat_action": "DashF",
+    "turn_rate_deg_per_second": 240.0,
     "target_key": "TargetActor",
     "phases": [
       {

@@ -1,5 +1,5 @@
 # 只启动我方单机诊断实例；完整战斗使用生产 BT 和原玩家输入。
-param([Parameter(Mandatory=$true)][string]$RunName, [switch]$DeathShadow)
+param([Parameter(Mandatory=$true)][string]$RunName, [switch]$DeathShadow, [switch]$ObserveTransitions)
 $ErrorActionPreference='Stop'
 $taskDriver=if ($DeathShadow) { 'observe_kevin_death_shadow.py' } else { 'observe_kevin_battle.py' }
 $taskRoot='F:/ue_project/GGYGO_UE59'
@@ -13,8 +13,9 @@ if ($taskConflicts.Count) { throw '有 UE 或 UBT 占用' }
 New-Item -ItemType Directory -Path $taskRun | Out-Null
 $env:GGYGO_KEVIN_LOG=Join-Path $taskRun 'editor.log'
 $env:GGYGO_KEVIN_DIAGNOSTIC_CAMERA='1'
+$env:GGYGO_KEVIN_OBSERVE_TRANSITIONS=if ($ObserveTransitions) { '1' } else { '0' }
 $taskArgs=@('F:/ue_project/GGYGO_UE59/GGYGO.uproject', '-d3d12','-RenderOffScreen','-unattended','-NoSplash','-NoLiveCoding',
-    '-SCCProvider=None','-NoAssetRegistryCacheWrite','-notraceserver','-traceautostart=0','-LogFlushInterval=0.02',
+    '-ModelContextProtocolPort=18059','-SCCProvider=None','-NoAssetRegistryCacheWrite','-notraceserver','-traceautostart=0','-LogFlushInterval=0.02',
     ('-UserDir="'+$taskRun+'/Editor"'),('-AbsLog="'+$taskRun+'/editor.log"'),
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.EditorLoadingSavingSettings]:LoadLevelAtStartup=None',
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.EditorLoadingSavingSettings]:bAutoSaveEnable=False',

@@ -49,6 +49,16 @@
 
 上表未写完整目录的单机日志位于 `Saved/Codex/KevinBossAssembly_20261111/`。联机客户端的 `000_Ice03_0.35.png`、`004_Fire02_1.1.png`、`010_AirChain01_4.0.png`、`011_cleanup.png` 已查看；统筹另复核传包日志、断言、火刃和地面收尾图。联机批次仅新增验证脚本及文档，无生产差分。
 
+### UE 5.9 动作衔接返修
+
+正式 P3 的首段 Dash_F 在约 10.89 米处收尾。旧场从已观测到 GA 结束到下一段起手为 1.165 秒，含 BT 的 0.35 秒固定等待和随后的重选。Dash_F 自身冷却从起手 Commit 算起。现有 BT 在上一段成功结束、目标及阶段仍有效、且本阶段该距离只有 Dash_F 时立即重走面向、选招和 GAS 激活。地面攻击与空连继续走原分支。两次新场测得间隔 0.328 秒、0.266 秒，第二场的两段水平位移分别为 711.00、710.98 厘米，玩家静止，双方零伤害。[原场日志](../../Saved/Codex/KevinFinalBattle/UE59_Battle02/editor.log) · [新场验收数据](../../Saved/Codex/KevinFinalBattle/Transitions_Dec08_P3_Air/checks.json)
+
+旧场的横穿和 Ice03 接 Ice02 分别在相邻采样中转过约 142°、172°。原角色蓝图直接使用 Controller Yaw，正式 MovementSet 同时开启了朝移动方向旋转。现在由 BT Focus 提供目标朝向，地面原地转向交 CMC 按每秒 240° 执行。GA 和原曲线继续负责动作期间的位移与朝向。新场横穿接 Ice02 时，目标方向误差峰值 168.1°，26 帧发生转动。Ice03 接 Ice02 时峰值 175.8°，38 帧发生转动。两处起手帧均沿用前一帧的胶囊朝向。横穿的最大单帧转幅仍有 42.3°，对应较长的游戏帧，可结合日志和画面判断观感。[同场画面对照](../../Saved/Codex/KevinTransitionsDec08/overview.html)
+
+正式 ABP 按 Flying 进入 AirHold，随后 Falling 延续 Fly_Loop 末帧静止姿态，落地退出。DefaultSlot 在 Montage 满权重期间持续更新基础姿态。同场读到地面 Dash 收尾 2 个、追击间隙 2 个、地面连招收尾 8 个样本，均选地面基础姿态。两条 AirChain 的无 Montage 下落共 11 个样本选中 AirHold，各自的 GA 在落地回调当栈命中场地。LandingRecovery 的 82 个 Walking 样本均已退出 AirHold。[两条空连与落地](../../Saved/Codex/KevinTransitionsDec08/overview.html) · [同场日志](../../Saved/Codex/KevinFinalBattle/Transitions_Dec08_P3_Air/editor.log)
+
+Editor 增量构建通过。角色 BP、ABP、MovementSet、BT 已原位制作并独立进程重载，剑焰准备组件、两项 Niagara 资产引用与刀尖挂点均已读回。复验使用 `run_kevin_battle.ps1 -RunName <新场次> -ObserveTransitions`，再执行 `verify_kevin_battle.py <场次目录> --pose-transitions`。观察模式仅在第二阶段用玩家走位保持空连射程，两次场地落地后恢复普攻。正常切阶段，玩家击败 Boss 后剩 86 血，5.01 游戏秒后 Boss Avatar、FX、音效及弹体均已清理。本次验收到单机 P3。客户端首次可见即处于 Falling 及低帧率下的玩家主观手感仍待验证。[构建](../../Saved/Codex/KevinTransitionsDec08/build.log) · [制作](../../Saved/Codex/KevinTransitionsDec08/author.log) · [独立读回](../../Saved/Codex/KevinTransitionsDec08/readback.log)
+
 ### 连续交战与死亡阴影的证据边界
 
 完整交战使用原玩家输入桥自动提交 W／S／D／鼠标左键，按原招式收招窗决定接近或退让，并用 ControlYaw 配合 Held W 调整普攻朝向；诊断相机和关闭运动模糊只影响本次取景。BT 全程未停，不直接激活 Boss、不写角色位置、不改生命／伤害配置，也不直接销毁代替死亡。上述输入策略有脚本干预，不能代签物理设备或人工操作体验。追击、切池时交战、两条空连、落地和死亡画面已核；`FinalBattle5/194_cleanup.png` 暴露死亡阴影残留，不能称该场原画面完全清空。

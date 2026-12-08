@@ -18,6 +18,7 @@ TESTS = ''
 CONFIG = json.loads(Path('F:/ue_project/GGYGO_UE59/AAADocs/Assets/BH3/KevinDemonBattle/BH3_Kevin_Combat_Montage_Config.json').read_text(encoding='utf-8-sig'))
 RECOVERY = {a['montage'].rsplit('/',1)[-1]:max((w['end_seconds'] for w in a.get('hit_windows',[])),default=0) for a in CONFIG['skill_assemblies']}
 VISUAL_MODE = os.environ.get('GGYGO_KEVIN_DIAGNOSTIC_CAMERA') == '1'
+OBSERVE_TRANSITIONS = os.environ.get('GGYGO_KEVIN_OBSERVE_TRANSITIONS') == '1'
 STATIONARY_SECONDS = 4.0
 
 
@@ -36,7 +37,11 @@ class Battle:
         self.captures = []
         self.pending = []
         self.observed = set()
+        self.landed_air_chains = set()
         self.scheduled_images = []
+        self.last_turn_frame = -1
+        self.turn_from = ''
+        self.turn_images = set()
         self.last_sample = -1
         self.last_attack = -1
         self.last_flight_image = -1
@@ -142,7 +147,7 @@ class Battle:
             self.place_diagnostic_camera()
         combo=ue.load_class(None,'/Game/Characters/Player/Pyrios/Abilities/GA_Pyrios_Attack_Combo.GA_Pyrios_Attack_Combo_C')
         log('PLAYER_FACING_POLICY', policies=[str(step.get_editor_property('start_facing_policy')) for step in ue.get_default_object(combo).get_editor_property('combo_steps')])
-        log('INTERVENTIONS', movement_aim='Held W projected through diagnostic ControlYaw; tangent attack input', input_policy=self.input_policy, first_two_dashes_stationary=True, automatic_digital_keys=['W','S','D','LeftMouseButton'], diagnostic_camera=VISUAL_MODE, direct_boss_activation=False, health_writes=False, actor_position_writes=False, bt_stopped=False)
+        log('INTERVENTIONS', movement_aim='Held W projected through diagnostic ControlYaw; tangent attack input', input_policy=self.input_policy, first_two_dashes_stationary=True, wait_in_air_chain_range=OBSERVE_TRANSITIONS, automatic_digital_keys=['W','S','D','LeftMouseButton'], diagnostic_camera=VISUAL_MODE, direct_boss_activation=False, health_writes=False, actor_position_writes=False, bt_stopped=False)
         log('READY', world=world.get_path_name(), pawn=pawn.get_path_name(), boss=boss.get_path_name(),
             health=health.get_health(), player_health=player_health.get_health(), phase=self.phase)
         self.capture('start')
@@ -180,6 +185,8 @@ class Battle:
         for handle in self.asc.get_all_abilities():
             ability, instance=ue.AbilitySystemLibrary.get_gameplay_ability_from_spec_handle(self.asc,handle)
             if instance and ue.AbilitySystemLibrary.is_gameplay_ability_active(ability): active_at_landing.append(ability.get_class().get_name())
+        if values[9] and not isinstance(values[9], ue.Character):
+            self.landed_air_chains.update(a for a in active_at_landing if a in ('BP_GA_Kevin_AirChain01_KVB_C', 'BP_GA_Kevin_AirChain02_KVB_C'))
         log('LANDED', active_abilities=active_at_landing, seconds=time.monotonic()-self.started, game_time=ue.GameplayStatics.get_time_seconds(self.world), character=isinstance(values[9], ue.Character), actor=values[9].get_path_name() if values[9] else None, montage=self.boss_anim.get_current_active_montage().get_name() if self.boss_anim.get_current_active_montage() else None, hit=hit.export_text())
         self.scheduled_images.append((time.monotonic() + .25, 'landed'))
 
@@ -350,25 +357,56 @@ class Battle:
         montage = self.boss_anim.get_current_active_montage()
         montage_name = montage.get_name() if montage else ''
         position = self.boss_anim.montage_get_position(montage) if montage else 0
+        frame = ue.SystemLibrary.get_frame_count()
+        if frame != self.last_turn_frame:
+            self.last_turn_frame = frame
+            game_time = ue.GameplayStatics.get_time_seconds(self.world)
+            controller = self.encounter.get_boss_controller()
+            focused = controller.get_focus_actor() == self.pawn
+            previous_move = self.turn_from
+            if montage_name:
+                self.turn_from = montage_name
+            tracked = ('AM_Kevin_DashF_KVB', 'AM_Kevin_Ice03_KVB')
+            if previous_move in tracked or self.turn_from in tracked or montage_name == 'AM_Kevin_Ice02_KVB':
+                yaw = self.boss.get_actor_rotation().yaw
+                desired = math.degrees(math.atan2(-location.y, -location.x))
+                error = (desired - yaw + 180) % 360 - 180
+                log('TURN', frame=frame, game_time=game_time, yaw=yaw, target_error=error, focused=focused,
+                    turn_from=self.turn_from, montage=montage_name, rate=self.boss_move.get_editor_property('RotationRate').yaw,
+                    action_motion=self.boss_move.has_active_action_motion(), montage_position=position)
+                band = 2 if abs(error) >= 90 else 1 if abs(error) >= 30 else 0
+                shot = (self.turn_from, band)
+                if focused and not montage_name and shot not in self.turn_images:
+                    self.turn_images.add(shot)
+                    self.capture('turn_' + self.turn_from + '_' + str(band))
         ready = self.chase_complete
         player_montage = self.pawn.get_editor_property('mesh').get_anim_instance().get_current_active_montage()
         combo_running = player_montage is not None and 'Normal_' in player_montage.get_name()
         safe = montage is None or 'DashF' in montage_name or 'LandingRecovery' in montage_name or position > RECOVERY.get(montage_name, 1000)+.05
         retreat = not safe or airborne
         attack_intent = ready and not airborne and abs(location.z)<250 and (combo_running and distance<900 or safe and distance<420)
+        observe_air = OBSERVE_TRANSITIONS and 'Kevin.Two' in self.phase and len(self.landed_air_chains) < 2
+        if observe_air:
+            attack_intent = False
         if attack_intent:
             # QualifiedInput 对非零 Held 轴按当前 ControlYaw 投影；零轴保持角色朝向。
             # 通过正常 W 输入斜向经过目标，避免原攻击曲线持续顶住双方胶囊。
             clearance = float(self.input_policy['clearance'])
             angle = float(self.input_policy['sign'])*math.degrees(math.asin(min(1.0,clearance/max(distance,clearance))))
             self.pc.set_control_rotation(ue.Rotator(pitch=pitch, yaw=math.degrees(math.atan2(location.y,location.x))+angle, roll=0))
-        self.key('S', ready and retreat and not attack_intent and distance < (1100 if airborne else 650))
-        self.key('D', ready and retreat and not attack_intent)
-        self.key('W', attack_intent or ready and not retreat and not combo_running and distance>300)
+        if observe_air:
+            # 仅用玩家走位保留两条空连的参选距离，待落地后恢复原普攻。
+            self.key('S', distance < 900)
+            self.key('D', retreat)
+            self.key('W', distance > 1400)
+        else:
+            self.key('S', ready and retreat and not attack_intent and distance < (1100 if airborne else 650))
+            self.key('D', ready and retreat and not attack_intent)
+            self.key('W', attack_intent or ready and not retreat and not combo_running and distance>300)
         if attack_intent and now-self.last_attack >= .22:
             self.key('LeftMouseButton',True)
             self.last_attack=now
-        if now - self.last_sample < .1:
+        if self.chase_complete and now - self.last_sample < .1:
             return
         self.last_sample = now
         self.observe_presentation(now)
@@ -398,13 +436,13 @@ class Battle:
         if dash and not self.last_dash:
             self.dash_start = (elapsed, position, self.health.get_health(), self.player_health.get_health())
             self.dash_count += 1
-            log('DASH_BEGIN', number=self.dash_count, seconds=elapsed, distance=distance,
+            log('DASH_BEGIN', number=self.dash_count, seconds=elapsed, game_time=ue.GameplayStatics.get_time_seconds(self.world), distance=distance,
                 boss_location=[position.x, position.y, position.z], player_stationary=not self.chase_complete)
         if not dash and self.last_dash:
             start_time, start_position, boss_health, player_health = self.dash_start
             delta = position - start_position
             player_delta = self.pawn.get_actor_location() - self.player_start
-            log('DASH_END', number=self.dash_count, seconds=elapsed, duration=elapsed-start_time,
+            log('DASH_END', number=self.dash_count, seconds=elapsed, game_time=ue.GameplayStatics.get_time_seconds(self.world), duration=elapsed-start_time,
                 displacement=[delta.x, delta.y, delta.z], distance=distance,
                 boss_health_delta=self.health.get_health()-boss_health,
                 player_health_delta=self.player_health.get_health()-player_health,
@@ -414,6 +452,7 @@ class Battle:
         log('SAMPLE', seconds=round(elapsed, 3), health=self.health.get_health(),
             player_health=self.player_health.get_health(), distance=round(distance, 2),
             phase=phase, abilities=active, game_time=ue.GameplayStatics.get_time_seconds(self.world), movement=str(self.boss_move.get_editor_property('movement_mode')),
+            air_hold_selected=self.boss_anim.get_editor_property('bKevinAirFromMovement'),
             action_motion=self.boss_move.has_active_action_motion(),
             boss_yaw=self.boss.get_actor_rotation().yaw, player_montage=player_montage.get_name() if player_montage else None, player_location=[self.pawn.get_actor_location().x,self.pawn.get_actor_location().y,self.pawn.get_actor_location().z],
             control_yaw=self.encounter.get_boss_controller().get_control_rotation().yaw,

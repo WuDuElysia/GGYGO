@@ -482,7 +482,17 @@ struct FPreparedAnimBP
 	TStrongObjectPtr<UAnimBlueprint> Existing;
 	bool bHealthDeath = false;
 	bool bMigrateIdle = false;
+	bool bUpdateAirTransition = false;
 };
+
+bool CheckAirTransition(const FPreparedAnimBP& Plan, UAnimBlueprint* BP, FName Slot, bool bApply, bool& bNeedsUpdate)
+{
+	FString Error;
+	if (!KevinBossAnimation::ConfigureAirTransition(BP, Slot, Plan.Death.Get(), Plan.StandBy.Get(), Plan.Air.Get(),
+		bApply, bNeedsUpdate, Error))
+		return Fail(Plan.Path + TEXT(": ") + Error);
+	return true;
+}
 
 bool PrepareAnimBP(const FJson& Config, USkeleton* Skeleton, FName Slot, FPreparedAnimBP& Plan, FJson& Report)
 {
@@ -529,29 +539,19 @@ bool PrepareAnimBP(const FJson& Config, USkeleton* Skeleton, FName Slot, FPrepar
 	Plan.bMigrateIdle = Plan.bHealthDeath && HasIdleSlotChain(BP, Plan.StandBy.Get(), Slot);
 	if (BP->TargetSkeleton != Skeleton || BP->ParentClass != UGGYGOMontageGuardAnimInstance::StaticClass()
 		|| !Defaults || !Defaults->RequiredPoseCorrectionSlot.IsNone()
-		|| !(Plan.bHealthDeath ? (Plan.bMigrateIdle || KevinBossAnimation::HasHealthDeathChain(BP, Plan.Death.Get(), Slot))
-			: HasIdleSlotChain(BP, Plan.StandBy.Get(), Slot))
+		|| (!Plan.bHealthDeath && !HasIdleSlotChain(BP, Plan.StandBy.Get(), Slot))
 		|| (BP->Status != BS_UpToDate && BP->Status != BS_UpToDateWithWarnings))
 		return Fail(Plan.Path + TEXT(": compiled Guard/ordinary Slot/idle chain contract failed; graph preserved"));
+	if (Plan.bHealthDeath && !Plan.bMigrateIdle && !CheckAirTransition(Plan, BP, Slot, false, Plan.bUpdateAirTransition))
+		return false;
 	Plan.Existing.Reset(BP);
-	Report->SetStringField(TEXT("status"), TEXT("existing_preserved"));
+	Report->SetStringField(TEXT("status"), Plan.bUpdateAirTransition ? TEXT("planned_air_transition_update") : TEXT("existing_preserved"));
 	Report->SetBoolField(TEXT("compiled_pose_chain"), true);
 	return true;
 }
 
-bool CreateAnimBP(const FPreparedAnimBP& Plan, USkeleton* Skeleton, USkeletalMesh* Mesh, FName Slot, FJson& Report)
+bool BuildInitialPoseGraph(const FPreparedAnimBP& Plan, UAnimBlueprint* BP, FName Slot)
 {
-	if (Plan.Existing && !Plan.bMigrateIdle) return true;
-	UAnimBlueprintFactory* Factory = NewObject<UAnimBlueprintFactory>();
-	Factory->ParentClass = UGGYGOMontageGuardAnimInstance::StaticClass();
-	Factory->TargetSkeleton = Skeleton;
-	Factory->PreviewSkeletalMesh = Mesh;
-	UAnimBlueprint* BP = Plan.Existing.Get();
-	if (!BP) BP = Cast<UAnimBlueprint>(Factory->FactoryCreateNew(UAnimBlueprint::StaticClass(), CreatePackage(*Plan.Path),
-		FName(*FPackageName::GetLongPackageAssetName(Plan.Path)), RF_Public | RF_Standalone | RF_Transactional, nullptr, GWarn));
-	if (!BP) return Fail(Plan.Path + TEXT(": AnimBP factory failed"));
-	TStrongObjectPtr<UAnimBlueprint> KeepAlive(BP);
-	MarkOwned(BP);
 	UEdGraph* Graph = nullptr;
 	for (UEdGraph* Candidate : BP->FunctionGraphs) if (Candidate->GetFName() == TEXT("AnimGraph")) Graph = Candidate;
 	if (!Graph || !Graph->GetSchema()) return Fail(Plan.Path + TEXT(": AnimGraph/schema missing"));
@@ -563,6 +563,7 @@ bool CreateAnimBP(const FPreparedAnimBP& Plan, USkeleton* Skeleton, USkeletalMes
 		if (!KevinBossAnimation::CanAddHealthDeath(BP, Error)) return Fail(Plan.Path + TEXT(": ") + Error);
 	}
 	BP->Modify();
+	MarkOwned(BP);
 	// 新工厂图，或明确认出的旧三节点图；其它作者拓扑保持只读。
 	const auto FactoryNodes = Graph->Nodes;
 	for (UEdGraphNode* Node : FactoryNodes) Graph->RemoveNode(Node);
@@ -584,14 +585,40 @@ bool CreateAnimBP(const FPreparedAnimBP& Plan, USkeleton* Skeleton, USkeletalMes
 		if (!KevinBossAnimation::AddHealthDeath(BP, Graph, Plan.Death.Get(), Plan.Air.Get(), Root, Error))
 			return Fail(Plan.Path + TEXT(": ") + Error);
 	}
+	return true;
+}
+
+bool CreateAnimBP(const FPreparedAnimBP& Plan, USkeleton* Skeleton, USkeletalMesh* Mesh, FName Slot, FJson& Report)
+{
+	if (Plan.Existing && !Plan.bMigrateIdle && !Plan.bUpdateAirTransition) return true;
+	UAnimBlueprintFactory* Factory = NewObject<UAnimBlueprintFactory>();
+	Factory->ParentClass = UGGYGOMontageGuardAnimInstance::StaticClass();
+	Factory->TargetSkeleton = Skeleton;
+	Factory->PreviewSkeletalMesh = Mesh;
+	UAnimBlueprint* BP = Plan.Existing.Get();
+	if (!BP) BP = Cast<UAnimBlueprint>(Factory->FactoryCreateNew(UAnimBlueprint::StaticClass(), CreatePackage(*Plan.Path),
+		FName(*FPackageName::GetLongPackageAssetName(Plan.Path)), RF_Public | RF_Standalone | RF_Transactional, nullptr, GWarn));
+	if (!BP) return Fail(Plan.Path + TEXT(": AnimBP factory failed"));
+	TStrongObjectPtr<UAnimBlueprint> KeepAlive(BP);
+	if (Plan.bUpdateAirTransition)
+	{
+		bool bNeedsUpdate = false;
+		if (!CheckAirTransition(Plan, BP, Slot, true, bNeedsUpdate)) return false;
+	}
+	else if (!BuildInitialPoseGraph(Plan, BP, Slot)) return false;
 	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(BP);
 	FKismetEditorUtilities::CompileBlueprint(BP);
 	const auto* Defaults = BP->GeneratedClass ? Cast<UGGYGOMontageGuardAnimInstance>(BP->GeneratedClass->GetDefaultObject()) : nullptr;
 	if ((BP->Status != BS_UpToDate && BP->Status != BS_UpToDateWithWarnings) || !Defaults
 		|| !Defaults->RequiredPoseCorrectionSlot.IsNone()
-		|| !(Plan.bHealthDeath ? KevinBossAnimation::HasHealthDeathChain(BP, Plan.Death.Get(), Slot)
-			: HasIdleSlotChain(BP, Plan.StandBy.Get(), Slot)))
+		|| (!Plan.bHealthDeath && !HasIdleSlotChain(BP, Plan.StandBy.Get(), Slot)))
 		return Fail(Plan.Path + TEXT(": AnimBP compile/Guard/pose contract failed; new package remains unsaved"));
+	if (Plan.bHealthDeath)
+	{
+		bool bNeedsUpdate = false;
+		if (!CheckAirTransition(Plan, BP, Slot, false, bNeedsUpdate)) return false;
+		if (bNeedsUpdate) return Fail(Plan.Path + TEXT(": 编译后空中姿态接线未生效"));
+	}
 	if (!Plan.Existing) FAssetRegistryModule::AssetCreated(BP);
 	if (!Save(BP)) return Fail(Plan.Path + TEXT(": AnimBP save failed; inspect before retry"));
 	Report->SetStringField(TEXT("status"), Plan.Existing ? TEXT("updated_owned_legacy") : TEXT("created"));

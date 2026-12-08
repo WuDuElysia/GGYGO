@@ -2,6 +2,7 @@
 #include "GGYGOBossCombatAssetLibrary.h"
 
 #include "AI/Boss/BehaviorTree/BTTask_GGYGOActivateAbility.h"
+#include "AI/Boss/BehaviorTree/BTComposite_GGYGORepeatAction.h"
 #include "AI/Boss/BehaviorTree/BTTask_GGYGOChooseBossAction.h"
 #include "AI/Boss/GGYGOBossDefinition.h"
 #include "AI/Boss/GGYGOBossState.h"
@@ -159,6 +160,30 @@ namespace
 		return Property;
 	}
 
+	void AddSelection(UBehaviorTree* Tree, UBTComposite_Sequence* Sequence, FName TargetKey, FGameplayTag ExclusiveAction)
+	{
+		auto* Face = NewObject<UBTTask_RotateToFaceBBEntry>(Tree, NAME_None, RF_Transactional);
+		SetKey(Face, TEXT("BlackboardKey"), TargetKey);
+		auto* Choose = NewObject<UBTTask_GGYGOChooseBossAction>(Tree, NAME_None, RF_Transactional);
+		SetKey(Choose, TEXT("TargetActorKey"), TargetKey);
+		Choose->ExclusiveAction = ExclusiveAction;
+		Sequence->Children.AddDefaulted_GetRef().ChildTask = Face;
+		Sequence->Children.AddDefaulted_GetRef().ChildTask = Choose;
+	}
+
+	void WrapAction(UBehaviorTree* Tree, FBTCompositeChild& Child, FName TargetKey, FGameplayTag Tag)
+	{
+		auto* Repeat = NewObject<UBTComposite_GGYGORepeatAction>(Tree, NAME_None, RF_Transactional);
+		Repeat->RepeatAction = Tag;
+		auto* Next = NewObject<UBTComposite_Sequence>(Tree, NAME_None, RF_Transactional);
+		AddSelection(Tree, Next, TargetKey, Tag);
+		Next->Children.AddDefaulted_GetRef().ChildTask = NewObject<UBTTask_GGYGOActivateAbility>(Tree, NAME_None, RF_Transactional);
+		Repeat->Children.AddDefaulted_GetRef().ChildTask = Child.ChildTask;
+		Repeat->Children.AddDefaulted_GetRef().ChildComposite = Next;
+		Child.ChildTask = nullptr;
+		Child.ChildComposite = Repeat;
+	}
+
 	UBTTask_Wait* MakeWait(UBehaviorTree* Tree, float Interval)
 	{
 		UBTTask_Wait* Wait = NewObject<UBTTask_Wait>(Tree, NAME_None, RF_Transactional);
@@ -185,19 +210,39 @@ FGGYGOBossCombatAssetResult UGGYGOBossCombatAssetLibrary::ValidateDecisionBluepr
 }
 
 FGGYGOBossCombatAssetResult UGGYGOBossCombatAssetLibrary::BuildCombatTree(UBehaviorTree* Tree,
-	UBlackboardData* Blackboard, const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach)
+	UBlackboardData* Blackboard, const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach, FName ExclusiveRepeatAction)
 {
 	FGGYGOBossCombatAssetResult Result;
-	Result.bSucceeded = BuildCombatTreeInternal(Tree, Blackboard, Definition, DecisionInterval, TargetInterval, bUseNativeApproach, Result.Error);
+	Result.bSucceeded = BuildCombatTreeInternal(Tree, Blackboard, Definition, DecisionInterval, TargetInterval, bUseNativeApproach, ExclusiveRepeatAction, Result.Error);
 	return Result;
 }
 
 FGGYGOBossCombatAssetResult UGGYGOBossCombatAssetLibrary::ValidateCombatTree(const UBehaviorTree* Tree,
-	const UBlackboardData* Blackboard, const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach)
+	const UBlackboardData* Blackboard, const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach, FName ExclusiveRepeatAction)
 {
 	FGGYGOBossCombatAssetResult Result;
-	Result.bSucceeded = ValidateCombatTreeInternal(Tree, Blackboard, Definition, DecisionInterval, TargetInterval, bUseNativeApproach, Result.Error);
+	Result.bSucceeded = ValidateCombatTreeInternal(Tree, Blackboard, Definition, DecisionInterval, TargetInterval, bUseNativeApproach, ExclusiveRepeatAction, Result.Error);
 	return Result;
+}
+
+FGGYGOBossCombatAssetResult UGGYGOBossCombatAssetLibrary::ConfigureActionRepeat(UBehaviorTree* Tree, UBlackboardData* Blackboard,
+	const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach, FName ExclusiveRepeatAction)
+{
+	const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(ExclusiveRepeatAction, false);
+	FGGYGOBossCombatAssetResult Result;
+	if (!Tag.IsValid()) { Result.Error = TEXT("需要已注册的续招标签"); return Result; }
+	Result = ValidateCombatTree(Tree, Blackboard, Definition, DecisionInterval, TargetInterval, bUseNativeApproach, ExclusiveRepeatAction);
+	if (Result.bSucceeded) return Result;
+	Result = ValidateCombatTree(Tree, Blackboard, Definition, DecisionInterval, TargetInterval, bUseNativeApproach);
+	if (!Result.bSucceeded) return Result;
+	Result.bSucceeded = false;
+	if (Tree->BTGraph)
+	{ Result.Error = TEXT("已有手工 BT 编辑图，不能仅改运行节点"); return Result; }
+	auto* Attack = CastChecked<UBTComposite_Sequence>(Tree->RootNode->Children[0].ChildComposite);
+	Tree->Modify();
+	Attack->Modify();
+	WrapAction(Tree, Attack->Children[2], Definition->CombatTargetKey, Tag);
+	return ValidateCombatTree(Tree, Blackboard, Definition, DecisionInterval, TargetInterval, bUseNativeApproach, ExclusiveRepeatAction);
 }
 
 bool UGGYGOBossCombatAssetLibrary::BuildDecisionBlueprintsInternal(UBlueprint* StateBlueprint, UBlueprint* TargetServiceBlueprint,
@@ -366,7 +411,7 @@ bool UGGYGOBossCombatAssetLibrary::ValidateDecisionBlueprintsInternal(const UBlu
 }
 
 bool UGGYGOBossCombatAssetLibrary::BuildCombatTreeInternal(UBehaviorTree* Tree, UBlackboardData* Blackboard,
-	const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach, FString& OutError)
+	const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach, FName ExclusiveRepeatAction, FString& OutError)
 {
 	OutError.Reset();
 	if (Definition && !Definition->ValidateCombatConfiguration(OutError)) { return false; }
@@ -379,6 +424,8 @@ bool UGGYGOBossCombatAssetLibrary::BuildCombatTreeInternal(UBehaviorTree* Tree, 
 	}
 	const FFloatProperty* IntervalField = RequireServiceField<FFloatProperty>(TEXT("Interval"), OutError);
 	if (!IntervalField) { return false; }
+	if (!ExclusiveRepeatAction.IsNone() && !FGameplayTag::RequestGameplayTag(ExclusiveRepeatAction, false).IsValid())
+	{ OutError = TEXT("续招标签未注册"); return false; }
 	Blackboard->Modify();
 	Blackboard->Keys.Reset();
 	Blackboard->Parent = nullptr;
@@ -395,14 +442,11 @@ bool UGGYGOBossCombatAssetLibrary::BuildCombatTreeInternal(UBehaviorTree* Tree, 
 	IntervalField->SetPropertyValue_InContainer(Service, TargetInterval);
 	Root->Services.Add(Service);
 	UBTComposite_Sequence* Attack = NewObject<UBTComposite_Sequence>(Tree, NAME_None, RF_Transactional);
-	UBTTask_RotateToFaceBBEntry* Face = NewObject<UBTTask_RotateToFaceBBEntry>(Tree, NAME_None, RF_Transactional);
-	SetKey(Face, TEXT("BlackboardKey"), Definition->CombatTargetKey);
-	UBTTask_GGYGOChooseBossAction* Choose = NewObject<UBTTask_GGYGOChooseBossAction>(Tree, NAME_None, RF_Transactional);
-	SetKey(Choose, TEXT("TargetActorKey"), Definition->CombatTargetKey);
-	UBTTask_GGYGOActivateAbility* Activate = NewObject<UBTTask_GGYGOActivateAbility>(Tree, NAME_None, RF_Transactional);
-	Attack->Children.AddDefaulted_GetRef().ChildTask = Face;
-	Attack->Children.AddDefaulted_GetRef().ChildTask = Choose;
-	Attack->Children.AddDefaulted_GetRef().ChildTask = Activate;
+	AddSelection(Tree, Attack, Definition->CombatTargetKey, {});
+	auto& Execution = Attack->Children.AddDefaulted_GetRef();
+	Execution.ChildTask = NewObject<UBTTask_GGYGOActivateAbility>(Tree, NAME_None, RF_Transactional);
+	if (!ExclusiveRepeatAction.IsNone())
+		WrapAction(Tree, Execution, Definition->CombatTargetKey, FGameplayTag::RequestGameplayTag(ExclusiveRepeatAction));
 	Attack->Children.AddDefaulted_GetRef().ChildTask = MakeWait(Tree, DecisionInterval);
 	Root->Children.AddDefaulted_GetRef().ChildComposite = Attack;
 	// 由作者明确选择是否制作原生寻路分支；能力位移模式的距离策略留在动作池资产。
@@ -418,11 +462,11 @@ bool UGGYGOBossCombatAssetLibrary::BuildCombatTreeInternal(UBehaviorTree* Tree, 
 	}
 	Root->Children.AddDefaulted_GetRef().ChildTask = MakeWait(Tree, DecisionInterval);
 	Tree->RootNode = Root;
-	return ValidateCombatTreeInternal(Tree, Blackboard, Definition, DecisionInterval, TargetInterval, bUseNativeApproach, OutError);
+	return ValidateCombatTreeInternal(Tree, Blackboard, Definition, DecisionInterval, TargetInterval, bUseNativeApproach, ExclusiveRepeatAction, OutError);
 }
 
 bool UGGYGOBossCombatAssetLibrary::ValidateCombatTreeInternal(const UBehaviorTree* Tree, const UBlackboardData* Blackboard,
-	const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach, FString& OutError)
+	const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach, FName ExclusiveRepeatAction, FString& OutError)
 {
 	OutError.Reset();
 	const FFloatProperty* IntervalField = RequireServiceField<FFloatProperty>(TEXT("Interval"), OutError);
@@ -450,12 +494,31 @@ bool UGGYGOBossCombatAssetLibrary::ValidateCombatTreeInternal(const UBehaviorTre
 		|| !Attack || Attack->Children.Num() != 4
 		|| !Cast<UBTTask_RotateToFaceBBEntry>(Attack->Children[0].ChildTask)
 		|| !Cast<UBTTask_GGYGOChooseBossAction>(Attack->Children[1].ChildTask)
-		|| !Cast<UBTTask_GGYGOActivateAbility>(Attack->Children[2].ChildTask)
 		|| !HasKey(Attack->Children[0].ChildTask, TEXT("BlackboardKey"), Definition->CombatTargetKey)
 		|| !HasKey(Attack->Children[1].ChildTask, TEXT("TargetActorKey"), Definition->CombatTargetKey))
 	{
 		OutError = TEXT("目标/动作 Key 或攻击节点顺序不匹配。");
 		return false;
+	}
+	const auto* First = Cast<UBTTask_GGYGOChooseBossAction>(Attack->Children[1].ChildTask);
+	if (First->ExclusiveAction.IsValid()) { OutError = TEXT("首轮选招必须使用完整动作池"); return false; }
+	const auto* Repeat = Cast<UBTComposite_GGYGORepeatAction>(Attack->Children[2].ChildComposite);
+	if (ExclusiveRepeatAction.IsNone())
+	{
+		if (Repeat || !Cast<UBTTask_GGYGOActivateAbility>(Attack->Children[2].ChildTask))
+		{ OutError = TEXT("原始能力执行入口不匹配"); return false; }
+	}
+	else
+	{
+		const auto* Next = Repeat && Repeat->Children.Num() == 2 ? Cast<UBTComposite_Sequence>(Repeat->Children[1].ChildComposite) : nullptr;
+		const auto* Choose = Next && Next->Children.Num() == 3 ? Cast<UBTTask_GGYGOChooseBossAction>(Next->Children[1].ChildTask) : nullptr;
+		if (!Choose || Repeat->RepeatAction.GetTagName() != ExclusiveRepeatAction || Choose->ExclusiveAction != Repeat->RepeatAction
+			|| !Cast<UBTTask_GGYGOActivateAbility>(Repeat->Children[0].ChildTask)
+			|| !Cast<UBTTask_RotateToFaceBBEntry>(Next->Children[0].ChildTask)
+			|| !HasKey(Next->Children[0].ChildTask, TEXT("BlackboardKey"), Definition->CombatTargetKey)
+			|| !HasKey(Choose, TEXT("TargetActorKey"), Definition->CombatTargetKey)
+			|| !Cast<UBTTask_GGYGOActivateAbility>(Next->Children[2].ChildTask))
+		{ OutError = TEXT("续招的朝向、独占距离选招或 GAS 执行入口不匹配"); return false; }
 	}
 	TArray<const UBTTask_Wait*> Waits = { Cast<UBTTask_Wait>(Attack->Children[3].ChildTask),
 		Cast<UBTTask_Wait>(Root->Children.Last().ChildTask) };

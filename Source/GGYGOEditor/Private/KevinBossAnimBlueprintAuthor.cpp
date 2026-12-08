@@ -49,35 +49,143 @@ namespace
 	{
 		return A && B && Graph->GetSchema()->TryCreateConnection(A, B);
 	}
+	UEdGraphPin* SourcePin(UEdGraphPin* Input)
+	{
+		return Input && Input->LinkedTo.Num() == 1 ? Input->LinkedTo[0] : nullptr;
+	}
+	template<typename T> T* SourceNode(UEdGraphPin* Input)
+	{
+		UEdGraphPin* Source = SourcePin(Input);
+		return Source ? Cast<T>(Source->GetOwningNode()) : nullptr;
+	}
+	UK2Node_CallFunction* SourceCall(UEdGraphPin* Input, UClass* Owner, FName Name)
+	{
+		auto* Call = SourceNode<UK2Node_CallFunction>(Input);
+		UFunction* Expected = Owner->FindFunctionByName(Name);
+		return Expected && Call && Call->GetTargetFunction() == Expected
+			&& SourcePin(Input) == Call->FindPin(UEdGraphSchema_K2::PN_ReturnValue) ? Call : nullptr;
+	}
+	bool ReadsAirVariable(UEdGraphPin* Input)
+	{
+		auto* Get = SourceNode<UK2Node_VariableGet>(Input);
+		return Get && Get->VariableReference.IsSelfContext() && Get->VariableReference.GetMemberName() == AirVariable
+			&& SourcePin(Input) == Get->FindPin(AirVariable);
+	}
+	bool ConnectFallingHold(UEdGraph* Graph, UEdGraphPin* Falling, UK2Node_CallFunction* Or, FString& Error)
+	{
+		UFunction* Function = UKismetMathLibrary::StaticClass()->FindFunctionByName(TEXT("BooleanAND"));
+		if (!Function) { Error = TEXT("缺少 BooleanAND"); return false; }
+		auto* And = AddConfigured<UK2Node_CallFunction>(Graph,
+			[Function](UK2Node_CallFunction* Node) { Node->SetFromFunction(Function); });
+		auto* Previous = AddConfigured<UK2Node_VariableGet>(Graph,
+			[](UK2Node_VariableGet* Node) { Node->VariableReference.SetSelfMember(AirVariable); });
+		Previous->NodePosX = Or->NodePosX - 430;
+		Previous->NodePosY = Or->NodePosY + 350;
+		And->NodePosX = Or->NodePosX - 180;
+		And->NodePosY = Or->NodePosY + 170;
+		// 仅 Flying 开始空中等待。已进入的等待姿态延续至重力下落结束。
+		if (!Link(Graph, Falling, And->FindPin(TEXT("A")))
+			|| !Link(Graph, Previous->FindPin(AirVariable), And->FindPin(TEXT("B")))
+			|| !Link(Graph, And->FindPin(UEdGraphSchema_K2::PN_ReturnValue), Or->FindPin(TEXT("A"))))
+		{
+			Previous->DestroyNode();
+			And->DestroyNode();
+			Error = TEXT("无法连接飞行后的下落姿态");
+			return false;
+		}
+		return true;
+	}
+
+	UAnimGraphNode_Slot* FindHealthDeathSlot(UAnimBlueprint* BP, UAnimSequence* Death, FName Slot)
+	{
+		for (UEdGraph* Graph : BP->FunctionGraphs)
+		{
+			if (Graph->GetFName() != TEXT("AnimGraph")) continue;
+			for (UEdGraphNode* Node : Graph->Nodes)
+			{
+				auto* Root = Cast<UAnimGraphNode_Root>(Node);
+				if (!Root) continue;
+				const UEdGraphPin* Input = Pose(Root, EGPD_Input);
+				if (!Input || Input->LinkedTo.Num() != 1) return nullptr;
+				auto* Blend = Cast<UAnimGraphNode_BlendListByBool>(Input->LinkedTo[0]->GetOwningNode());
+				if (!Blend) return nullptr;
+				const UEdGraphPin* DeadPin = Blend->FindPin(TEXT("BlendPose_0"));
+				const UEdGraphPin* AlivePin = Blend->FindPin(TEXT("BlendPose_1"));
+				const UEdGraphPin* Active = Blend->FindPin(TEXT("bActiveValue"));
+				if (!DeadPin || DeadPin->LinkedTo.Num() != 1 || !AlivePin || AlivePin->LinkedTo.Num() != 1
+					|| !Active || Active->LinkedTo.Num() != 1) return nullptr;
+				const auto* Player = Cast<UAnimGraphNode_SequencePlayer>(DeadPin->LinkedTo[0]->GetOwningNode());
+				auto* SlotNode = Cast<UAnimGraphNode_Slot>(AlivePin->LinkedTo[0]->GetOwningNode());
+				const auto* Value = Cast<UK2Node_VariableGet>(Active->LinkedTo[0]->GetOwningNode());
+				return Player && Player->Node.GetSequence() == Death && !Player->Node.IsLooping()
+					&& SlotNode && SlotNode->Node.SlotName == Slot
+					&& Value && Value->VariableReference.GetMemberName() == DeathVariable ? SlotNode : nullptr;
+			}
+		}
+		return nullptr;
+	}
 }
 
-bool HasHealthDeathChain(UAnimBlueprint* BP, UAnimSequence* Death, FName Slot)
+bool ConfigureAirTransition(UAnimBlueprint* BP, FName SlotName, UAnimSequence* Death,
+	UAnimSequence* Idle, UAnimSequence* Air, bool bApply, bool& bNeedsUpdate, FString& Error)
 {
-	for (UEdGraph* Graph : BP->FunctionGraphs)
+	bNeedsUpdate = false;
+	auto* Slot = FindHealthDeathSlot(BP, Death, SlotName);
+	auto* Blend = Slot ? SourceNode<UAnimGraphNode_BlendListByBool>(Pose(Slot, EGPD_Input)) : nullptr;
+	auto* AirPlayer = Blend ? SourceNode<UAnimGraphNode_SequencePlayer>(Blend->FindPin(TEXT("BlendPose_0"))) : nullptr;
+	auto* IdlePlayer = Blend ? SourceNode<UAnimGraphNode_SequencePlayer>(Blend->FindPin(TEXT("BlendPose_1"))) : nullptr;
+	if (!AirPlayer || AirPlayer->Node.GetSequence() != Air || !IdlePlayer || IdlePlayer->Node.GetSequence() != Idle
+		|| !ReadsAirVariable(Blend->FindPin(TEXT("bActiveValue"))))
+	{ Error = TEXT("DefaultSlot 的空中／待机来源已变更，请检查原图"); return false; }
+
+	UK2Node_VariableSet* SetAir = nullptr;
+	for (UEdGraph* Graph : BP->UbergraphPages)
 	{
-		if (Graph->GetFName() != TEXT("AnimGraph")) continue;
 		for (UEdGraphNode* Node : Graph->Nodes)
 		{
-			auto* Root = Cast<UAnimGraphNode_Root>(Node);
-			if (!Root) continue;
-			const UEdGraphPin* Input = Pose(Root, EGPD_Input);
-			if (!Input || Input->LinkedTo.Num() != 1) return false;
-			auto* Blend = Cast<UAnimGraphNode_BlendListByBool>(Input->LinkedTo[0]->GetOwningNode());
-			if (!Blend) return false;
-			const UEdGraphPin* DeadPin = Blend->FindPin(TEXT("BlendPose_0"));
-			const UEdGraphPin* AlivePin = Blend->FindPin(TEXT("BlendPose_1"));
-			const UEdGraphPin* Active = Blend->FindPin(TEXT("bActiveValue"));
-			if (!DeadPin || DeadPin->LinkedTo.Num() != 1 || !AlivePin || AlivePin->LinkedTo.Num() != 1
-				|| !Active || Active->LinkedTo.Num() != 1) return false;
-			const auto* Player = Cast<UAnimGraphNode_SequencePlayer>(DeadPin->LinkedTo[0]->GetOwningNode());
-			const auto* SlotNode = Cast<UAnimGraphNode_Slot>(AlivePin->LinkedTo[0]->GetOwningNode());
-			const auto* Value = Cast<UK2Node_VariableGet>(Active->LinkedTo[0]->GetOwningNode());
-			return Player && Player->Node.GetSequence() == Death && !Player->Node.IsLooping()
-				&& SlotNode && SlotNode->Node.SlotName == Slot
-				&& Value && Value->VariableReference.GetMemberName() == DeathVariable;
+			auto* Set = Cast<UK2Node_VariableSet>(Node);
+			if (!Set || !Set->VariableReference.IsSelfContext() || Set->VariableReference.GetMemberName() != AirVariable)
+				continue;
+			if (SetAir) { Error = TEXT("空中姿态有多个写入入口"); return false; }
+			SetAir = Set;
 		}
 	}
-	return false;
+	UEdGraphPin* Execute = SetAir ? SetAir->FindPin(UEdGraphSchema_K2::PN_Execute) : nullptr;
+	auto* SetDeath = SourceNode<UK2Node_VariableSet>(Execute);
+	if (!SetDeath || SetDeath->VariableReference.GetMemberName() != DeathVariable
+		|| SourcePin(Execute) != SetDeath->FindPin(UEdGraphSchema_K2::PN_Then))
+	{ Error = TEXT("姿态更新执行线已变更，请检查原图"); return false; }
+	UEdGraphPin* Input = SetAir ? SetAir->FindPin(AirVariable) : nullptr;
+	auto* Or = SourceCall(Input, UKismetMathLibrary::StaticClass(), TEXT("BooleanOR"));
+	if (!Or || SourcePin(Input)->LinkedTo.Num() != 1)
+	{ Error = TEXT("空中姿态写入表达式已变更，请检查原图"); return false; }
+	UEdGraphPin* FallingInput = Or->FindPin(TEXT("A"));
+	auto* And = SourceCall(FallingInput, UKismetMathLibrary::StaticClass(), TEXT("BooleanAND"));
+	if (And && !ReadsAirVariable(And->FindPin(TEXT("B"))))
+	{ Error = TEXT("下落分支未读取上一帧空中姿态"); return false; }
+	if (And) FallingInput = And->FindPin(TEXT("A"));
+	auto* Falling = SourceCall(FallingInput, UNavMovementComponent::StaticClass(), TEXT("IsFalling"));
+	auto* Flying = SourceCall(Or->FindPin(TEXT("B")), UNavMovementComponent::StaticClass(), TEXT("IsFlying"));
+	UEdGraphPin* MoveInput = Falling ? Falling->FindPin(UEdGraphSchema_K2::PN_Self) : nullptr;
+	auto* Move = SourceCall(MoveInput, APawn::StaticClass(), TEXT("GetMovementComponent"));
+	if (!Move || !SourceCall(Move->FindPin(UEdGraphSchema_K2::PN_Self), UAnimInstance::StaticClass(), TEXT("TryGetPawnOwner"))
+		|| !Flying || SourcePin(MoveInput) != SourcePin(Flying->FindPin(UEdGraphSchema_K2::PN_Self)))
+	{ Error = TEXT("空中姿态的移动模式来源已变更，请检查原图"); return false; }
+
+	bNeedsUpdate = !And || !Slot->Node.bAlwaysUpdateSourcePose;
+	if (bApply && bNeedsUpdate)
+	{
+		BP->Modify();
+		if (!And)
+		{
+			Or->GetGraph()->Modify();
+			Or->Modify();
+			if (!ConnectFallingHold(Or->GetGraph(), SourcePin(FallingInput), Or, Error)) return false;
+		}
+		Slot->Modify();
+		Slot->Node.bAlwaysUpdateSourcePose = true;
+	}
+	return true;
 }
 
 bool CanAddHealthDeath(UAnimBlueprint* BP, FString& Error)
@@ -189,17 +297,18 @@ bool AddHealthDeath(UAnimBlueprint* BP, UEdGraph* Graph, UAnimSequence* Death, U
 	if (!Link(Events, Pawn->FindPin(UEdGraphSchema_K2::PN_ReturnValue), Movement->FindPin(UEdGraphSchema_K2::PN_Self))
 		|| !Link(Events, Movement->FindPin(UEdGraphSchema_K2::PN_ReturnValue), Falling->FindPin(UEdGraphSchema_K2::PN_Self))
 		|| !Link(Events, Movement->FindPin(UEdGraphSchema_K2::PN_ReturnValue), Flying->FindPin(UEdGraphSchema_K2::PN_Self))
-		|| !Link(Events, Falling->FindPin(UEdGraphSchema_K2::PN_ReturnValue), Or->FindPin(TEXT("A")))
 		|| !Link(Events, Flying->FindPin(UEdGraphSchema_K2::PN_ReturnValue), Or->FindPin(TEXT("B")))
 		|| !Link(Events, Or->FindPin(UEdGraphSchema_K2::PN_ReturnValue), SetAir->FindPin(AirVariable))
 		|| !Link(Events, Set->FindPin(UEdGraphSchema_K2::PN_Then), SetAir->FindPin(UEdGraphSchema_K2::PN_Execute)))
 	{ Error = TEXT("movement presentation links failed"); return false; }
+	if (!ConnectFallingHold(Events, Falling->FindPin(UEdGraphSchema_K2::PN_ReturnValue), Or, Error)) return false;
 	UEdGraphPin* RootInput = Pose(Root, EGPD_Input);
 	if (!RootInput || RootInput->LinkedTo.Num() != 1) { Error = TEXT("missing original alive pose"); return false; }
 	UEdGraphPin* Alive = RootInput->LinkedTo[0];
 	auto* SlotNode = Cast<UAnimGraphNode_Slot>(Alive->GetOwningNode());
 	UEdGraphPin* SlotInput = SlotNode ? Pose(SlotNode, EGPD_Input) : nullptr;
 	if (!SlotInput || SlotInput->LinkedTo.Num() != 1) { Error = TEXT("missing ordinary Slot base pose"); return false; }
+	SlotNode->Node.bAlwaysUpdateSourcePose = true;
 	UEdGraphPin* Idle = SlotInput->LinkedTo[0];
 	auto* AirBlend = Add<UAnimGraphNode_BlendListByBool>(Graph);
 	auto* AirPlayer = Add<UAnimGraphNode_SequencePlayer>(Graph);

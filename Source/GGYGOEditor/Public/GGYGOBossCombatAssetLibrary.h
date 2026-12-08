@@ -40,12 +40,17 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, Category = "GGYGO|Editor|Boss")
 	static FGGYGOBossCombatAssetResult BuildCombatTree(UBehaviorTree* Tree, UBlackboardData* Blackboard,
-		const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach = true);
+		const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach = true, FName ExclusiveRepeatAction = NAME_None);
 
 	/** 核对实际节点、Key、目标服务、原生移动与等待参数；不会重建或修复资产。 */
 	UFUNCTION(BlueprintCallable, Category = "GGYGO|Editor|Boss")
 	static FGGYGOBossCombatAssetResult ValidateCombatTree(const UBehaviorTree* Tree, const UBlackboardData* Blackboard,
-		const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach = true);
+		const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach = true, FName ExclusiveRepeatAction = NAME_None);
+
+	/** 在受支持的现有树上只替换能力执行子节点，保留 BB、目标服务和等待。 */
+	UFUNCTION(BlueprintCallable, Category="GGYGO|Editor|Boss")
+	static FGGYGOBossCombatAssetResult ConfigureActionRepeat(UBehaviorTree* Tree, UBlackboardData* Blackboard,
+		const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach, FName ExclusiveRepeatAction);
 
 private:
 	static bool BuildDecisionBlueprintsInternal(UBlueprint* StateBlueprint, UBlueprint* TargetServiceBlueprint,
@@ -53,7 +58,7 @@ private:
 	static bool ValidateDecisionBlueprintsInternal(const UBlueprint* StateBlueprint, const UBlueprint* TargetServiceBlueprint,
 		const UGGYGOBossDefinition* Definition, FString& OutError);
 	static bool BuildCombatTreeInternal(UBehaviorTree* Tree, UBlackboardData* Blackboard,
-		const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach, FString& OutError);
+		const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach, FName ExclusiveRepeatAction, FString& OutError);
 	static bool ValidateCombatTreeInternal(const UBehaviorTree* Tree, const UBlackboardData* Blackboard,
-		const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach, FString& OutError);
+		const UGGYGOBossDefinition* Definition, float DecisionInterval, float TargetInterval, bool bUseNativeApproach, FName ExclusiveRepeatAction, FString& OutError);
 };
