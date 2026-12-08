@@ -8,6 +8,8 @@
 
 走路和跑步各使用原 Wwise 角色分支在已导出地表中共有的四个脚步采样。六段移动动画按踝骨、趾骨进入支撑的帧触发声音，随当次落地的脚移动。UE 5.9 单机从起步、跑步切到步行再刹停，录得连续 22 次左右脚交替，站稳后安静。[制作脚本](../Scripts/wire_pyrios_footsteps.py) · [脚步录音](../../Saved/Codex/PyriosSoundLight_Dec05/Footsteps.wav) · [落脚记录](../../Saved/Codex/PyriosSoundLight_Dec05/Footsteps/steps.log)
 
+TurnBack 跑出段沿用角色蓝图的移动更新回调，按实际姿态时间在左右脚骨播放同一跑步 SoundCue。UE 5.9 单机连续两次转身，修复前每次缺五声，修复后每次录到左、右、左、右、左五声。接地到母线起音约 33 毫秒，回到普通跑步后声音连续，停稳后保持安静。[前后试听](../../Saved/Codex/PyriosTurnFoot/转身脚步_前后对照.wav) · [数据与边界](../../Saved/Codex/PyriosTurnFoot/交付记录.md)
+
 修复 UE 5.9 实机混音导出路径。单机三连命中三次，靶生命由 1000 降至 940。第三段起刀声在打靶与空挥时均可辨认，命中音只在击中时出现。第三段起刀采样约 0.625 秒后已接近静音，约 0.8 秒落剑时仍缺独立音效。按 12 个原 Wwise 事件的名称及 ID 检索基础包和补丁内 94,078 份 TextAsset，仅在两份声音索引找到匹配，落剑声的选样和触发帧待核。[带声实机打靶](../../Saved/Codex/PyriosSoundLight_Dec05/Pyrios_Combo_Audio.mp4) · [原包检索](../../Saved/Codex/PyriosSoundLight_Dec05/package_scan.log)
 
 在第三段起刀后 0.883 秒和 1.083 秒，用同一机位比较砸地的正式 Bloom 与关闭 Bloom 画面。正式 Bloom 会扩散蓝白亮部，深色地面也使裂纹周围的余光更可见。原材质包含半分辨率透明特效路径，UE 当前按全分辨率绘制。原版最终合成和色调映射仍缺同条件数据，尚不能量化两条渲染管线对亮度差异的贡献。[同机位泛光和地面对照](../../Saved/Codex/PyriosSoundLight_Dec05/Bloom.jpg)
