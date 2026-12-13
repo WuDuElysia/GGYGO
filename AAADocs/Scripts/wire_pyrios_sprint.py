@@ -103,6 +103,10 @@ def wire_transition(bp):
                 and str(request.get_node_title()).replace(" ", "") == "RequestRunOnNextMove"
                 and not pin(branch, "else").list_connected_pins(), "原接跑逻辑发生变化")
         main.remove_nodes([old, branch, intent, request])
+    add_run_decision(bp)
+
+
+def add_run_decision(bp):
     graph = BP.find_graph(bp, TRANSITION)
     if graph:
         return

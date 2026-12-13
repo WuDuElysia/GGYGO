@@ -1,5 +1,7 @@
 # 普攻第三段音效：技能声与命中声
 
+**2026-12-13 项目落地声**　按用户选择，第三刀动作落地时单独播放项目拟音 `SW_GGYGO_GroundStrike`。正式 Montage 的 ProjectSurface 轨在 0.82 秒触发，打中及空挥的主混音都匹配该音源。命中 Cue 沿用目标命中事件。该结果只验收新增落地声，原 Skill 素材内容及声卡听感仍单独记录。[打靶录音](../../Saved/Codex/ActionCoverage_20261213/play/combo/master.wav) · [空挥录音](../../Saved/Codex/ActionCoverage_20261213/play/combo_miss/master.wav) · [核对方法](Pyrios移动与攻击动画节点.md#2026-12-13-正式资源与动作音画)
+
 状态：自动化取证已通过；听感等用户试听。
 
 ## 目标
