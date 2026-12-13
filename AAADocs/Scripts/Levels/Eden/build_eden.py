@@ -11,6 +11,7 @@ import unreal as ue
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import eden_surfaces as surfaces
+import eden_soil as soil
 from eden_blueprints import AS, ROOT, gate_blueprint, need, step_blueprint
 from eden_pcg import FLORA, FLORA_LODS, make_flora_lods, make_graph, place_ecology
 from eden_route import (
@@ -77,7 +78,6 @@ GAIN = {
     'Glass': 0.77,
     'Trail': 2.1,
     'Mist': 1.0,
-    'Turf': 0.215,
     'Moonflower': 0.64,
     'Water': 0.62,
     'Orchard': 0.54,
@@ -98,7 +98,7 @@ def save(obj):
     need(AS.save_loaded_asset(obj, True), '保存失败 ' + obj.get_path_name())
 
 
-def import_one(name, mesh, *, update_mesh=False):
+def import_one(name, mesh, *, update_mesh=False, defer_save=False):
     key = name.removeprefix('SM_')
     if key in FLORA:
         name = 'SM_Eden_' + key
@@ -110,7 +110,8 @@ def import_one(name, mesh, *, update_mesh=False):
         need(isinstance(item, kind), path + ' 已被其他类型占用')
         if not (mesh and update_mesh):
             return item
-    f = SOURCE / (name + ('.fbx' if mesh else '.png'))
+    extension = '.fbx' if mesh else '.jpg' if name.endswith('_BC') else '.png'
+    f = SOURCE / (name + extension)
     need(f.is_file(), str(f))
     task = ue.AssetImportTask()
     task.set_editor_properties(
@@ -178,7 +179,7 @@ def import_one(name, mesh, *, update_mesh=False):
             need(abs(bounds.origin.x - 6384) < 4, '地面单位或轴向错误')
             body = need(item.get_editor_property('body_setup'), '地面物理体')
             body.set_editor_property('collision_trace_flag', ue.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
-    if not mesh:
+    if not mesh and not defer_save:
         save(item)
     return item
 
@@ -210,10 +211,13 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
     dest = ROOT + '/Materials'
     name = 'M_Eden_' + key
     path = dest + '/' + name
-    if AS.does_asset_exist(path):
+    exists = AS.does_asset_exist(path)
+    if exists and not rebuild:
+        return need(AS.load_asset(path), path)
+    if key == 'Turf':
+        ground = soil.load_textures(import_one, save)
+    if exists:
         mat = need(AS.load_asset(path), path)
-        if not rebuild:
-            return mat
         mat.modify()
         ED.delete_all_material_expressions(mat)
     else:
@@ -245,6 +249,11 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
 
     def constant(v, y):
         return expr(ue.MaterialExpressionConstant, -190, y, r=float(v))
+
+    if key == 'Turf':
+        soil.connect_soil(mat, ground, expr, link, apply)
+        save(mat)
+        return mat
 
     if key == 'Firmament':
         base = expr(ue.MaterialExpressionTextureSample, -870, -240, texture=sky)
@@ -293,7 +302,6 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
         }
         code = 'float3 col=max(0,float3(C0.x,C0.y,C1.x));\n'
         if key in (
-            'Turf',
             'Moonflower',
             'Reeds',
             'Blossom',
@@ -313,11 +321,7 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
             terms['CoordWS'] = (expr(ue.MaterialExpressionWorldPosition, -870, 450), '')
             terms['Seconds'] = (expr(ue.MaterialExpressionTime, -870, 640), '')
             code += 'float3 p=CoordWS*.01;\n'
-        if key == 'Turf':
-            mask = import_one('T_EdenLeafBrush', False)
-            terms['Blade'] = (expr(ue.MaterialExpressionTextureObject, -1040, 980, texture=mask), '')
-            code += surfaces.MEADOW
-        elif key == 'Moonflower':
+        if key == 'Moonflower':
             code += surfaces.MOONFLOWER
         elif key in ('Reeds', 'Blossom'):
             terms['LeafNormal'] = (expr(ue.MaterialExpressionPixelNormalWS, -860, 880), '')
@@ -436,21 +440,6 @@ col=lerp(col,float3(.048,.101,.039)*(.53+noiseSum),.76*moss);
             ),
             MP.MP_ROUGHNESS,
         )
-        if key == 'Turf':
-            apply(constant(0.104, 510), MP.MP_SPECULAR)
-            bump_inputs = []
-            for name_in in ('Pos', 'Blade'):
-                pin = ue.CustomInput()
-                pin.set_editor_property('input_name', name_in)
-                bump_inputs.append(pin)
-            bump = expr(
-                ue.MaterialExpressionCustom, -440, 620, description='近景叶脊法线',
-                inputs=bump_inputs,
-                code=surfaces.MEADOW_NORMAL, output_type=ue.CustomMaterialOutputType.CMOT_FLOAT3,
-            )
-            link(terms['CoordWS'][0], bump, 'Pos')
-            link(terms['Blade'][0], bump, 'Blade')
-            apply(bump, MP.MP_NORMAL)
         if key == 'Water':
             apply(constant(0.05, 510), MP.MP_METALLIC)
     # 升降只影响边缘显示网格。脚下六阶保持原位，碰撞不随材质变化。

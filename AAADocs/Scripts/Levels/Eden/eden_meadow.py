@@ -1,5 +1,5 @@
 """@file eden_meadow.py
-@brief 制作星庭战斗区贴地的折叶与低矮星花，单位为米，不改变地形或落脚面。
+@brief 制作星庭泥土分区、贴地花叶和池岸砾石，单位为米，不改变地形或落脚面。
 """
 
 import random
@@ -115,7 +115,115 @@ def garden_path(mesh, landscape):
             meadow_floret(mesh, base, rand(0, tau), rand(0.43, 1.1), (0.81, 1.08, 1.64))
 
 
-def _build_field(part_class, landscape):
+def curved_blade(mesh, root, axis, width, colour, lift):
+    """三段弧形叶脉，叶尖向外回弯。根部收窄，防止远看像一排菱形色块。"""
+    base = mesh.pt(root, tint(colour, .21))
+    first = root + axis * .34 + Z * (lift * .91)
+    mid = root + axis * .69 + Z * lift
+    a = mesh.pt(first - width * .93, tint(colour, .51))
+    b = mesh.pt(first + Z * (.23 * lift), tint(colour, .82))
+    c = mesh.pt(first + width * .94, tint(colour, .66))
+    d = mesh.pt(mid - width * .76, tint(colour, .72))
+    e = mesh.pt(mid + Z * (.17 * lift), tint(colour, 1.14))
+    f = mesh.pt(mid + width * .64, tint(colour, .93))
+    tip = mesh.pt(root + axis - width * .45, tint(colour, 1.26))
+    mesh.face(base, b, a)
+    mesh.face(base, c, b)
+    mesh.face(a, b, e, d)
+    mesh.face(b, c, f, e)
+    mesh.face(d, e, tip)
+    mesh.face(e, f, tip)
+
+
+def pebble(mesh, root, axis, size, colour, rng, depth=.004):
+    """六片错位的石肩及石顶。底圈埋入泥层，坡岸按石块大小留出埋深。"""
+    uniform = rng.uniform
+    base, rim = [], []
+    for j in range(6):
+        phase = j * tau / 6 + uniform(-.18, .18)
+        side = polar(axis, size * cos(phase)) + polar(axis + tau / 4, size * .71 * sin(phase))
+        side *= uniform(.83, 1.09)
+        base.append(mesh.pt(root + side - Z * depth, tint(colour, .29)))
+        rim.append(mesh.pt(root + side * .72 + Z * size * uniform(.18, .36),
+                           tint(colour, uniform(.67, 1.21))))
+    top = mesh.pt(root + Z * size * .44, tint(colour, 1.16))
+    for j in range(6):
+        mesh.face(base[j - 1], base[j], rim[j], rim[j - 1], slot=1)
+        mesh.face(top, rim[j - 1], rim[j], slot=1)
+
+
+def waterline(mesh, landscape, regions):
+    """取地面网格与水面相交的轮廓。按岸坡和疏密分布半浸水砾石，避开完整的石圈。"""
+    level = -.16
+    rng = random.Random(90413)
+    cuts = {}
+    for edge in landscape.edges:
+        u, v = (landscape.vertices[i].co for i in edge.vertices)
+        if (u.z < level) == (v.z < level):
+            continue
+        point = u.lerp(v, (level - u.z) / (v.z - u.z))
+        # 远山也可能低于水面，只取三池湿岸。坐标从 Blender 的 Y 翻回关卡方向。
+        if regions[int((128 - point.y) * 8), int((point.x + 64) * 8), 3] >= 128:
+            cuts[edge.key] = Vector((point.x, -point.y, level))
+    if not cuts:
+        raise RuntimeError('未找到地表与水面的交线')
+    for face in landscape.polygons:
+        if not any(k in cuts for k in face.edge_keys):
+            continue
+        points = [cuts[k] for k in face.edge_keys if k in cuts]
+        for a, b in zip(points[::2], points[1::2]):
+            span = b - a
+            if span.length < .008:
+                continue
+            across = Vector((-span.y, span.x, 0)).normalized()
+            # 从面法线求横向坡度，让每簇石头的高度随岸坡变化。
+            n = face.normal
+            climb = (across.y * n.y - across.x * n.x) / n.z
+            phase = 1.31 * a.x - .87 * a.y
+            shoal = .52 + .32 * sin(phase) + .20 * cos(a.x * 3.9 + a.y * 2.6)
+            count = int(span.length * (2.7 + 6.5 * shoal) + rng.random())
+            for i in range(count):
+                pos = a.lerp(b, (i + rng.random()) / count)
+                size = rng.uniform(.045, .139) * (.83 + .42 * shoal)
+                colour = mix((.105, .115, .116), (.49, .394, .275), rng.random())
+                for k in range(1 + int(rng.random() + shoal * 1.7)):
+                    radius = size / (1 + k * .59)
+                    shift = rng.uniform(-.38, .67) * size
+                    if k:
+                        shift += (.08 + .082 * k) * (1 if climb > 0 else -1)
+                    base = pos + across * shift + Z * (shift * climb - .035 * radius)
+                    pebble(mesh, base, rng.random() * tau, radius, colour, rng, radius * .56)
+
+
+def ground_litter(mesh, regions):
+    """只在战斗平地内生成无碰撞的碎石和落叶，按地表分区取样，网格底部埋入地面。"""
+    rng = random.Random(32091)
+    uniform = rng.uniform
+    for _ in range(3900):
+        distance = 43.5 * sqrt(rng.random())
+        center = Vector((62, 0, 0)) + polar(uniform(0, tau), distance)
+        grit, petals, grass, _wet = regions[int((center.y + 128) * 8), int((center.x + 64) * 8)] / 255.
+        if rng.random() < .64 * grass:
+            continue
+        bearing = uniform(0, tau)
+        if rng.random() < .22 + .6 * grit:
+            colour = mix((.074, .059, .049), (.31, .251, .191), rng.random())
+            for k in range(rng.randint(2, 5)):
+                root = center + polar(bearing, uniform(-.41, .41)) + polar(bearing + tau / 4, uniform(-.13, .13))
+                size = uniform(.026, .078) / (1 + .32 * k)
+                axis = uniform(0, tau)
+                pebble(mesh, root, axis, size, colour, rng)
+        if rng.random() < .24 + .65 * petals:
+            for j in range(rng.randint(2, 5)):
+                root = center + polar(uniform(0, tau), uniform(.01, .54), .003)
+                az = bearing + uniform(-1.4, 1.4)
+                size = uniform(.054, .139)
+                pigment = mix((.16, .069, .018), (.46, .267, .053), rng.random())
+                curved_blade(mesh, root, polar(az, size, uniform(.001, .012)),
+                             polar(az + tau / 4, .18 * size), pigment, size * .071)
+
+
+def _build_field(part_class, landscape, regions):
     """沿场地边缘和草浪生成花岛，短叶保留在场心，长茎退到两侧。"""
     rng = random.Random(12077)
     uniform = rng.uniform
@@ -137,58 +245,80 @@ def _build_field(part_class, landscape):
         size = uniform(0.57, 1.0) * (1.34 if belt else 1.0)
         for j in range(rng.randint(3, 7)):
             root = center + polar(axis, uniform(-1.02, 1.02)) + polar(axis + tau / 4, uniform(-0.42, 0.42))
-            leaf = mix((0.032, 0.171, 0.151), (0.33, 0.59, 0.17), uniform(0.0, 0.87))
+            leaf = mix((0.027, 0.092, 0.043), (0.225, 0.33, 0.082), uniform(0.0, 0.87))
             for k in range(5):
                 az = k * 2.4 + axis + 0.37 * j
                 length = uniform(0.10, 0.25) * size
                 blade = polar(az, length * 0.85, length * uniform(0.37, 0.79)) + polar(axis, length * 0.43)
-                width = polar(az + tau / 4, length * uniform(0.09, 0.21))
-                mesh.leaf(root, blade, width, tint(leaf, uniform(0.72, 1.28)), length * 0.18)
+                width = polar(az + tau / 4, length * uniform(0.045, 0.112))
+                curved_blade(mesh, root, blade, width, tint(leaf, uniform(0.72, 1.28)), length * 0.21)
             if bloom and (j == 0 or rng.random() < 0.46):
                 meadow_floret(mesh, root, uniform(0, tau), size * uniform(0.71, 1.21), hue)
     garden_path(mesh, landscape)
+    ground_litter(mesh, regions)
+    waterline(mesh, landscape, regions)
     mesh.finish()
 
 
-def moonfield(part_class, landscape):
+def moonfield(part_class, landscape, regions):
     """共享网格工具的花心扰动使用独立种子，单独导出和整场制作得到相同的模型。"""
     state = random.getstate()
     random.seed(148)
     try:
-        _build_field(part_class, landscape)
+        _build_field(part_class, landscape, regions)
     finally:
         random.setstate(state)
 
 
-def turf_masks(destination):
-    """离线绘制无缝的草叶明暗、落瓣和叶脊高度。按 sRGB 编码以便和普通颜色贴图同样导入。"""
+def soil_regions(destination):
+    """按真实池岸和踏石中线烘焙泥砾、落瓣、低草、湿度。覆盖 256 米见方，每像素 12.5 厘米。"""
     import numpy as np
-    from paint_sky import png
+    from eden_reflections import PONDS, write_texture
 
-    rng = np.random.default_rng(9921)
-    n = 1024
-    v, u = np.mgrid[:n, :n].astype('f') / n
-    value = np.full_like(v, 0.33)
-    height = np.zeros_like(v)
-    petals = np.zeros_like(v)
-    curl = 0.49 * np.sin(tau * (2 * v + u)) + 0.31 * np.cos(tau * (3 * u - v))
-    for index, cells in enumerate((19, 27, 38, 43, 54, 41, 62, 74, 12)):
-        x, y = (u * cells + 0.347 * index), (v * cells + 0.467 * index)
-        randoms = rng.random((cells, cells, 4), dtype='f')
-        a, b, c, e = randoms[y.astype(int) % cells, x.astype(int) % cells].transpose(2, 0, 1)
-        x = x % 1 - 0.5 + (a - 0.5) * 0.17
-        y = y % 1 - 0.5 + (b - 0.5) * 0.21
-        angle = curl + (e - 0.5) * 1.84
-        cs, sn = np.cos(angle), np.sin(angle)
-        axial = (cs * x + sn * y) / (0.24 + 0.156 * b)
-        along = np.maximum(0.0, 1.0 - axial * axial)
-        lateral = -sn * x + cs * y + (b - 0.5) * 0.19 * along
-        if index == 8:
-            petals += (c > 0.42) * np.clip(6 * (1 - (axial * 3.2)**2 - (lateral * 19)**2), 0, 1)
-            continue
-        rib = np.maximum(0, along - np.abs(lateral) / (0.057 + 0.079 * c))
-        paint = np.clip(rib * 5, 0, 1)
-        value += (0.08 + 0.58 * a + 0.15 * (lateral > 0) - value) * paint
-        height = np.maximum(height * 0.97, rib)
-    data = np.stack((value, petals, height), axis=2)
-    png(destination, np.round(255.0 * np.clip(data, 0, 1) ** (1 / 2.2)))
+    def ease(t):
+        a = np.clip(t, 0, 1)
+        return a * a * (3 - 2 * a)
+
+    lattice = np.random.default_rng(52309).uniform(-1, 1, (1024, 1024)).astype('f')
+
+    def noise(u, v):
+        i = np.floor(u).astype('i')
+        j = np.floor(v).astype('i')
+        a, b = ease(u - i), ease(v - j)
+        row = lattice[j % 1024, i % 1024] * (1 - a) + lattice[j % 1024, (i + 1) % 1024] * a
+        nxt = lattice[(j + 1) % 1024, i % 1024] * (1 - a) + lattice[(j + 1) % 1024, (i + 1) % 1024] * a
+        return row * (1 - b) + nxt * b
+
+    regions = np.empty((2048, 2048, 4), dtype='u1')
+    x = (np.arange(2048, dtype='f')[None, :] + .5) / 8 - 64
+    for row in range(0, 2048, 64):
+        y = (np.arange(row, row + 64, dtype='f')[:, None] + .5) / 8 - 128
+        # 与 sculpt_eden 的地形、石径和池塘共用平面坐标，避免在岩岸上产生规整的椭圆。
+        shore = np.full((64, 2048), 512., dtype='f')
+        for cx, cy, rx, ry in PONDS:
+            u, v = (x - cx) / rx, (y - cy) / ry
+            a = np.arctan2(v, u)
+            edge = 1 + .063 * np.sin(4 * a) + .087 * np.cos(3 * a) + .034 * np.cos(7 * a)
+            shore = np.minimum(shore, (np.hypot(u, v) - edge) * ry)
+        flow = y + 3.1 * np.sin(.139 * x + .057 * y) + 1.34 * np.sin(.31 * x - .11 * y)
+        u = x + 1.72 * noise(y * .18, x * .16)
+        v = flow + 1.27 * noise(x * .24, y * .17)
+        bed = noise(u * .10, v * .15)
+        fine = noise(x * 1.32, y * 1.32) + .57 * noise(x * 4.13, y * 4.13)
+        strata = .52 * bed + .37 * noise(u * .26, v * .45) + .22 * fine
+        drive = np.abs(y - 1.6 * np.sin(.144 * x)) + .54 * strata
+        path = ease((2.44 - drive) / 1.29) * ease((28 - x) / 10)
+        arena = ease((37 + 6 * strata - np.hypot(x - 62, y)) / 24)
+        wet = ease((5.3 + 2.1 * strata - shore) / 5)
+        grit = ease((1.65 + 1.7 * strata - shore) / 3.4)
+        grit += .79 * ease((noise(v * .12, u * .16) + .39 * strata - .28) * 1.72)
+        grit += .41 * path + .16 * fine
+        bloom = noise((u + 13) * .19, v * .37) + .4 * np.sin(flow * .89) + .15 * fine
+        petals = ease(.22 + .76 * bloom + .25 * path) * (1 - .86 * wet)
+        grass = ease(.69 - .39 * arena + .77 * strata + .15 * np.sin(.89 * flow))
+        grass *= (1 - path) * (1 - .82 * wet)
+        channels = np.stack((grit, petals, grass, wet), axis=-1)
+        regions[row:row + 64] = np.rint(np.clip(channels, 0, 1) * 255).astype('u1')
+    if destination is not None:
+        write_texture(destination, regions)
+    return regions

@@ -247,40 +247,6 @@ float polarFade=smoothstep(.18,.67,parallel);
 stellar+=tint*strength*(core+starHalo)*polarFade;
 """
 
-# 三个通道分别是折叶笔触、稀疏的花瓣与叶脊。纹理采样使用隐式导数，缩小时自然转入低分辨率 mip。
-MEADOW = """
-float2 wp=p.xy;
-float2 drift=float2(sin(.41*wp.y+.16*wp.x),cos(.27*wp.x-.13*wp.y));
-float2 bed=wp+.8*drift+.13*sin(1.7*wp.yx+.36*wp);
-float2 a=bed*float2(.13,.16);
-float2 b=mul(float2x2(.82,.57,-.57,.82),wp+.21*drift)*.263;
-float3 brush=Texture2DSample(Blade,BladeSampler,a).rgb;
-float3 tufts=Texture2DSample(Blade,BladeSampler,b).rgb;
-// 第三层按不同尺度绘制草叶簇，贴地时仍能读到平行叶脊。
-float3 clump=Texture2DSample(Blade,BladeSampler,(wp+drift*.48)*float2(.045,.076)).rgb;
-float2 stream=float2(bed.x,bed.y+3.1*sin(.139*wp.x+.057*wp.y)+1.34*sin(.31*wp.x-.11*wp.y));
-float flowerBand=.55*sin(.89*stream.y)+.36*cos(.32*wp.x-.13*wp.y)+.27*sin(1.98*wp.y-1.16*wp.x);
-float velvet=.5+.19*sin(.21*wp.y+.13*wp.x+.61*drift.x)+.17*cos(.36*wp.y-.29*wp.x)+.16*flowerBand;
-float strand=brush.r*.57+tufts.r*.47+.19*brush.b+.2*tufts.b-.57;
-strand+=clump.r*.428+clump.b*.28;
-float band=smoothstep(.26,.72,velvet+.28*strand);
-float light=smoothstep(.688,.883,velvet+.18*strand);
-float3 base=lerp(float3(.012,.062,.098),float3(.032,.212,.152),band);
-base=lerp(base,float3(.177,.345,.098),light);
-float path=1.-smoothstep(.32,2.08,abs(wp.y-1.6*sin(wp.x*.144))+.43*strand+.24*drift.y);
-path*=1.-smoothstep(8.,25.,wp.x);
-float wind=sin(.66*bed.y+.4*wp.x-.79*Seconds+.78*drift.y);
-float dew=saturate(.19+.57*wind+.61*flowerBand);
-float3 moss=lerp(base,col*float3(.86,.89,1.09),.29);
-float3 earth=lerp(float3(.071,.092,.097),float3(.263,.234,.132),saturate(velvet+strand));
-col=lerp(moss,earth,.78*path)*(.89+strand*.72);
-col+=float3(.08,.195,.136)*dew*brush.b+float3(.063,.122,.058)*tufts.b;
-float ink=smoothstep(.43,.88,clump.r+.39*clump.b);
-col+=float3(.074,.126,.084)*ink*(.22+.65*dew+.48*tufts.b)*(1.-path*.78);
-float petals=saturate(.79*brush.g+.62*tufts.g)*saturate(.32+flowerBand+.46*path);
-col=lerp(col,lerp(float3(.46,.84,1.1),float3(1.47,1.12,.58),band),petals);
-"""
-
 # 只有矮花的花冠带微光，近地短叶跟随地面色带。
 MOONFLOWER = """
 float bloom=smoothstep(.32,.72,max(col.b,col.r));
@@ -288,15 +254,3 @@ float sunlit=.5+.5*sin(.41*p.x+.67*p.y+.81*sin(.3*p.y)-Seconds*.79);
 col*=lerp(float3(.62,.91,.94),float3(1.18,1.1,.86),sunlit);
 col*=.68+.75*bloom;
 """
-
-MEADOW_NORMAL = '''
-float2 p=Pos.xy*.01;
-float2 uv=(p+.21*float2(sin(.41*p.y+.16*p.x),cos(.27*p.x-.13*p.y)));
-uv=mul(float2x2(.82,.57,-.57,.82),uv)*.263;
-float pixel=length(fwidth(uv))*1024.;
-float h=Texture2DSample(Blade,BladeSampler,uv).b;
-float dx=h-Texture2DSample(Blade,BladeSampler,uv+float2(.0009765625,0.)).b;
-float dy=h-Texture2DSample(Blade,BladeSampler,uv+float2(0.,.0009765625)).b;
-float2 slope=mul(float2x2(.82,-.57,.57,.82),float2(dx,dy));
-return normalize(float3(slope*.74*(1.-smoothstep(2.,10.,pixel)),1.));
-'''
