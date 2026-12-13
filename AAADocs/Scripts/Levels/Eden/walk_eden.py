@@ -1,0 +1,275 @@
+"""@file walk_eden.py
+@brief 只在本关的独立单机 PIE 用项目输入桥行走。读回角色和踏板，不移动场景对象。"""
+
+import os
+import sys
+import time
+import traceback
+from pathlib import Path
+
+import unreal as ue
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from eden_route import BEHIND, COUNT, FIRST_X, FIRST_Z, RISE, STRIDE, VISIBLE
+
+OUT = Path(os.environ['GGYGO_EDEN_OUTPUT'])
+LEVEL = '/Game/Map/Eden/L_Eden'
+GS = ue.GameplayStatics
+INPUT = ue.GGYGOPlayerInputBridgeLibrary
+
+
+def inspect_ecology(world):
+    """逐层确认本场景实际生成的实例。检查 PCG 实例未进入战斗圈。"""
+    from collections import Counter
+
+    from build_eden import NANITE
+    from eden_pcg import FLORA
+
+    volumes = GS.get_all_actors_of_class(world, ue.PCGVolume)
+    assert len(volumes) == 1, ('PCG Volume', len(volumes))
+    pcg = volumes[0].get_component_by_class(ue.PCGComponent)
+    graph = pcg.get_graph()
+    assert graph and graph.get_name() == 'PCG_Eden_Garden'
+    instances = Counter()
+    for component in volumes[0].get_components_by_class(ue.InstancedStaticMeshComponent):
+        mesh = component.get_editor_property('static_mesh')
+        if not mesh:
+            continue
+        name = mesh.get_name().removeprefix('SM_Eden_')
+        count = component.get_instance_count()
+        instances[name] += count
+        for i in range(count):
+            transform = component.get_instance_transform(i, world_space=True)
+            pos = transform.translation
+            assert (pos.x - 6200) ** 2 + pos.y**2 >= 4599**2, (name, pos)
+    ue.log('EDEN_PCG ' + str(dict(instances)))
+    if not all(instances[name] > 0 for name in FLORA):
+        ue.log_error('PCG 层不完整 ' + str(instances))
+    mesh_names = []
+    for key in sorted(NANITE):
+        mesh = ue.load_asset('/Game/Map/Eden/Meshes/SM_' + key)
+        assert mesh and mesh.get_editor_property('nanite_settings').get_editor_property('enabled'), key
+        mesh_names.append(key)
+    ue.log('EDEN_NANITE ' + str(mesh_names))
+    return all(instances[name] > 0 for name in FLORA)
+
+
+class Walk:
+    def __init__(self):
+        self.editor = ue.get_editor_subsystem(ue.UnrealEditorSubsystem)
+        self.levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
+        self.started = time.monotonic()
+        self.stage = 'Load'
+        self.keys = {}
+        for key in ('W', 'S'):
+            self.keys[key] = ue.Key()
+            assert self.keys[key].import_text(key)
+        self.held = None
+        self.shots = {}
+        self.steps = []
+        self.samples = 0
+        self.progress = ue.load_asset('/Game/Map/Eden/Materials/MPC_EdenAscent')
+        self.handle = ue.register_slate_post_tick_callback(self.tick)
+
+    def input_context(self, world):
+        pc = GS.get_player_controller(world, 0)
+        if not pc or not pc.get_controlled_pawn():
+            return None
+        lib = ue.get_default_object(ue.load_class(None, '/Script/Engine.SubsystemBlueprintLibrary'))
+        sub = lib.call_method(
+            'GetLocalPlayerSubSystemFromPlayerController',
+            args=(pc, ue.EnhancedInputLocalPlayerSubsystem.static_class()),
+        )
+        if not sub:
+            return None
+        lp = sub.get_outer()
+        status, controller, body, inputs, comp, user, device, error = INPUT.read_local_player_input_assembly(
+            world, lp
+        )
+        if status != ue.GGYGOPlayerInputAssemblyStatus.READY:
+            return None
+        assert pc == controller and body == pc.get_controlled_pawn()
+        return world, lp, pc, body, inputs, comp, device
+
+    def hold(self, ctx, name):
+        if self.held == name:
+            return
+        if self.held:
+            result = INPUT.submit_digital_key_event(*ctx, self.keys[self.held], False)
+            assert result is not None and not result[-1], str(result)
+        self.held = None
+        if name:
+            result = INPUT.submit_digital_key_event(*ctx, self.keys[name], True)
+            assert result is not None and not result[-1], str(result)
+            self.held = name
+
+    def mark(self, ctx, stage):
+        self.stage = stage
+        self.last = GS.get_time_seconds(ctx[0])
+        ue.log('EDEN_ROUTE ' + stage + ' ' + str(ctx[3].get_actor_location()) + ' t=' + str(self.last))
+        req = ue.GGYGOViewportReadbackLibrary.begin_game_viewport_readback_to_file(
+            ctx[0], str(OUT / (stage + '.png')), 0
+        )
+        assert req, stage
+        self.shots[stage] = req
+
+    def sample(self, world, location):
+        if not self.steps:
+            cls = ue.load_class(None, '/Game/Map/Eden/Blueprints/BP_EdenStep.BP_EdenStep_C')
+            self.steps = GS.get_all_actors_of_class(world, cls)
+        assert len(self.steps) == VISIBLE
+        indices = []
+        for obj in self.steps:
+            p = obj.get_actor_location()
+            idx = round((p.x - FIRST_X) / STRIDE)
+            assert 0 <= idx < COUNT and abs(p.z - FIRST_Z - idx * RISE) < 0.1, (idx, p)
+            assert abs(p.x - FIRST_X - idx * STRIDE) < 0.1 and abs(p.y) < 0.1
+            indices.append(idx)
+        low = min(indices)
+        assert sorted(indices) == list(range(low, low + VISIBLE)), indices
+        current = round((location.x - FIRST_X) / STRIDE)
+        if 0 <= current < COUNT:
+            assert current in indices
+            expected = max(0, min(COUNT - VISIBLE, current - BEHIND))
+            # 判断逻辑与角色移动可能相隔一次 Tick，稳定后必须回到正确窗口。
+            if self.stage in ('Pause', 'ReverseStop') and GS.get_time_seconds(world) - self.last > 0.5:
+                assert low == expected, (low, expected)
+        if self.samples % 30 == 0:
+            pc = GS.get_player_pawn(world, 0)
+            v = pc.get_velocity()
+            near = min(self.steps, key=lambda item: abs(item.get_actor_location().x - location.x))
+            mode = pc.get_component_by_class(ue.CharacterMovementComponent).get_editor_property('movement_mode')
+            progress = (
+                ue.MaterialLibrary.get_scalar_parameter_value(world, self.progress, 'Progress')
+                if 'world_context_object' in ue.MaterialLibrary.get_scalar_parameter_value.__doc__
+                else ue.MaterialLibrary.get_scalar_parameter_value(self.progress, 'Progress')
+            )
+            ue.log(
+                f'EDEN_MOTION {self.stage} t={GS.get_time_seconds(world):.3f} x={location.x:.2f} z={location.z:.2f} vx={v.x:.1f} vz={v.z:.1f} base_vx={near.get_velocity().x:.2f} step={current} Progress={progress:.2f} {mode}'
+            )
+            if location.x < FIRST_X - 100:
+                raise RuntimeError('角色脱离起点 ' + str(location))
+        self.samples += 1
+        return current
+
+    def update(self):
+        if self.stage == 'Quit':
+            if not self.editor.get_game_world():
+                ue.unregister_slate_post_tick_callback(self.handle)
+                ue.SystemLibrary.quit_editor()
+            return
+        if time.monotonic() - self.started > 225:
+            raise RuntimeError('试走超时 ' + self.stage)
+        if self.stage == 'Load':
+            world = self.editor.get_editor_world()
+            if not world:
+                return
+            if world.get_outermost().get_name() != LEVEL:
+                if 'Untitled' not in world.get_name():
+                    raise RuntimeError('非本次空白世界，拒绝切换 ' + world.get_path_name())
+                if not self.levels.load_level(LEVEL):
+                    raise RuntimeError('星庭加载失败')
+                return
+            for command in ('Slate.bAllowThrottling 0', 't.MaxFPS 60', 'Editor.AsyncAssetCompilationFinishAll'):
+                ue.SystemLibrary.execute_console_command(world, command)
+            self.stage = 'Start'
+            self.levels.editor_request_begin_play()
+            return
+        world = self.editor.get_game_world()
+        if not world:
+            return
+        for label, ticket in list(self.shots.items()):
+            r = ticket.read_result()
+            if r.status == ue.GGYGOViewportReadbackStatus.COMPLETE:
+                assert r.file_write_complete and r.file_readback_verified, label
+                ticket.release()
+                del self.shots[label]
+            elif r.status in (ue.GGYGOViewportReadbackStatus.FAILED, ue.GGYGOViewportReadbackStatus.CANCELLED):
+                raise RuntimeError(str(r.error))
+        ctx = self.input_context(world)
+        if not ctx:
+            return
+        t = GS.get_time_seconds(world)
+        p = ctx[3].get_actor_location()
+        if self.stage == 'Start':
+            # 等正式画面稳定后再按键，首帧截取时镜头已经对正阶梯。
+            ctx[2].set_control_rotation(ue.Rotator(pitch=2, yaw=0, roll=0))
+            if t < 20:
+                return
+            assert abs(p.x - FIRST_X) < 200 and abs(p.z - FIRST_Z - 90) < 90, p
+            self.mark(ctx, 'Ascent')
+        pitch = 2 if p.x < -9000 else (17 if p.x > 4300 else 9)
+        yaw = 0
+        if self.stage in ('ToShore', 'Bank', 'Waterline'):
+            pitch = -7
+            yaw = 90 if self.stage == 'ToShore' else 62
+        ctx[2].set_control_rotation(ue.Rotator(pitch=pitch, yaw=yaw, roll=0))
+        step = self.sample(world, p)
+        dt = t - self.last
+        if self.stage == 'Ascent':
+            if dt > 0.7:
+                self.hold(ctx, 'W')
+            if step >= 39:
+                self.hold(ctx, None)
+                self.mark(ctx, 'Pause')
+        elif self.stage == 'Pause' and dt > 0.85:
+            self.hold(ctx, 'S')
+            self.mark(ctx, 'Back')
+        elif self.stage == 'Back' and step <= 22:
+            self.hold(ctx, None)
+            self.mark(ctx, 'ReverseStop')
+        elif self.stage == 'ReverseStop' and dt > 0.85:
+            self.hold(ctx, 'W')
+            self.mark(ctx, 'Climb')
+        elif self.stage == 'Climb' and step >= 78:
+            self.mark(ctx, 'Summit')
+        elif self.stage == 'Summit' and 90 <= step < COUNT:
+            self.mark(ctx, 'Gate')
+        elif self.stage in ('Summit', 'Gate') and p.x > -9000:
+            self.hold(ctx, None)
+            assert abs(p.x) < 160 and abs(p.y) < 100 and 0 < p.z < 180, p
+            self.mark(ctx, 'White')
+        elif self.stage == 'White' and dt > 1.8:
+            assert abs(p.z - 90) < 55, p
+            self.mark(ctx, 'Garden')
+        elif self.stage == 'Garden' and dt > 1.35:
+            self.mark(ctx, 'Entrance')
+        elif self.stage == 'Entrance' and dt > 0.8:
+            self.hold(ctx, 'W')
+            if p.x >= 6100:
+                self.hold(ctx, None)
+                self.mark(ctx, 'Arena')
+        elif self.stage == 'Arena' and dt > 3 and not self.shots:
+            self.mark(ctx, 'Grove')
+        elif self.stage == 'Grove' and dt > 1 and not self.shots:
+            self.mark(ctx, 'Canopy')
+        elif self.stage == 'Canopy' and dt > 1 and not self.shots:
+            assert 6100 <= p.x <= 7300 and abs(p.z - 90) < 55, p
+            assert inspect_ecology(world), 'PCG 实例缺失'
+            self.mark(ctx, 'ToShore')
+        elif self.stage == 'ToShore' and dt > 1.0:
+            self.hold(ctx, 'W')
+            if p.y > 4510:
+                self.hold(ctx, None)
+                self.mark(ctx, 'Bank')
+        elif self.stage == 'Bank' and dt > 2.5:
+            assert 4510 <= p.y < 5200 and abs(p.z - 90) < 60, p
+            self.mark(ctx, 'Waterline')
+        elif self.stage == 'Waterline' and dt > 1 and not self.shots:
+            ue.log('EDEN_WALK_OK samples=' + str(self.samples))
+            self.finish()
+
+    def finish(self):
+        self.stage = 'Quit'
+        if self.editor.get_game_world():
+            self.levels.editor_request_end_play()
+
+    def tick(self, delta):
+        try:
+            self.update()
+        except Exception:
+            ue.log_error(traceback.format_exc())
+            self.finish()
+
+
+eden_walk = Walk()

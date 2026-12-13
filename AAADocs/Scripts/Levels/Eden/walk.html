@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>伊甸星庭 · 三维漫游</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#06192c;color:white;font-family:system-ui,'Microsoft YaHei',sans-serif;overflow:hidden;user-select:none}
+canvas,#white,main{position:fixed;inset:0;width:100%;height:100%}
+canvas{touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+#white{background:white;opacity:0;pointer-events:none;z-index:2}
+main{pointer-events:none;background:linear-gradient(#00152c77,transparent 22%,transparent 77%,#001223ae);text-shadow:0 1px 6px #021a33}
+header,footer{position:absolute;left:4vw;right:4vw;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header{top:5vh}footer{bottom:5vh}
+h1{font:500 clamp(22px,3.2vw,40px)/1.2 'STSong','SimSun',serif;letter-spacing:.25em;margin:0 0 8px}
+small,#keys{letter-spacing:.12em;font-size:12px;color:#f1f5ff}
+aside{text-align:right}#where{font-size:17px;letter-spacing:.08em;font-variant-numeric:tabular-nums}
+#rail{margin:12px 1px 7px;background:#d2ebff55;width:clamp(130px,19vw,310px);height:2px;position:relative}
+#window,#pos{position:absolute;top:-1px;height:4px;border-radius:2px;background:#7ae0ea}
+#pos{width:8px;height:8px;top:-3px;transform:translateX(-4px) rotate(45deg);background:#ffe2a8;box-shadow:0 0 8px white}
+button{pointer-events:auto;color:#fff;cursor:pointer;background:#081d36ad;border:1px solid #fff6;border-radius:40px;padding:.68em 1.2em;font:inherit;letter-spacing:.07em}
+button:hover,button[aria-pressed=true]{background:#f4ead6;color:#0b2137}nav{display:flex;gap:8px;font-size:13px}
+#loading{position:absolute;inset:44% 5% auto;text-align:center;color:#fde7be;letter-spacing:.2em;pointer-events:none}
+@media(max-width:600px){#keys,header small{display:none}nav{font-size:12px}#where{font-size:14px}button{padding:.72em .94em}}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<main id="info">
+<header><div><h1>伊甸星庭</h1><small>场景漫游　 /　模型预览</small></div>
+<aside><div id="where"></div><div id="rail"><div id="window"></div><div id="pos"></div></div><small id="range"></small></aside></header>
+<footer><div id="keys">WASD 或方向键行走　·　拖动环视　·　H 隐藏界面</div>
+<nav><button id="side">侧看阶梯</button><button id="play">自动漫游</button><button id="jump">直达庭院</button><button id="again">回到起点</button></nav></footer>
+</main>
+<div id="loading">正在展开星空…</div><div id="white"></div>
+<script>
+'use strict';
+const by=id=>document.getElementById(id),can=by('view'),gl=can.getContext('webgl2',{antialias:true,alpha:false});
+const route=@@PARAMS@@,ranges=@@RANGES@@,raw=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const heights=new Int16Array(raw('@@HEIGHTS@@').buffer);
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const {cos,sin,hypot,min,max,round}=Math;
+const keys=new Set();
+let x=0,y=0,yaw=0,pitch=.155,inside=false,auto=false,fade=-1,overhead=false,side=false;
+function sideView(value){
+  side=value;
+  by('side').textContent=value?'回到阶上':'侧看阶梯';
+  by('side').setAttribute('aria-pressed',value);
+}
+function origin(){
+  sideView(false);by('side').hidden=false;
+  x=y=yaw=0; pitch=.155; inside=overhead=false;
+  by('jump').textContent='直达庭院';by('rail').hidden=false;
+}
+function enter(){
+  sideView(false);by('side').hidden=true;
+  x=y=yaw=0;pitch=.22;inside=true;overhead=false;
+  by('jump').textContent='俯瞰场地';by('rail').hidden=true;
+}
+function guide(active){
+  auto=active;
+  by('play').textContent=active?'暂停漫游':'自动漫游';
+  by('play').setAttribute('aria-pressed',active);
+}
+function topView(){
+  overhead=!overhead;
+  by('jump').textContent=overhead?'返回地面':'俯瞰场地';
+}
+function move(dt){
+  if(fade>=0){
+    fade+=dt;
+    if(fade>=.46 && !inside)enter();
+    by('white').style.opacity=clamp(min((x>=61?.56:0)+fade/.4,(1.67-fade)/1.05),0,1);
+    if(fade>=1.67)fade=-1;
+    return;
+  }
+  if(overhead)return;
+  const hit=(a,b)=>Number(keys.has(a)||keys.has(b));
+  let u=hit('KeyW','ArrowUp')-hit('KeyS','ArrowDown');
+  let v=hit('KeyD','ArrowRight')-hit('KeyA','ArrowLeft');
+  if(auto){
+    u=1;v=0;yaw*=max(0,1-4*dt);
+    const goal=inside?.212+clamp((x-42)/118,0,.59):.155;
+    pitch+=(goal-pitch)*min(1,dt*3);
+    y*=max(0,1-2*dt);
+  }
+  const speed=dt*(auto?(inside?7.5:5.25):keys.has('ShiftLeft')?9:4.75)/max(1,hypot(u,v));
+  const nx=x+(u*cos(yaw)-v*sin(yaw))*speed,ny=y+(v*cos(yaw)+u*sin(yaw))*speed;
+  if(!inside){
+    const end=route.stride*(route.count-1);
+    x=clamp(nx,0,end);y=clamp(ny,-2.02,2.02);
+    const arrival=clamp((x/end-.938)/.065,0,1);
+    by('white').style.opacity=arrival*arrival*.62;
+    if(x>=end)fade=0;
+  }else{
+    if(hypot(nx-126,ny-2)>8.16){x=clamp(nx,-38,165);y=clamp(ny,-98,98)}
+    if(auto&&x>=97)guide(false);
+  }
+}
+function controls(){
+  by('side').onclick=()=>{if(!inside){yaw=0;pitch=.155;sideView(!side)}};
+  by('play').onclick=()=>{if(overhead)topView();guide(!auto)};
+  by('jump').onclick=()=>{if(fade>=0)return;guide(false);if(inside)topView();else fade=0};
+  by('again').onclick=()=>{fade=-1;by('white').style.opacity='0';guide(false);origin()};
+  addEventListener('keydown',e=>{
+    if(e.repeat)return;
+    if(e.code==='KeyH')by('info').hidden=!by('info').hidden;
+    if(e.code==='KeyR')by('again').click();
+    if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowRight','ArrowLeft'].includes(e.code)){
+      guide(false);if(overhead)topView();keys.add(e.code);e.preventDefault();
+    }
+    if(e.code==='ShiftLeft')keys.add(e.code);
+  });
+  addEventListener('keyup',e=>keys.delete(e.code));
+  addEventListener('blur',()=>keys.clear());
+  let drag=null;
+  can.onpointerdown=e=>{if(overhead||side)return;can.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY];guide(false)};
+  can.onpointermove=e=>{if(!drag)return;
+    yaw+=(e.clientX-drag[0])*.005;pitch=clamp(pitch-(e.clientY-drag[1])*.004,-1.46,1.48);
+    drag=[e.clientX,e.clientY]};
+  can.onlostpointercapture=()=>drag=null;
+}
+function program(a,b){
+  const p=gl.createProgram();
+  for(const [type,source] of [[gl.VERTEX_SHADER,a],[gl.FRAGMENT_SHADER,b]]){
+    const s=gl.createShader(type);gl.shaderSource(s,'#version 300 es\nprecision highp float;precision highp int;\n'+source);
+    gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p,s);
+  }
+  gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
+  const u={};
+  for(const key of ['basis','lens','eye','progress','clock','offset','kind','sky','stars'])u[key]=gl.getUniformLocation(p,key);
+  return {p,u};
+}
+async function texture(unit,data){
+  const im=new Image();im.src='data:image/png;base64,'+data;await im.decode();
+  gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,im);gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+}
+function height(x,y){
+  const a=(x+62)/1.04,b=(y+112)/1.04,i=Math.floor(a),j=Math.floor(b);
+  const line=k=>(1-a+i)*heights[k*243+i]+(a-i)*heights[k*243+i+1];
+  return max(-.1,((1-b+j)*line(j)+(b-j)*line(j+1))*.001);
+}
+
+async function boot(){
+  if(!gl)throw Error('需要启用 WebGL 2');
+  const env=program(`
+    out vec2 clip;
+    void main(){
+      clip=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);
+      gl_Position=vec4(clip,1.,1.);
+    }`,`
+    uniform mat3 basis;uniform vec2 lens;uniform vec3 eye;uniform sampler2D sky,stars;uniform float clock,progress;
+    in vec2 clip;out vec4 color;
+    void main(){
+      vec3 ray=normalize(basis*vec3(clip*lens,1.));
+      vec2 uv=vec2(.5+atan(ray.y,ray.x)/6.2831853,.5-asin(clamp(ray.z,-1.,1.))/3.14159);
+      vec2 drift=vec2(.002*sin(clock*.28+uv.x*19.),.0018*sin(uv.x*36.+clock*.37));
+      vec3 c=texture(sky,uv+drift*smoothstep(.08,.75,ray.z)).rgb;
+      c+=texture(stars,uv,-.55).rgb*(1.32+.68*sin(dot(ray,vec3(143.,91.,407.))+clock*2.6));
+      if (eye.z>79.) {
+        float space=clamp((progress-.50)/.45,0.,1.);
+        float band=smoothstep(.20,.45,progress);
+        vec3 dusk=mix(vec3(1.,.677,.64),vec3(.07,.26,.52),smoothstep(-.1,.79,ray.z));
+        dusk=mix(dusk,mix(vec3(1.,.75,.66),vec3(.109,.101,.215),smoothstep(-.12,.72,ray.z)),band);
+        vec3 deep=mix(vec3(.026,.063,.15),vec3(.006,.014,.035),smoothstep(0.,.7,ray.z));
+        c=mix(dusk,deep,space)+.06*c;
+        c+=texture(stars,uv,-.65).rgb*pow(space,2.7)*(1.8+.45*sin(clock*2.+ray.x*371.));
+        float rayWave=ray.y*.7-ray.z*.44+.02*sin(ray.x*12.+clock*.12);
+        float beams=.48+.18*sin(49.*rayWave+clock*.51)+.1*sin(140.*rayWave-clock*.4);
+        float warmth=smoothstep(.76,1.,progress)*smoothstep(-.25,.7,ray.z+.23*ray.x);
+        c+=warmth*beams*vec3(1.45,1.05,.98);
+      }
+      color=vec4(c,1.);
+    }`);
+  const mesh=program(`
+    layout(location=0) in vec3 point;layout(location=1) in vec3 rgb;
+    layout(location=2) in vec4 specimen;
+    uniform mat3 basis;uniform vec2 lens;uniform vec3 eye,offset;uniform float clock;uniform int kind;
+    out vec3 paint,world;out float distanceToEye;
+    void main(){
+      world=point/(kind==11?64.:128.)+offset;
+      if(kind==16){
+        float a=specimen.w;
+        world*=.98+.21*cos(5.*a);
+        world.xy=mat2(cos(a),sin(a),-sin(a),cos(a))*world.xy;
+        world+=specimen.xyz;
+      }
+      if(kind==9)world.z+=.12*sin(clock*.46+world.x*.26+world.y*.13);
+      if(kind==10)world.z+=.26*sin(clock*.63+world.y);
+      if(kind==4)world.z+=.075*sin(clock*1.5+world.x+world.y);
+      if(kind==5)world.y+=.055*sin(clock*1.8+world.x*.82+world.y)*smoothstep(0.,1.,world.z);
+      vec3 p=(world-eye)*basis;
+      gl_Position=vec4(p.xy/lens,p.z*1.00018-.08,p.z);
+      distanceToEye=length(p);paint=rgb;
+    }`,`
+    in vec3 paint,world;in float distanceToEye;
+    uniform vec3 eye,offset;uniform float progress;uniform sampler2D sky,stars;
+    uniform float clock;uniform int kind;
+    out vec4 color;
+    float hash(vec2 p){vec3 h=fract(p.xyx*.1031);h+=dot(h,h.yzx+33.33);return fract((h.x+h.y)*h.z);}
+    float noise(vec2 p){vec2 f=fract(p);vec2 s=f*f*(3.-2.*f);vec2 i=floor(p);
+      return mix(mix(hash(i),hash(i+vec2(1,0)),s.x),mix(hash(i+vec2(0,1)),hash(i+1.),s.x),s.y);}
+    void main(){
+      vec3 c=paint;float a=1.;
+      if(kind==1){a=.43;c*=.95+.17*sin(world.y*4.+world.x*1.8+clock);}
+      if(kind==2)c=c*1.17+vec3(.12,.11,.12);
+      if(kind==1||kind==2||kind==12||kind==13){
+        vec3 opal=.878+.137*cos(offset.x*.43+clock*.31+vec3(0.,2.09,4.19));
+        if(kind==1)c=mix(c,opal,.49);
+        if(kind==2)c=opal*1.17;
+        if(kind==12){a=paint.r;c=opal;}
+        if(kind==13)c*=opal;
+        float middle=-200.+progress*61.38;
+        a*=1.-.82*smoothstep(3.75,6.5,max(offset.x-max(-194.42,middle),min(-144.82,middle)-offset.x));
+      }
+      if(kind==7){a=smoothstep(.0,.82,paint.r)*(.045+.955*smoothstep(.73,.98,progress));c=vec3(1.,.99,.915);}
+      if(kind==8){a=paint.r*(.90+.20*sin(clock*1.2+world.y*.9));c=vec3(1.,.76,.43);}
+      if(kind==9){
+        c=mix(c,vec3(.94,.56,.49),.33)*(.88+.12*noise(world.xy*.13+clock*.03));
+        c=mix(c,vec3(.026,.058,.136),.96*smoothstep(.5,.75,progress));
+      }
+      if(kind==14){
+        c*=.88+.24*cos(clock*.88+world.x*.62+vec3(0.,2.09,4.19));
+        c+=.22*smoothstep(.79,.88,noise(world.xy*92.+world.z*38.));
+      }
+      if(kind==15){
+        vec2 fiber=vec2(world.x+.38*world.y,world.y-.72*world.x)+.13*sin(world.yx+world.z*.72);
+        float winding=noise(fiber*2.+world.z*.27);
+        float crack=abs(sin(27.*fiber.x+24.*fiber.y+4.3*winding));
+        c*=.59+.37*winding+.17*smoothstep(.08,.27,crack);
+      }
+      if(kind==10){c*=1.1+.23*sin(clock*1.55+world.y*4.7);a=.28+.72*smoothstep(.46,.86,progress);}
+      if(kind==3){
+        float n=noise(world.xy*vec2(4.,1.5)+clock*.33)+noise(world.yx*vec2(3.,9.)-clock*.19);
+        vec3 ray=normalize((world-eye)*vec3(1.,1.,-2.85));
+        vec2 uv=vec2(.5+atan(ray.y,ray.x)/6.2831853,.5-asin(clamp(ray.z,-1.,1.))/3.14159);
+        uv.y+=.018*(n-1.);
+        c=mix(c,texture(sky,uv).rgb,.61)+texture(stars,uv,-.7).rgb*1.23;
+        c+=vec3(.025,.065,.095)*n+vec3(.68)*smoothstep(1.45,1.86,n);
+      }
+      if(kind==4)c*=1.06+.31*sin(clock*2.+world.z*4.+world.y);
+      if(kind==6)c*=.67+.36*noise(world.xy*3.)+.21*noise(world.xy*25.);
+      if((kind>2 && kind<7)||kind==0||kind==11||kind==15)c=mix(c,vec3(.44,.55,.8),.60*smoothstep(95.,295.,distanceToEye));
+      color=vec4(c,a);
+    }`);
+  const bytes=raw('@@MESHES@@');
+  const buffer=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  await Promise.all([texture(0,'@@SKY@@'),texture(1,'@@STARS@@')]);
+  for(const {p,u} of [env,mesh]){gl.useProgram(p);gl.uniform1i(u.sky,0);gl.uniform1i(u.stars,1)}
+  const vao=gl.createVertexArray();gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,buffer,gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.SHORT,false,10,0);
+  gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,3,gl.UNSIGNED_BYTE,true,10,6);
+  gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+  const parts=ranges.filter(r=>r[0]==='PrismStep'),gate=ranges.filter(r=>r[0]==='SolarGate');
+  const sea=ranges.find(r=>r[0]==='CloudSea'),dust=ranges.find(r=>r[0]==='DawnDust');
+  const pillars=ranges.filter(r=>r[0]==='Pillar');
+  const beams=ranges.find(r=>r[0]==='Sunshaft');
+  const flora = @@PLANTS@@;
+  const plots = ranges.filter(r => Object.hasOwn(flora, r[0]));
+  for (const [name, data] of Object.entries(flora)) flora[name]=new Float32Array(raw(data).buffer);
+  const patchBuffer=gl.createBuffer();
+  const visible=new Float32Array(Math.max(...Object.values(flora).map(f=>f.length)));
+  function drawGardenDetail(eye) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, patchBuffer);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2,4,gl.FLOAT,false,16,0);
+    gl.vertexAttribDivisor(2,1);
+    gl.uniform1i(mesh.u.kind,16);
+    gl.uniform3f(mesh.u.offset,0,0,0);
+    for(const [name,slot,first,size] of plots) {
+      const pts=flora[name];
+      let used=0;
+      for(let i=0;i<pts.length;i+=4) {
+        const dx=pts[i]-eye[0],dy=pts[i+1]-eye[1];
+        if(dx*dx+dy*dy>576)continue;
+        visible.set(pts.subarray(i,i+4),used); used+=4;
+      }
+      if(!used)continue;
+      gl.bufferData(gl.ARRAY_BUFFER,visible.subarray(0,used),gl.DYNAMIC_DRAW);
+      gl.drawArraysInstanced(gl.TRIANGLES,first,size,used/4);
+    }
+    gl.disableVertexAttribArray(2);
+    gl.vertexAttribDivisor(2,0);
+  }
+  const garden=ranges.filter(r=>!plots.includes(r)&&!parts.includes(r)&&!gate.includes(r)&&!pillars.includes(r)&&r!==sea&&r!==dust&&r!==beams);
+  const types={Heartwood:15,Apples:14,SolarGate:7,Sunshaft:8,CloudSea:9,DawnDust:10,Spires:11,Springs:3,Fireflies:4,HangingStars:4,Ripples:4,WildGrass:5,Wisteria:5,Meadow:6};
+  function draw([name,slot,start,count],ox=0,oy=0,oz=0){
+    gl.uniform3f(mesh.u.offset,ox,oy,oz);
+    gl.uniform1i(mesh.u.kind,name==='PrismStep'?[1,2,12][slot]:name==='Pillar'?(slot===1?2:13):types[name]||0);
+    gl.drawArrays(gl.TRIANGLES,start,count);
+  }
+  function paint(t){
+    const ratio=min(devicePixelRatio,1920/innerWidth,1440/innerHeight);
+    if(can.width!==round(innerWidth*ratio)||can.height!==round(innerHeight*ratio)){
+      can.width=round(innerWidth*ratio);can.height=round(innerHeight*ratio);gl.viewport(0,0,can.width,can.height);
+    }
+    const step=clamp(round(x/route.stride),0,route.count-1);
+    const low=clamp(step-route.back,0,route.count-route.visible);
+    const az=overhead?.02:side?-1.31:yaw,el=overhead?-.20:side?-.095:pitch;
+    const basis=[-sin(az),cos(az),0,-sin(el)*cos(az),-sin(el)*sin(az),cos(el),cos(el)*cos(az),cos(el)*sin(az),sin(el)];
+    const aspect=can.width/can.height,tanV=max(.52,.84/aspect);
+    const eye=overhead?[-21,-1,35]:side?[route.x+x-2.3,10,route.z+2.4+x*route.rise/route.stride]:inside?[x,y,1.68+height(x,y)]:[route.x+x,y,route.z+1.62+x*route.rise/route.stride];
+    gl.bindVertexArray(null);gl.clear(gl.DEPTH_BUFFER_BIT);gl.disable(gl.DEPTH_TEST);
+    for(const {p,u} of [env,mesh]){
+      gl.useProgram(p);gl.uniformMatrix3fv(u.basis,false,basis);gl.uniform2f(u.lens,aspect*tanV,tanV);gl.uniform1f(u.clock,t);
+      gl.uniform1f(u.progress,inside?-1:x/((route.count-1)*route.stride));gl.uniform3fv(u.eye,eye);if(p===env.p)gl.drawArrays(gl.TRIANGLES,0,3);
+    }
+    gl.uniform3fv(mesh.u.eye,eye);gl.bindVertexArray(vao);gl.enable(gl.DEPTH_TEST);
+    if(!inside){
+      if(step<79)draw(sea,-169,0,90);
+      gl.enable(gl.BLEND);draw(dust,route.x,0,route.z);gl.depthMask(false);
+      for(const r of gate)draw(r,route.x+(route.count-1)*route.stride+.86,0,route.z+(route.count-1)*route.rise);
+      gl.depthMask(true);
+      const mid=x/route.stride;
+      for(let i=low+route.visible-1;i>=low;i--){
+        const pillar=route.pillars.some(p=>Math.abs(i-p)<=1);
+        const fringe=clamp((max(i-max(9,mid),min(89,mid)-i)-6)/4.6,0,1);
+        const altitude=route.z+i*route.rise+fringe**3*(pillar?-2.4:2.4);
+        const at=route.x+i*route.stride;
+        if(route.pillars.includes(i))for(const r of pillars)draw(r,at,0,altitude);
+        for(const r of parts)draw(r,at,0,altitude);
+      }
+      gl.disable(gl.BLEND);
+      by('where').textContent='星阶　'+(step+1)+' / '+route.count;
+      by('window').style.width=(100*route.visible/route.count)+'%';
+      by('window').style.left=(low*100/route.count)+'%';
+      by('pos').style.left=(step*100/(route.count-1))+'%';
+      by('range').textContent='当前可见　第 '+(low+1)+' — '+(low+route.visible)+' 级';
+    }else{
+      for(const r of garden)draw(r);
+      drawGardenDetail(eye);
+      gl.enable(gl.BLEND);gl.depthMask(false);draw(beams);gl.depthMask(true);gl.disable(gl.BLEND);
+      by('where').textContent=overhead?'伊甸全景':x>97?'垂花古树':'星泉草地';
+      by('range').textContent=overhead?'中央空地直径约 88 米':'距树心　'+round(hypot(126-x,y-2))+' 米';
+    }
+  }
+  controls();by('loading').hidden=true;
+  let then=performance.now();
+  function frame(now){
+    move(clamp((now-then)*.001,0,.10));then=now;
+    paint(now*.001);requestAnimationFrame(frame);
+  }
+  frame(then);
+}
+boot().catch(e=>{by('loading').textContent='漫游加载失败　'+e.message;console.error(e)});
+</script></body></html>
