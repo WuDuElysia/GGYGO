@@ -163,6 +163,16 @@ def planting_candidates(scene, beach):
         density = 0.52 * rng.random() + 0.48 * patch(x, y)
         yield kind, x, y, ground(x, y), density, j + 1
 
+    # 松林绕开主树和池岸，环带外侧树根降至山脚，不占用战斗区。
+    for j in range(1560):
+        a = r(0, math.tau)
+        radius = r(99, 132)
+        x, y = 62 + radius * math.cos(a), radius * math.sin(a)
+        if (x > 120 and abs(y) < 30) or beach(x, y) < 2.6:
+            continue
+        elevation = ground(x, y) - 0.48 if -55 < x < 181 and abs(y) < 109 else -1.2
+        yield 'Fir', x, y, elevation, 0.36 * patch(x * 0.26, y * 0.26) + 0.64 * rng.random(), 51001 + j
+
 
 def preview_instances(scene, source, positions, rng):
     """Blender 的实例只供预览，UE 使用相同候选点独立生成原生 PCG 实例。"""
@@ -190,12 +200,18 @@ def preview_instances(scene, source, positions, rng):
 
 
 def make_flora(part_class, scene, beach, directory, export):
+    from eden_highland import silver_fir
+
     specimens = {
         'Grass': [('MeadowRush', lambda p, r: tussock(p, r, False))],
         'Reed': [('Cattail', lambda p, r: tussock(p, r, True))],
         'Fern': [('RoyalFern', fern)],
         'Stone': [('RiverPebbles', stone)],
         'Bloom': [('StarBell', lambda p, r: bells(p, r, False)), ('SunCup', lambda p, r: bells(p, r, True))],
+        'Fir': [
+            ('SilverFir', lambda p, r: silver_fir(p, r, True)),
+            ('BlueSpruce', lambda p, r: silver_fir(p, r, False)),
+        ],
     }
     candidates = list(planting_candidates(scene, beach))
     if export:

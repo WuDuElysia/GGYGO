@@ -10,6 +10,7 @@ import unreal as ue
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import eden_surfaces as surfaces
 from eden_blueprints import AS, ROOT, gate_blueprint, need, step_blueprint
 from eden_pcg import FLORA, make_graph, place_ecology
 from eden_route import (
@@ -56,26 +57,37 @@ CHANNEL = {
 }
 CHANNEL.update({key: [tag] for key, tag in FLORA.items()})
 # 无透明度、无变形的密集网格交给 Nanite，玻璃、云、池面和风动小草仍走普通静态网格。
-NANITE = {'Heartwood', 'BlushingCrown', 'Rosettes', 'Spires', 'Banks', 'Apples', 'Meadow'}
+NANITE = {
+    'Heartwood',
+    'BlushingCrown',
+    'Rosettes',
+    'Spires',
+    'Banks',
+    'Apples',
+    'Meadow',
+    'SilverFir',
+    'BlueSpruce',
+}
 GAIN = {
-    'Fire': 4.3,
+    'Conifer': 0.31,
+    'Fire': 5.1,
     'PetalStars': 1.4,
-    'Glass': 0.9,
+    'Glass': 0.77,
     'Trail': 2.1,
     'Mist': 1.0,
-    'Turf': 0.28,
-    'Water': 0.44,
-    'Orchard': 0.75,
+    'Turf': 0.245,
+    'Water': 0.62,
+    'Orchard': 0.54,
     'Radiance': 4.9,
     'Shaft': 1.7,
     'Marble': 0.89,
-    'Iridescence': 2.3,
+    'Iridescence': 1.61,
     'Underglow': 1.52,
     'Cloudbank': 1.0,
-    'Bark': 0.17,
-    'Reeds': 0.21,
-    'Rock': 0.19,
-    'Blossom': 0.43,
+    'Bark': 0.142,
+    'Reeds': 0.145,
+    'Rock': 0.115,
+    'Blossom': 0.24,
 }
 
 
@@ -83,7 +95,7 @@ def save(obj):
     need(AS.save_loaded_asset(obj, True), '保存失败 ' + obj.get_path_name())
 
 
-def import_one(name, mesh):
+def import_one(name, mesh, *, update_mesh=False):
     key = name.removeprefix('SM_')
     if key in FLORA:
         name = 'SM_Eden_' + key
@@ -93,7 +105,8 @@ def import_one(name, mesh):
     if AS.does_asset_exist(path):
         item = AS.load_asset(path)
         need(isinstance(item, kind), path + ' 已被其他类型占用')
-        return item
+        if not (mesh and update_mesh):
+            return item
     f = SOURCE / (name + ('.fbx' if mesh else '.png'))
     need(f.is_file(), str(f))
     task = ue.AssetImportTask()
@@ -101,7 +114,8 @@ def import_one(name, mesh):
         dict(
             automated=True,
             save=False,
-            replace_existing=False,
+            replace_existing=update_mesh,
+            replace_existing_settings=update_mesh,
             destination_path=dest,
             destination_name=name,
             filename=str(f),
@@ -206,7 +220,7 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
     if key in FLORA.values():
         ED.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES, True)
     mat.set_editor_property('two_sided', key != 'Cloudbank')
-    lit = key in ('Rock', 'Reeds', 'Turf', 'Water', 'Blossom', 'Bark', 'Orchard')
+    lit = key in ('Rock', 'Reeds', 'Turf', 'Water', 'Blossom', 'Bark', 'Orchard', 'Conifer')
     if not lit:
         mat.set_editor_property('shading_model', ue.MaterialShadingModel.MSM_UNLIT)
     if key in ('Glass', 'Radiance', 'Underglow', 'Shaft'):
@@ -255,7 +269,7 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
         code = """float2 st=floor(SphereUV*float2(880,440));
 float seed=frac(sin(dot(st,float2(32.3,80.1)))*1986.63);
 float pulse=.5+.5*sin(Seconds*(1.4+seed*1.8)+seed*35.);
-float3 stellar=StarField*(1.35+4.0*pulse*pulse);
+float3 stellar=StarField*(1.44+4.25*pulse*pulse);
 float3 dawn=lerp(float3(1.,.4,.34),float3(.006,.061,.26),smoothstep(-.08,.76,-Look.z));
 float3 deep=lerp(float3(.003,.009,.045),float3(.0005,.001,.003),smoothstep(0.,.8,-Look.z));
 float s=saturate(Route/99.);
@@ -263,10 +277,15 @@ float space=saturate((s-.5)/.45);
 float3 later=lerp(float3(1.,.52,.395),float3(.012,.013,.039),smoothstep(-.1,.77,-Look.z));
 dawn=lerp(dawn,later,saturate((s-.2)/.25));
 float3 ascent=lerp(dawn,deep,space)+stellar*pow(space,2.7);
+float sunDisc=saturate(dot(-Look,normalize(float3(.974,.28,.266))));
+ascent+=float3(1.,.66,.39)*(1.-space)*(.63*pow(sunDisc,14.)+1.2*pow(sunDisc,145.)+4.2*pow(sunDisc,2900.));
 float angle=-Look.y*.7+Look.z*.44+.02*sin(Look.x*12.+Seconds*.12);
 float beam=.48+.18*sin(49.*angle+Seconds*.51)+.1*sin(140.*angle-Seconds*.4);
 ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z-.23*Look.x);
-return lerp(EdenSky*1.12+stellar,ascent,smoothstep(7700.,8500.,Eye.z));"""
+float3 axis=normalize(float3(.89,-.40,.085));
+float alignment=saturate(dot(-Look,axis));
+float3 halo=float3(.38,.68,1.)*(.21*pow(alignment,33.)+.63*pow(alignment,470.));
+return lerp(EdenSky*float3(.98,1.,1.13)+stellar+halo,ascent,smoothstep(7700.,8500.,Eye.z));"""
     else:
         terms = {
             'C0': (expr(ue.MaterialExpressionTextureCoordinate, -840, 0, coordinate_index=1), ''),
@@ -281,6 +300,7 @@ return lerp(EdenSky*1.12+stellar,ascent,smoothstep(7700.,8500.,Eye.z));"""
             'Fire',
             'PetalStars',
             'Cloudbank',
+            'Mist',
             'Orchard',
             'Iridescence',
             'Marble',
@@ -349,19 +369,31 @@ col=lerp(col,float3(.048,.101,.039)*(.53+noiseSum),.76*moss);
             terms['ViewToEye'] = (expr(ue.MaterialExpressionCameraVectorWS, -840, 875), '')
             terms['ReflectedSky'] = (expr(ue.MaterialExpressionTextureObject, -840, 1160, texture=sky), '')
             terms['ReflectedStars'] = (expr(ue.MaterialExpressionTextureObject, -840, 1450, texture=stars), '')
-            code += '''float v=sin(p.y*10+sin(p.x*3+Seconds)+Seconds*1.1)+sin(p.x*5+p.y*22-Seconds*1.42);
-float3 ray=normalize(ViewToEye*float3(-1.,-1.,2.85));
-float2 uv=float2(.5+atan2(ray.y,ray.x)/6.283185,.5-asin(clamp(ray.z,-1.,1.))/3.1415927);
-uv.y+=.004*v;
-col=lerp(col,Texture2DSample(ReflectedSky,ReflectedSkySampler,uv).rgb,.69);
-col+=Texture2DSample(ReflectedStars,ReflectedStarsSampler,uv).rgb*1.65;
-col+=pow(saturate(v*.5),14.)*float3(.1,.57,.65);'''
+            ripple_inputs = []
+            for label in ('Pos', 'Clock'):
+                slot = ue.CustomInput()
+                slot.set_editor_property('input_name', label)
+                ripple_inputs.append(slot)
+            ripples = expr(
+                ue.MaterialExpressionCustom,
+                -640,
+                1570,
+                inputs=ripple_inputs,
+                code=surfaces.WAVE_NORMAL,
+                output_type=ue.CustomMaterialOutputType.CMOT_FLOAT3,
+                description='细波法线与倒影偏移',
+            )
+            link(terms['CoordWS'][0], ripples, 'Pos')
+            link(terms['Seconds'][0], ripples, 'Clock')
+            apply(ripples, MP.MP_NORMAL)
+            terms['Ripples'] = (ripples, '')
+            code += surfaces.WATER
+        elif key == 'Mist':
+            code += surfaces.RIDGE
         elif key == 'Bark':
-            code += '''float2 z=p.xy+float2(sin(.7*p.z+p.x*.7),sin(.58*p.z+p.y*.8))*.107;
-float broad=sin(z.x*6.+sin(z.y*8.)+.54*p.z)+sin(z.y*7.5-.5*p.z);
-float fine=abs(sin(z.y*45.+22.*z.x+2.*broad+sin(p.z*3.)));
-col*=.49+.16*broad+.23*smoothstep(.08,.34,fine);'''
+            code += surfaces.BARK
         elif key == 'Cloudbank':
+            terms['CloudNormal'] = (expr(ue.MaterialExpressionPixelNormalWS, -860, 1090), '')
             terms['Route'] = (
                 expr(
                     ue.MaterialExpressionCollectionParameter,
@@ -372,12 +404,12 @@ col*=.49+.16*broad+.23*smoothstep(.08,.34,fine);'''
                 ),
                 '',
             )
-            code += 'col=lerp(col,float3(.003,.006,.016),.98*smoothstep(49.5,74.25,Route));'
+            code += surfaces.CLOUDS
         elif key == 'Orchard':
             code += 'col*=1.+.28*cos(Seconds*.8+p.x*.43+float3(0.,2.094,4.188));'
         elif key in ('Glass', 'Iridescence', 'Marble'):
             code += 'float3 prism=.82+.17*cos(p.x*.44+Seconds*.32+float3(.0,2.094,4.188));'
-            code += 'col=prism;' if key == 'Iridescence' else 'col*=prism;'
+            code += 'col=prism*(.22+col*.91);' if key == 'Iridescence' else 'col*=prism;'
         elif key == 'Radiance':
             terms['Route'] = (
                 expr(
@@ -415,9 +447,16 @@ col*=.49+.16*broad+.23*smoothstep(.08,.34,fine);'''
         link(src, shader, k, pin)
     if lit:
         apply(shader, MP.MP_BASE_COLOR)
-        apply(constant(0.13 if key == 'Water' else 0.81, 310), MP.MP_ROUGHNESS)
+        apply(
+            constant(
+                {'Water': 0.18, 'Orchard': 0.32, 'Blossom': 0.59, 'Bark': 0.72, 'Reeds': 0.66}.get(key, 0.81), 310
+            ),
+            MP.MP_ROUGHNESS,
+        )
+        if key == 'Turf':
+            apply(constant(0.095, 510), MP.MP_SPECULAR)
         if key == 'Water':
-            apply(constant(0.59, 510), MP.MP_METALLIC)
+            apply(constant(0.05, 510), MP.MP_METALLIC)
     # 升降只影响边缘显示网格。脚下六阶保持原位，碰撞不随材质变化。
     if key in ('Glass', 'Iridescence', 'Marble', 'Underglow'):
         center = expr(ue.MaterialExpressionActorPositionWS, -1110, -450)
@@ -609,47 +648,6 @@ class Garden:
             math.degrees(pitch),
         )
 
-    def light(self):
-        sun = self.spawn(ue.DirectionalLight, '月光', (0, 0, 9000), 'Light', (-43, 39, 0))
-        c = sun.get_component_by_class(ue.DirectionalLightComponent)
-        c.set_mobility(ue.ComponentMobility.MOVABLE)
-        c.set_intensity(1.75)
-        c.set_light_color(ue.LinearColor(0.56, 0.76, 1))
-        ambient = self.spawn(ue.SkyLight, '星夜环境光', (0, 0, 2300), 'Light')
-        fill = ambient.light_component
-        fill.set_mobility(ue.ComponentMobility.MOVABLE)
-        fill.set_editor_property('source_type', ue.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP)
-        fill.set_cubemap(need(ue.load_asset('/Engine/MapTemplates/Sky/DaylightAmbientCubemap'), '漫反射环境'))
-        fill.set_editor_property('lower_hemisphere_is_black', False)
-        fill.set_light_color(ue.LinearColor(0.5, 0.72, 1))
-        fill.set_intensity(0.39)
-        for label, xyz, radius, power, col in [
-            ('心木', (11400, -500, 1500), 3920, 560, (1, 0.56, 0.32)),
-            ('花穗', (9600, 2200, 2800), 5300, 820, (1, 0.74, 0.35)),
-            ('池光', (4000, -5600, 600), 3300, 340, (0.1, 0.78, 1)),
-            ('晨露', (620, -530, 330), 1200, 55, (0.31, 0.73, 1)),
-        ]:
-            o = self.spawn(ue.PointLight, label, xyz, 'Light')
-            lamp = o.light_component
-            lamp.set_mobility(ue.ComponentMobility.MOVABLE)
-            lamp.set_light_color(ue.LinearColor(*col))
-            lamp.set_intensity(power)
-            lamp.set_attenuation_radius(radius)
-            lamp.set_cast_shadows(False)
-        pp = self.spawn(ue.PostProcessVolume, '夜景曝光与柔光', (0, 0, 0), 'Light')
-        pp.set_editor_property('unbound', True)
-        settings = pp.get_editor_property('settings')
-        for field, value in [
-            ('auto_exposure_min_brightness', 0.0),
-            ('auto_exposure_max_brightness', 0.0),
-            ('auto_exposure_bias', 0.05),
-            ('bloom_intensity', 0.58),
-            ('vignette_intensity', 0.29),
-        ]:
-            settings.set_editor_property('override_' + field, True)
-            settings.set_editor_property(field, value)
-        pp.set_editor_property('settings', settings)
-
     def layout(self, steps, exit_gate):
         for k, name, group in [
             ('Sky', '极光与星幕', 'Sky'),
@@ -694,7 +692,9 @@ class Garden:
         self.boundary('树干碰撞', (12600, 200, 780), (1150, 1090, 1740))
         self.boundary('山谷后缘', (-5280, 0, 300), (50, 21400, 1300))
         self.boundary('山谷尽头', (17640, 0, 300), (50, 21400, 1300))
-        self.light()
+        from eden_lighting import illuminate
+
+        illuminate(self)
 
 
 def build():

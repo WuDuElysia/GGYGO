@@ -47,7 +47,8 @@ def inspect_ecology(world):
         ue.log_error('PCG 层不完整 ' + str(instances))
     mesh_names = []
     for key in sorted(NANITE):
-        mesh = ue.load_asset('/Game/Map/Eden/Meshes/SM_' + key)
+        prefix = 'Flora/SM_Eden_' if key in FLORA else 'SM_'
+        mesh = ue.load_asset('/Game/Map/Eden/Meshes/' + prefix + key)
         assert mesh and mesh.get_editor_property('nanite_settings').get_editor_property('enabled'), key
         mesh_names.append(key)
     ue.log('EDEN_NANITE ' + str(mesh_names))

@@ -14,9 +14,10 @@ LAYERS = {
     'Fern': ('林下蕨类', 0.32, 0.67, 1.19, 10500, {'RoyalFern': 1}),
     'Stone': ('浅滩石群', 0.32, 0.54, 1.46, 10800, {'RiverPebbles': 1}),
     'Bloom': ('星花与金盏', 0.32, 0.69, 1.17, 8400, {'StarBell': 1, 'SunCup': 1}),
+    'Fir': ('山麓冷杉与云杉', 0.32, 0.57, 1.42, 36000, {'SilverFir': 4, 'BlueSpruce': 5}),
 }
 FLORA = {
-    name: 'Rock' if key == 'Stone' else 'Reeds'
+    name: {'Stone': 'Rock', 'Fir': 'Conifer'}.get(key, 'Reeds')
     for key, (_, _, _, _, _, meshes) in LAYERS.items()
     for name in meshes
 }
@@ -62,10 +63,17 @@ def make_graph(source, meshes):
         graph = AS.load_asset(GRAPH)
         need(isinstance(graph, ue.PCGGraph) and len(graph.nodes) == 4 * len(LAYERS), '现有 PCG 图不匹配')
         return graph
-    data = read_candidates(source)
     tools = ue.AssetToolsHelpers.get_asset_tools()
     graph = need(tools.create_asset('PCG_Eden_Garden', ROOT + '/PCG', ue.PCGGraph, ue.PCGGraphFactory()), GRAPH)
+    return add_layers(graph, source, meshes, set(LAYERS))
+
+
+def add_layers(graph, source, meshes, include):
+    """只制作指定层，既有图中的其余节点和参数保持原位。"""
+    data = read_candidates(source)
     for index, (key, (title, cutoff, small, large, distance, options)) in enumerate(LAYERS.items()):
+        if key not in include:
+            continue
         y = (index - 2) * 360
         points, creation = make_node(graph, ue.PCGCreatePointsSettings, title + ' · 地表候选点', 0, y)
         creation.set_editor_property('coordinate_space', ue.PCGCoordinateSpace.WORLD)
@@ -98,8 +106,8 @@ def make_graph(source, meshes):
 
 
 def place_ecology(garden, graph):
-    volume = garden.spawn(ue.PCGVolume, '庭院生态 · 五层植被与岸石', (6200, 0, 120), 'PCG')
-    volume.set_actor_scale3d(ue.Vector(116, 108, 8))
+    volume = garden.spawn(ue.PCGVolume, '庭院生态 · 六层植被与岸石', (6200, 0, 120), 'PCG')
+    volume.set_actor_scale3d(ue.Vector(136, 136, 21))
     component = need(volume.get_component_by_class(ue.PCGComponent), 'PCG 组件')
     component.set_editor_property('generation_trigger', ue.PCGComponentGenerationTrigger.GENERATE_ON_LOAD)
     component.set_graph(graph)

@@ -141,6 +141,7 @@ def walk():
         'Bloom': ['StarBell', 'SunCup'],
         'Stone': ['RiverPebbles'],
         'Reed': ['Cattail'],
+        'Fir': ['SilverFir', 'BlueSpruce'],
     }
     flora = {'Eden_' + mesh: [] for names in variants.values() for mesh in names}
     assert len({r[0] for r in ranges}) == 20 + len(flora)

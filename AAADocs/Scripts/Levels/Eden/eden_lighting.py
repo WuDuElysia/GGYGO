@@ -1,0 +1,102 @@
+"""星庭的月光、雾层及局部照明。仅在编辑器中创建和配置本关灯具。"""
+
+import unreal as ue
+from eden_blueprints import need
+
+# 位置和光源半径使用厘米。点光保留局部衰减，避免整片草场正面补光。
+POOLS = [
+    ('心木', (11730, -310, 820), 2280, 550, (1, 0.49, 0.20), 96),
+    ('花穗', (10010, 840, 2140), 3420, 550, (1, 0.72, 0.39), 180),
+    ('根际冷光', (12400, 1480, 490), 2140, 280, (0.18, 0.65, 1), 115),
+    ('池光', (4000, -5600, 600), 2450, 340, (0.10, 0.72, 1), 104),
+    ('水岸微光', (7040, 4880, 302), 1280, 23, (0.28, 0.88, 1), 52),
+    ('莲池余晖', (5100, 5440, 380), 1610, 69, (1, 0.60, 0.32), 75),
+    ('晨露', (570, -560, 435), 1420, 63, (0.31, 0.73, 1), 82),
+    ('花丛琥珀光', (1170, 510, 350), 1490, 54, (1, 0.54, 0.20), 52),
+    ('星阶下沿', (-19950, -360, 9300), 1300, 106, (1, 0.57, 0.38), 96),
+    ('星阶折光', (-17425, 408, 10420), 1700, 284, (0.38, 0.71, 1), 135),
+    ('星门余光', (-14040, -205, 11625), 1520, 520, (1, 0.81, 0.52), 110),
+]
+
+
+def illuminate(garden, current=None):
+    """新建和修订共用灯位。已有灯具只在明确提供的本关对象表里按标签匹配。"""
+
+    def fixture(cls, label, where, angles=(0, 0, 0)):
+        if current and label in current:
+            actor = current[label]
+            need(isinstance(actor, cls), '灯具类型不符 ' + label)
+            actor.modify()
+            actor.set_actor_location_and_rotation(
+                ue.Vector(*where), ue.Rotator(pitch=angles[0], yaw=angles[1], roll=angles[2]), False, True
+            )
+        else:
+            actor = garden.spawn(cls, label, where, 'Light', angles)
+        return actor
+
+    moon = fixture(ue.DirectionalLight, '月光', (0, 0, 9000), (-37, 121, 0))
+    key = moon.get_component_by_class(ue.DirectionalLightComponent)
+    key.set_mobility(ue.ComponentMobility.MOVABLE)
+    key.set_intensity(2.57)
+    key.set_light_color(ue.LinearColor(0.56, 0.75, 1))
+    key.set_editor_property('light_source_angle', 2.6)
+    key.set_cast_shadows(True)
+    ambient = fixture(ue.SkyLight, '星夜环境光', (0, 0, 2300))
+    fill = ambient.light_component
+    fill.set_mobility(ue.ComponentMobility.MOVABLE)
+    fill.set_editor_property('source_type', ue.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP)
+    fill.set_cubemap(need(ue.load_asset('/Engine/MapTemplates/Sky/DaylightAmbientCubemap'), '漫反射环境'))
+    fill.set_editor_property('lower_hemisphere_is_black', False)
+    fill.set_light_color(ue.LinearColor(0.34, 0.52, 1))
+    fill.set_intensity(0.46)
+    for label, xyz, radius, power, col, source_radius in POOLS:
+        light = fixture(ue.PointLight, label, xyz).light_component
+        light.set_mobility(ue.ComponentMobility.MOVABLE)
+        light.set_light_color(ue.LinearColor(*col))
+        light.set_intensity(power)
+        light.set_attenuation_radius(radius)
+        light.set_editor_property('source_radius', source_radius)
+        light.set_cast_shadows(False)
+    # 带阴影的斜侧光穿过枝杈，定向月光只承担大范围明暗关系。
+    for label, xyz, angle, power, reach, color in [
+        ('树冠轮廓', (13900, -1780, 3870), (-32, 142, 0), 2920, 5740, (0.44, 0.83, 1)),
+        ('穿枝暖光', (10450, 1640, 3300), (-52, -141, 0), 1540, 5080, (1, 0.65, 0.33)),
+    ]:
+        cone = fixture(ue.SpotLight, label, xyz, angle).get_component_by_class(ue.SpotLightComponent)
+        cone.set_mobility(ue.ComponentMobility.MOVABLE)
+        cone.set_editor_properties(dict(outer_cone_angle=40.0, inner_cone_angle=13.0, source_radius=83.0))
+        cone.set_intensity(power)
+        cone.set_attenuation_radius(reach)
+        cone.set_light_color(ue.LinearColor(*color))
+        cone.set_cast_shadows(True)
+        cone.set_volumetric_scattering_intensity(1.6)
+
+    haze = fixture(ue.ExponentialHeightFog, '山谷薄雾', (6200, 0, 145))
+    mist = haze.get_component_by_class(ue.ExponentialHeightFogComponent)
+    mist.set_fog_density(0.016)
+    mist.set_fog_height_falloff(0.52)
+    mist.set_fog_inscattering_color(ue.LinearColor(0.088, 0.165, 0.31))
+    mist.set_fog_max_opacity(0.39)
+    mist.set_start_distance(720)
+    mist.set_directional_inscattering_exponent(14.0)
+    mist.set_directional_inscattering_color(ue.LinearColor(0.25, 0.28, 0.38))
+    mist.set_volumetric_fog(True)
+    mist.set_volumetric_fog_distance(12800.0)
+    mist.set_volumetric_fog_scattering_distribution(0.41)
+    mist.set_volumetric_fog_extinction_scale(0.82)
+
+    pp = fixture(ue.PostProcessVolume, '夜景曝光与柔光', (0, 0, 0))
+    pp.set_editor_property('unbound', True)
+    settings = pp.get_editor_property('settings')
+    for field, value in [
+        ('auto_exposure_min_brightness', 0.0),
+        ('auto_exposure_max_brightness', 0.0),
+        ('auto_exposure_bias', 0.03),
+        ('bloom_intensity', 0.76),
+        ('vignette_intensity', 0.31),
+        ('ambient_occlusion_intensity', 0.73),
+        ('ambient_occlusion_radius', 110.0),
+    ]:
+        settings.set_editor_property('override_' + field, True)
+        settings.set_editor_property(field, value)
+    pp.set_editor_property('settings', settings)

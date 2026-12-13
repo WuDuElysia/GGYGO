@@ -28,6 +28,8 @@ from eden_route import (
 
 ROOT = Path(__file__).resolve().parents[4] / 'Saved/Codex/Eden'
 OUT = ROOT / 'FBX'
+from eden_highland import prism_engraving, ridges, short_meadow, waterlily
+
 random.seed(148)
 R = random.uniform
 U = random.random
@@ -616,6 +618,7 @@ for j, (down, opacity) in enumerate([(0.024, 0.39), (0.17, 0.16), (0.5, 0.045), 
         k = step.pt((-0.285, (i - 4) * 0.59, -down), (opacity * (0.72 if i in (0, 8) else 1.0), 0, 0))
         if i * j:
             step.face(k - 10, k - 9, k, k - 1, slot=2)
+prism_engraving(step)
 stair = step.finish()
 pillar = Part('SM_Pillar', 'Marble+Iridescence')
 # 立柱与踏面分离，只承担边缘升降演出，不产生额外碰撞。
@@ -690,18 +693,18 @@ gate.finish()
 
 # 云海随阶梯向远处延展。云脊的明暗使用朝上照射与噪声的同一空间采样。
 clouds = Part('SM_CloudSea', 'Cloudbank')
-for j in range(211):
-    for i in range(281):
-        x = (i - 140) * 1.32
-        y = (j - 105) * 1.32
+for j in range(421):
+    for i in range(561):
+        x = (i - 280) * 0.66
+        y = (j - 210) * 0.66
         u = fbm(x * 0.055, y * 0.055, 5)
         v = fbm(x * 0.15 - 45, y * 0.15 + 55, 3)
-        z = -6 + 4.6 * u + v + min(7, abs(y) * 0.17)
+        z = -6.8 + 5.5 * u + v * 1.65 + 0.45 * fbm(0.59 * x, 0.59 * y, 3) + min(8, abs(y) * 0.19)
         tintCloud = blend((0.026, 0.068, 0.245), (0.48, 0.74, 0.99), smooth(0.55 + 0.94 * u + 0.32 * v))
         c = blend(tintCloud, (0.99, 0.52, 0.44), smooth(0.7 + v) * 0.66)
         h = clouds.pt((x, y, z), c)
         if i * j:
-            clouds.face(h - 282, h - 281, h, h - 1)
+            clouds.face(h - 562, h - 561, h, h - 1)
 cloud_cover = clouds.finish(True)
 # 低空折光星屑，保留踏面的可读轮廓。
 glints = Part('SM_DawnDust', 'Trail')
@@ -733,7 +736,7 @@ wood = (0.174, 0.079, 0.035)
 def bark_branch(pts, width, factor):
     # 平行运输局部截面。沟槽与主枝一起转向，保留宽阔的树瘤和细的次级裂隙。
     root = width[0]
-    sides, subdivision = (160, 7) if root > 4 else ((56, 3) if root > 1 else (24, 2))
+    sides, subdivision = (256, 11) if root > 4 else ((96, 5) if root > 1 else (36, 3))
     paths = []
 
     def smooth_point(seq, i, u):
@@ -765,7 +768,8 @@ def bark_branch(pts, width, factor):
                 + 0.102 * sin(5 * phase + seed)
                 + 0.042 * cos(8 * a - k * 0.54)
                 - 0.056 * groove
-                - 0.021 * crease
+                - 0.033 * crease
+                + 0.0075 * sin(47 * phase + 1.8 * sin(2.1 * k + 3 * a))
             )
             axis_r = (u * cos(a) + v * sin(a)) * r * channel
             light = (
@@ -1114,13 +1118,12 @@ for p in ponds:
     for j in range(78):
         x, y = poolpoint(p, TAU * U(), R(-3, -0.85))
         q = V((x, y, -0.14))
-        bush.ell(q, (0.26, 0.22, 0.016), (0.068, 0.27, 0.11), 8, 2)
+        # 保持本批已落盘的岸石、草丛和花田分布。
+        for _ in range(25):
+            U()
+        waterlily(bush, wild if j % 3 == 0 else None, q, int(x * 173 + y * 31))
         if j % 3:
             continue
-        for i in range(9):
-            wild.leaf(
-                q, radial(i * TAU / 9, 0.12, 0.125), radial(i * TAU / 9 + 1.57, 0.043), (0.95, 0.42, 0.71), 0.012
-            )
         bulbs.ell(q + Z * 0.11, (0.042, 0.042, 0.047), (0.97, 0.62, 0.19), 5, 2)
 for i in range(500):
     a = R(0, TAU)
@@ -1227,6 +1230,7 @@ for i in range(117):
                 bush.leaf(p, d, radial(a + side * 1.16 + pi / 2, length * 0.215), c, 0.014)
         bush.tube(stem, [size * (0.009 - 0.00068 * k) for k in range(12)], (0.077, 0.25, 0.033), 4)
 random.setstate(state)
+short_meadow(grass)
 for p in (rock, bush, grass, wild, bulbs):
     p.finish(p == rock)
 from eden_shore import weather_rocks
@@ -1235,71 +1239,8 @@ weather_rocks(scene.objects['SM_Banks'].data, shore_count, shore_stride)
 
 # 山脊以不同海拔和着色形成空气透视，溪谷外缘用针叶林收边。
 forest = Part('SM_Spires', 'Mist')
-# 连续山脊保留河谷开口。山麓、小支脊和峰顶分别使用不同的噪声尺度。
-for layer in range(3):
-    n = 1224
-    last = []
-    for j in range(13):
-        t = j / 12
-        ring = []
-        for i in range(n):
-            a = i * TAU / n
-            x = cos(a)
-            y = sin(a)
-            spine = fbm(x * 5.3 + layer * 3, y * 5.3, 5)
-            lines = fbm(x * 21 + layer * 18 + t * 0.41, y * 21 + t * 0.53, 3)
-            valley = 0.53 + 0.47 * smooth((abs(y) - 0.19) / 0.58)
-            high = (14 + layer * 12 + 7 * cos(3 * a + layer) + spine * 14 + lines * 4) * valley
-            r = 118 + layer * 28 + t * 36 + 6 * spine + lines * 9
-            p = V((62, 0, -5.5)) + radial(a, r, max(8, high) * t**1.17 + R(-0.43, 0.43) * t)
-            col = blend((0.008, 0.023, 0.052), (0.05, 0.113, 0.19), layer * 0.42)
-            c = tint(col, (1.2 - t * 0.29 + lines * 0.31 + R(-0.07, 0.07)))
-            c = blend(c, (0.173, 0.27, 0.34), 0.43 * smooth((p.z - 24 - lines * 8) / 15))
-            ring.append(forest.pt(p, c))
-        if last:
-            for i in range(n):
-                forest.face(last[i - 1], ring[i - 1], ring[i], last[i])
-        last = ring
-
-# 松枝向外伸展、末梢下垂；同一片林内保留错落的树龄和疏密。
-for j in range(2020):
-    a = U() * TAU
-    r = R(102, 131)
-    x = 62 + r * cos(a)
-    y = r * sin(a)
-    if (abs(y) < 27 and x > 100) or beach(x, y) < 2:
-        continue
-    patch = fbm(x * 0.047, y * 0.047)
-    if patch < -0.3 and U() < 0.61:
-        continue
-    pos = V((x, y, height(x, y) - 0.6))
-    sz = R(3.8, 9.6) * (1 + 0.48 * patch)
-    colour = blend((0.009, 0.029, 0.045), (0.033, 0.129, 0.119), U())
-    colour = blend(colour, (0.042, 0.096, 0.157), 0.61 * smooth((r - 104) / 26))
-    lean = radial(R(0, TAU), sz * R(0.02, 0.10), sz)
-    forest.tube([pos, pos + lean * 0.83], [sz * 0.025, sz * 0.009], tint(colour, 0.55), 5)
-    width = R(0.132, 0.214) * sz
-    for k in range(6):
-        t = k / 6
-        origin = pos + lean * (0.102 + t * 0.759)
-        length = width * (1 - 0.83 * t) * R(0.80, 1.14)
-        phase = U() * TAU
-        c = tint(colour, 0.71 + 0.56 * t)
-        peak = forest.pt(origin + lean * (0.34 - t * 0.095), tint(c, 1.4))
-        base = forest.pt(origin + lean * 0.005, tint(c, 0.56))
-        skirt = []
-        for l in range(16):
-            tip = l % 2 == 0
-            q = origin + radial(
-                phase + l * TAU / 16,
-                length * R(0.78, 1.22) * (1 if tip else 0.61),
-                sz * (R(-0.062, 0.015) if tip else R(0.022, 0.074)) * (1 - 0.51 * t),
-            )
-            skirt.append(forest.pt(q, tint(c, R(0.67, 1.12) if tip else 0.78)))
-        for l in range(16):
-            forest.face(peak, skirt[l - 1], skirt[l])
-            forest.face(base, skirt[l], skirt[l - 1])
-forest.finish()
+ridges(forest, fbm)
+forest.finish(True)
 
 
 # 每类网格保留一个本地原点，供 UE 独立编辑和替换。
@@ -1307,6 +1248,16 @@ def export_meshes():
     bpy.ops.object.select_all(action='DESELECT')
     for obj in list(scene.objects):
         if obj.type != 'MESH':
+            continue
+        if '--refine' in sys.argv and obj.name not in {
+            'SM_PrismStep',
+            'SM_Spires',
+            'SM_CloudSea',
+            'SM_Heartwood',
+            'SM_WildGrass',
+            'SM_Rosettes',
+            'SM_Starlilies',
+        }:
             continue
         obj.select_set(True)
         bpy.context.view_layer.objects.active = obj
@@ -1436,5 +1387,5 @@ camera('Tree', (98, -15, 2.1), (126, 0, 10), 91)
 camera('Grove', (71, 5, 2.1), (119, 0, 20), 91)
 camera('Vista', (-17, -29, 27), (84, 0, 18), 87)
 bpy.context.preferences.filepaths.save_version = 0
-bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / 'Eden.blend'), compress=True)
+bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / 'Eden_High.blend'), compress=True)
 print('EDEN_MODEL_READY', flush=True)
