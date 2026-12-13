@@ -71,11 +71,11 @@ NANITE = {
 GAIN = {
     'Conifer': 0.31,
     'Fire': 5.1,
-    'PetalStars': 1.4,
+    'PetalStars': 1.79,
     'Glass': 0.77,
     'Trail': 2.1,
     'Mist': 1.0,
-    'Turf': 0.245,
+    'Turf': 0.203,
     'Water': 0.62,
     'Orchard': 0.54,
     'Radiance': 4.9,
@@ -87,7 +87,7 @@ GAIN = {
     'Bark': 0.142,
     'Reeds': 0.145,
     'Rock': 0.115,
-    'Blossom': 0.24,
+    'Blossom': 0.313,
 }
 
 
@@ -266,7 +266,8 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
                 '',
             ),
         }
-        code = """float2 st=floor(SphereUV*float2(880,440));
+        code = (
+            """float2 st=floor(SphereUV*float2(880,440));
 float seed=frac(sin(dot(st,float2(32.3,80.1)))*1986.63);
 float pulse=.5+.5*sin(Seconds*(1.4+seed*1.8)+seed*35.);
 float3 stellar=StarField*(1.44+4.25*pulse*pulse);
@@ -282,10 +283,9 @@ ascent+=float3(1.,.66,.39)*(1.-space)*(.63*pow(sunDisc,14.)+1.2*pow(sunDisc,145.
 float angle=-Look.y*.7+Look.z*.44+.02*sin(Look.x*12.+Seconds*.12);
 float beam=.48+.18*sin(49.*angle+Seconds*.51)+.1*sin(140.*angle-Seconds*.4);
 ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z-.23*Look.x);
-float3 axis=normalize(float3(.89,-.40,.085));
-float alignment=saturate(dot(-Look,axis));
-float3 halo=float3(.38,.68,1.)*(.21*pow(alignment,33.)+.63*pow(alignment,470.));
-return lerp(EdenSky*float3(.98,1.,1.13)+stellar+halo,ascent,smoothstep(7700.,8500.,Eye.z));"""
+"""
+            + surfaces.MOONLIGHT
+        )
     else:
         terms = {
             'C0': (expr(ue.MaterialExpressionTextureCoordinate, -840, 0, coordinate_index=1), ''),
@@ -294,6 +294,9 @@ return lerp(EdenSky*float3(.98,1.,1.13)+stellar+halo,ascent,smoothstep(7700.,850
         code = 'float3 col=max(0,float3(C0.x,C0.y,C1.x));\n'
         if key in (
             'Turf',
+            'Reeds',
+            'Blossom',
+            'Conifer',
             'Rock',
             'Bark',
             'Water',
@@ -344,6 +347,13 @@ if(coverage>0.001){
   col+=coverage*blade*float3(.100,.165,.049);
 }
 '''
+            code += surfaces.MEADOW
+        elif key in ('Reeds', 'Blossom'):
+            terms['LeafNormal'] = (expr(ue.MaterialExpressionPixelNormalWS, -860, 880), '')
+            terms['LeafView'] = (expr(ue.MaterialExpressionCameraVectorWS, -860, 1070), '')
+            code += surfaces.CANOPY if key == 'Blossom' else surfaces.STEMS
+        elif key == 'Conifer':
+            code += 'col=lerp(col*float3(.56,.73,1.),float3(.064,.113,.189),.36)+float3(.008,.014,.026);'
         elif key == 'Rock':
             code += '''float2 uv=p.xy+float2(.57,-.69)*p.z;
 float2 grid=uv*5.;
@@ -366,6 +376,8 @@ col+=float3(.052,.050,.044)*vein*(1.-smoothstep(.34,1.3,fwidth(stripe)));
 col=lerp(col,float3(.048,.101,.039)*(.53+noiseSum),.76*moss);
 '''
         elif key == 'Water':
+            shore = import_one('T_EdenShore', False)
+            terms['Shore'] = (expr(ue.MaterialExpressionTextureObject, -1090, 1350, texture=shore), '')
             terms['ViewToEye'] = (expr(ue.MaterialExpressionCameraVectorWS, -840, 875), '')
             terms['ReflectedSky'] = (expr(ue.MaterialExpressionTextureObject, -840, 1160, texture=sky), '')
             terms['ReflectedStars'] = (expr(ue.MaterialExpressionTextureObject, -840, 1450, texture=stars), '')
@@ -454,7 +466,7 @@ col=lerp(col,float3(.048,.101,.039)*(.53+noiseSum),.76*moss);
             MP.MP_ROUGHNESS,
         )
         if key == 'Turf':
-            apply(constant(0.095, 510), MP.MP_SPECULAR)
+            apply(constant(0.032, 510), MP.MP_SPECULAR)
         if key == 'Water':
             apply(constant(0.05, 510), MP.MP_METALLIC)
     # 升降只影响边缘显示网格。脚下六阶保持原位，碰撞不随材质变化。

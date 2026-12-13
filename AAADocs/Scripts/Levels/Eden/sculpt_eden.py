@@ -29,6 +29,7 @@ from eden_route import (
 ROOT = Path(__file__).resolve().parents[4] / 'Saved/Codex/Eden'
 OUT = ROOT / 'FBX'
 from eden_highland import prism_engraving, ridges, short_meadow, waterlily
+from eden_reflections import PONDS, bake_ponds
 
 random.seed(148)
 R = random.uniform
@@ -1001,7 +1002,7 @@ for i in range(47):
 shafts.finish()
 
 # 两弯浅池。岸线函数同时控制草皮下陷、草叶密度和临水鹅卵石。
-ponds = [(32, -68, 50, 20), (68, 72, 54, 21), (119, -60, 32, 15)]
+ponds = PONDS
 
 
 def shore(x, y, p):
@@ -1277,6 +1278,7 @@ def export_meshes():
 
 if '--export' in sys.argv:
     export_meshes()
+    bake_ponds(ponds, OUT)
 
 from eden_flora import make_flora
 

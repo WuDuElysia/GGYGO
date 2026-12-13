@@ -5,8 +5,8 @@ from eden_blueprints import need
 
 # 位置和光源半径使用厘米。点光保留局部衰减，避免整片草场正面补光。
 POOLS = [
-    ('心木', (11730, -310, 820), 2280, 550, (1, 0.49, 0.20), 96),
-    ('花穗', (10010, 840, 2140), 3420, 550, (1, 0.72, 0.39), 180),
+    ('心木', (11730, -310, 820), 2580, 877, (1, 0.46, 0.176), 96),
+    ('花穗', (10010, 840, 2140), 3570, 792, (1, 0.73, 0.38), 180),
     ('根际冷光', (12400, 1480, 490), 2140, 280, (0.18, 0.65, 1), 115),
     ('池光', (4000, -5600, 600), 2450, 340, (0.10, 0.72, 1), 104),
     ('水岸微光', (7040, 4880, 302), 1280, 23, (0.28, 0.88, 1), 52),
@@ -34,12 +34,12 @@ def illuminate(garden, current=None):
             actor = garden.spawn(cls, label, where, 'Light', angles)
         return actor
 
-    moon = fixture(ue.DirectionalLight, '月光', (0, 0, 9000), (-37, 121, 0))
+    moon = fixture(ue.DirectionalLight, '月光', (0, 0, 9000), (-20, 153, 0))
     key = moon.get_component_by_class(ue.DirectionalLightComponent)
     key.set_mobility(ue.ComponentMobility.MOVABLE)
-    key.set_intensity(2.57)
-    key.set_light_color(ue.LinearColor(0.56, 0.75, 1))
-    key.set_editor_property('light_source_angle', 2.6)
+    key.set_intensity(4.38)
+    key.set_light_color(ue.LinearColor(0.73, 0.886, 1))
+    key.set_editor_property('light_source_angle', 1.67)
     key.set_cast_shadows(True)
     ambient = fixture(ue.SkyLight, '星夜环境光', (0, 0, 2300))
     fill = ambient.light_component
@@ -47,8 +47,8 @@ def illuminate(garden, current=None):
     fill.set_editor_property('source_type', ue.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP)
     fill.set_cubemap(need(ue.load_asset('/Engine/MapTemplates/Sky/DaylightAmbientCubemap'), '漫反射环境'))
     fill.set_editor_property('lower_hemisphere_is_black', False)
-    fill.set_light_color(ue.LinearColor(0.34, 0.52, 1))
-    fill.set_intensity(0.46)
+    fill.set_light_color(ue.LinearColor(0.49, 0.556, 1))
+    fill.set_intensity(0.57)
     for label, xyz, radius, power, col, source_radius in POOLS:
         light = fixture(ue.PointLight, label, xyz).light_component
         light.set_mobility(ue.ComponentMobility.MOVABLE)
@@ -59,8 +59,8 @@ def illuminate(garden, current=None):
         light.set_cast_shadows(False)
     # 带阴影的斜侧光穿过枝杈，定向月光只承担大范围明暗关系。
     for label, xyz, angle, power, reach, color in [
-        ('树冠轮廓', (13900, -1780, 3870), (-32, 142, 0), 2920, 5740, (0.44, 0.83, 1)),
-        ('穿枝暖光', (10450, 1640, 3300), (-52, -141, 0), 1540, 5080, (1, 0.65, 0.33)),
+        ('树冠轮廓', (13900, -1780, 3870), (-32, 142, 0), 4650, 5930, (0.45, 0.93, 1)),
+        ('穿枝暖光', (10450, 1640, 3300), (-52, -141, 0), 2450, 5350, (1, 0.73, 0.4)),
     ]:
         cone = fixture(ue.SpotLight, label, xyz, angle).get_component_by_class(ue.SpotLightComponent)
         cone.set_mobility(ue.ComponentMobility.MOVABLE)
@@ -73,16 +73,16 @@ def illuminate(garden, current=None):
 
     haze = fixture(ue.ExponentialHeightFog, '山谷薄雾', (6200, 0, 145))
     mist = haze.get_component_by_class(ue.ExponentialHeightFogComponent)
-    mist.set_fog_density(0.016)
-    mist.set_fog_height_falloff(0.52)
-    mist.set_fog_inscattering_color(ue.LinearColor(0.088, 0.165, 0.31))
-    mist.set_fog_max_opacity(0.39)
+    mist.set_fog_density(0.022)
+    mist.set_fog_height_falloff(0.34)
+    mist.set_fog_inscattering_color(ue.LinearColor(0.182, 0.234, 0.428))
+    mist.set_fog_max_opacity(0.54)
     mist.set_start_distance(720)
     mist.set_directional_inscattering_exponent(14.0)
-    mist.set_directional_inscattering_color(ue.LinearColor(0.25, 0.28, 0.38))
+    mist.set_directional_inscattering_color(ue.LinearColor(0.5, 0.478, 0.429))
     mist.set_volumetric_fog(True)
     mist.set_volumetric_fog_distance(12800.0)
-    mist.set_volumetric_fog_scattering_distribution(0.41)
+    mist.set_volumetric_fog_scattering_distribution(0.57)
     mist.set_volumetric_fog_extinction_scale(0.82)
 
     pp = fixture(ue.PostProcessVolume, '夜景曝光与柔光', (0, 0, 0))
@@ -91,11 +91,14 @@ def illuminate(garden, current=None):
     for field, value in [
         ('auto_exposure_min_brightness', 0.0),
         ('auto_exposure_max_brightness', 0.0),
-        ('auto_exposure_bias', 0.03),
-        ('bloom_intensity', 0.76),
-        ('vignette_intensity', 0.31),
-        ('ambient_occlusion_intensity', 0.73),
-        ('ambient_occlusion_radius', 110.0),
+        ('auto_exposure_bias', 0.04),
+        ('color_gain_shadows', ue.Vector4(0.927, 0.963, 1.086, 1.0)),
+        ('color_gain_highlights', ue.Vector4(1.083, 1.03, 0.931, 1.0)),
+        ('color_contrast', ue.Vector4(1.0, 1.0, 1.0, 1.047)),
+        ('bloom_intensity', 0.857),
+        ('vignette_intensity', 0.245),
+        ('ambient_occlusion_intensity', 0.95),
+        ('ambient_occlusion_radius', 86.0),
     ]:
         settings.set_editor_property('override_' + field, True)
         settings.set_editor_property(field, value)
