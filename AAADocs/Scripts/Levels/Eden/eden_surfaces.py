@@ -117,7 +117,10 @@ float radius2=dot(moonDelta,moonDelta);
 float alignment=saturate(1.-.5*radius2);
 float elevation=saturate(-Look.z);
 float3 halo=float3(.66,.79,1.)*(.36*pow(alignment,28.)+.98*pow(alignment,476.));
-float3 sky=EdenSky*float3(.97,.91,1.11)+stellar;
+// 月光、近地雾与极光压低局部星光的对比度，不让星点穿透发亮的月面。
+float moonClear=smoothstep(.0025,.205,radius2);
+float visibility=smoothstep(.015,.32,elevation)*moonClear/(1.+8.*EdenSky.g+1.7*EdenSky.b);
+float3 sky=EdenSky*float3(.97,.91,1.11)+stellar*visibility;
 float low=1.-smoothstep(.0,.398,elevation);
 float3 mist=lerp(float3(.196,.183,.42),float3(.35,.314,.445),pow(alignment,9.));
 sky+=low*low*mist;
@@ -175,52 +178,73 @@ col+=float3(.78,.93,.416)*contour*tip*(.29+.51*dapple);
 """
 )
 
-# 星位固定在天球上，每颗星的核、光晕和衍射芒使用同一相位。星云暗带穿过密集星区。
+# 亮星独立闪烁，稠密的暗星由星图采样。银河和尘带与星图共用天球坐标，旋转镜头时星位不变。
 STELLAR = """
 float2 dome=(SphereUV-.5)*float2(6.2831853,-3.1415927);
-float2 pointSize=fwidth(dome);
-float lane=dome.y-.402+.191*sin(dome.x*2.+.46)+.039*sin(dome.x*7.-1.2);
-float cloud=.51+.21*sin(dome.x*24.+lane*16.+.9*sin(lane*95.))+.19*cos(lane*56.-dome.x*17.);
-float brightBand=exp2(-lane*lane*72.)*(.38+.83*cloud);
-float dust=exp2(-pow(abs(lane+.036*sin(32.*dome.x+1.7*cloud)),2.)*1260.);
-float3 stellar=lerp(float3(.037,.043,.168),float3(.136,.077,.219),cloud)*brightBand*(1.-.74*dust);
-float starPulse=.58+.42*sin(Seconds*2.26+57.*dome.x+211.*dome.y);
-stellar+=StarField*(.81+brightBand*2.7+starPulse*starPulse*1.93);
-float falloff=smoothstep(.007,.18,dome.y)*(1.-smoothstep(1.16,1.56,dome.y));
-[unroll] for (int layer=0;layer<2;++layer) {
-    float grid=layer==0 ? 46. : 132.;
-    float2 tile=SphereUV*float2(grid,grid*.5);
-    float3 rand3=frac(floor(tile).xyx*float3(.1031,.11369,.13787));
-    rand3+=dot(rand3,rand3.yzx+19.19);
-    float3 star=frac((rand3.xxy+rand3.yzz)*rand3.zyx);
-    float jitter=layer==0?.219:.278;
-    float2 offset=(frac(tile)-.5+(star.xy*2.-1.)*jitter)*(6.2831853/grid);
-    offset.x*=max(.61,cos(dome.y));
-    float r2=dot(offset,offset);
-    float temperature=frac(star.z*71.9);
-    float phase=Seconds*(1.1+2.64*star.y)+star.x*32.1;
-    float flicker=.5+.5*sin(phase+.76*sin(phase*.71+star.z*14.));
-    float flare=pow(flicker,6.);
-    float3 tint=lerp(float3(.28,.56,1.),float3(.73,.91,1.),saturate(temperature*1.94));
-    tint=lerp(tint,float3(1.,.732,.367),smoothstep(.64,.986,temperature));
-    float power=layer==0?smoothstep(.12,.89,star.z):(.17+brightBand*.7)*star.z;
-    float px=clamp(max(pointSize.x,pointSize.y),.0004,.005);
-    float size=layer==0?.00131+.00103*star.z:.00071;
-    float width2=size*size+.24*px*px;
-    float core=exp2(-r2/width2)*(size*size/width2);
-    float glow=exp2(-r2/(size*size*19.));
-    float brilliance=core*(2.42+6.6*flicker+19.*flare)+glow*(.11+.39*flicker+.78*flare);
-    if (layer==0){
-        float2 rays=abs(offset);
-        float extent=.0049+.013*flare+.0022*flicker;
-        float tip=.00081+.00042*flicker;
-        float spine=exp2(-rays.x/tip-rays.y/extent)+exp2(-rays.y/tip-rays.x/(extent*.72));
-        float fade=1.-smoothstep(.019,.033,length(offset));
-        brilliance+=spine*(.52+4.82*flare+.46*flicker)*fade;
-        brilliance+=exp2(-r2*3100.)*(.048+.16*flare)*fade;
-    }
-    stellar+=tint*brilliance*power*falloff;
+float parallel=cos(dome.y);
+float3 ray=float3(parallel*cos(dome.x),parallel*sin(dome.x),sin(dome.y));
+
+// 用天球方向投影出银河盘面。随尺度旋转采样，低频决定星团疏密，高频刻画尘埃边缘。
+float3 along=normalize(float3(-.415,.819,-.502));
+float3 across=normalize(float3(-1.12,.045,1.));
+float latitude=dot(ray,across);
+float3 clouds=float3(dot(ray,along),latitude,dot(ray,cross(along,across)))*10.2+float3(15.3,7.2,2.6);
+float cloud=0.;
+float weight=.63;
+[unroll] for (int octave=0;octave<5;++octave) {
+    float2 cell=floor(clouds.xy);
+    float2 q=frac(clouds.xy);
+    q=q*q*(3.-2.*q);
+    float4 h=frac(dot(cell,float2(.1031,.13787))+float4(0.,.1031,.13787,.24097));
+    h*=h+33.33;
+    h=frac(2.*h*h);
+    cloud+=weight*(lerp(lerp(h.x,h.y,q.x),lerp(h.z,h.w,q.x),q.y)-.5);
+    // 让下一层使用不同的投影平面，避免垂直于视线的噪声被拉成长条。
+    clouds=mul(float3x3(.8,-.6,0., .36,.48,.8, -.48,-.64,.6),clouds)*2.19+.73;
+    weight*=.68;
 }
+float band=latitude+.136*cloud;
+float split=latitude-.017+.218*cloud+.019*sin(17.*ray.y);
+float rift=exp2(-split*split*1380.);
+float cluster=exp2(-band*band*57.)*smoothstep(-.38,.42,cloud+.13)*(1.-.81*rift);
+float3 dust=lerp(float3(.019,.033,.075),float3(.097,.084,.126),smoothstep(-.15,.36,cloud));
+float3 stellar=dust*cluster*.91;
+float3 faint=lerp(StarField,dot(StarField,float3(.25,.65,.10)).xxx,.48);
+stellar+=faint*(1.16+1.17*cloud+2.1*cluster);
+
+// 极暗星群只在银河的亮部出现。缩小到像素以下时，光能并入背景。
+float footprint=max(length(ddx(ray)),length(ddy(ray)));
+// 扰动天球上的采样位置，避免等距的行列延伸进视野。经度接缝两侧的方向连续。
+float2 grainUV=SphereUV*float2(576.,288.);
+grainUV+=.27*sin(float2(dot(ray,float3(31.,72.,37.)),dot(ray,float3(-73.,19.,60.))));
+float3 grain=frac(floor(grainUV).xyx*float3(.1271,.11369,.1099));
+grain+=dot(grain,grain.yzx+17.37);
+grain=frac((grain.xxy+grain.yzz)*grain.zyx);
+float2 grainDelta=(frac(grainUV)-.5+(grain.xy-.5)*.82)*float2(parallel,1.)*(6.2831853/576.);
+float speckRadius2=.00039*.00039;
+float grainArea=speckRadius2+.18*footprint*footprint;
+float speck=exp2(-dot(grainDelta,grainDelta)/grainArea)*(speckRadius2/grainArea);
+float grainFlux=lerp(speck*pow(grain.z,9.),.00058,smoothstep(.0028,.007,footprint));
+stellar+=float3(.84,.91,1.)*grainFlux*cluster*2.8;
+
+// 亮星按星等分布，大部分只有微弱星核。按像素覆盖摊开光通量，闪烁不改变轮廓。
+float2 tile=SphereUV*float2(108.,54.);
+float3 seed=frac(floor(tile).xyx*float3(.1031,.11369,.13787));
+seed+=dot(seed,seed.yzx+19.19);
+float3 star=frac((seed.xxy+seed.yzz)*seed.zyx);
+float2 offset=(frac(tile)-.5+(star.xy-.5)*.72)*float2(parallel,1.)*(6.2831853/108.);
+float dist2=dot(offset,offset);
+float flux=pow(star.z,9.);
+float sigma=.00070+.00078*flux;
+float variance=sigma*sigma+.18*footprint*footprint;
+float core=exp2(-dist2/variance)*(sigma*sigma/variance);
+float starHalo=exp2(-dist2/(sigma*sigma*9.))*.028*flux;
+float phase=Seconds*(2.8+3.9*star.y)+star.x*45.7;
+float scintillation=.63*sin(phase+.68*sin(phase*.63))+.37*sin(2.38*phase+star.z*17.);
+float strength=(.11*star.z+7.2*flux)*(1.+(.41+.28*saturate(1.-ray.z))*scintillation);
+float3 tint=lerp(float3(.54,.75,1.),float3(1.,.84,.65),smoothstep(.24,.96,frac(star.z*43.3)));
+float polarFade=smoothstep(.18,.67,parallel);
+stellar+=tint*strength*(core+starHalo)*polarFade;
 """
 
 # 三个通道分别是折叶笔触、稀疏的花瓣与叶脊。纹理采样使用隐式导数，缩小时自然转入低分辨率 mip。
