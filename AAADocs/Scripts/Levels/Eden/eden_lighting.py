@@ -103,3 +103,20 @@ def illuminate(garden, current=None):
         settings.set_editor_property('override_' + field, True)
         settings.set_editor_property(field, value)
     pp.set_editor_property('settings', settings)
+
+
+def light_meadow(garden):
+    """沿树冠向两翼留出冷暖两道透光带，不改星空曝光。"""
+    for label, pos, rotation, tint, power, width in [
+        ('古树下的金光', (10950, -1480, 3720), (-55, 148, 0), (1., .762, .406), 8200., 16.),
+        ('花海的银光', (8020, 430, 3430), (-53, 139, 0), (.67, .92, 1.), 5700., 13.),
+    ]:
+        fixture = garden.spawn(ue.SpotLight, label, pos, 'Lighting', rotation)
+        lamp = need(fixture.get_component_by_class(ue.SpotLightComponent), label)
+        lamp.set_mobility(ue.ComponentMobility.MOVABLE)
+        lamp.set_editor_properties(dict(outer_cone_angle=width, inner_cone_angle=width*.33, source_radius=110.))
+        lamp.set_light_color(ue.LinearColor(*tint))
+        lamp.set_intensity(power)
+        lamp.set_attenuation_radius(6600.)
+        lamp.set_cast_shadows(False)
+        lamp.set_volumetric_scattering_intensity(3.2)

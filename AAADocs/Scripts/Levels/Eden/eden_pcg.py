@@ -15,9 +15,15 @@ LAYERS = {
     'Stone': ('浅滩石群', 0.32, 0.54, 1.46, 10800, {'RiverPebbles': 1}),
     'Bloom': ('星花与金盏', 0.32, 0.69, 1.17, 8400, {'StarBell': 1, 'SunCup': 1}),
     'Fir': ('山麓冷杉与云杉', 0.32, 0.57, 1.42, 36000, {'SilverFir': 4, 'BlueSpruce': 5}),
+    'Sward': ('风拂草甸', 0.32, 0.76, 1.24, 4860, {'Silkgrass': 1}),
+    'Lilies': ('星辉百合', 0.32, 0.81, 1.28, 7100, {'StarLily': 1}),
 }
+INNER_LAYERS = {'Sward', 'Lilies'}
+INNER_MESHES = {name for layer in INNER_LAYERS for name in LAYERS[layer][-1]}
+WIND_MESHES = INNER_MESHES | {'MeadowRush'}
+MATERIALS = {'Stone': 'Rock', 'Fir': 'Conifer', 'Grass': 'Silkgrass', 'Sward': 'Silkgrass', 'Lilies': 'Silkgrass'}
 FLORA = {
-    name: {'Stone': 'Rock', 'Fir': 'Conifer'}.get(key, 'Reeds')
+    name: MATERIALS.get(key, 'Reeds')
     for key, (_, _, _, _, _, meshes) in LAYERS.items()
     for name in meshes
 }
@@ -29,7 +35,8 @@ def read_candidates(source):
     with (source / 'EdenPlanting.csv').open(encoding='utf8', newline='') as f:
         for row in csv.DictReader(f):
             x, y, z, density = (float(row[k]) for k in ('X', 'Y', 'Z', 'Density'))
-            need(math.hypot(x - 6200, y) >= 4599.9, '候选点侵入战斗区')
+            if row['Layer'] not in INNER_LAYERS:
+                need(math.hypot(x - 6200, y) >= 4599.9, '外围候选点侵入战斗区')
             point = ue.PCGPoint()
             point.set_editor_property('transform', ue.Transform(location=[x, y, z]))
             point.set_editor_property('density', density)
@@ -50,6 +57,10 @@ def mesh_option(mesh, weight, distance):
     option = ue.PCGMeshSelectorWeightedEntry()
     descriptor = option.get_editor_property('descriptor')
     descriptor.set_editor_property('static_mesh', mesh)
+    if mesh.get_name().removeprefix('SM_Eden_') in WIND_MESHES:
+        # 风动小叶以根部渐暗表现遮蔽。地面承担间接光和光追，避免密集弧叶参与光线求交。
+        descriptor.set_editor_properties(dict(
+            cast_shadow=False, visible_in_ray_tracing=False, affect_distance_field_lighting=False))
     descriptor.set_editor_property('instance_end_cull_distance', distance)
     descriptor.set_editor_property('instance_start_cull_distance', int(distance * 0.78))
     descriptor.get_editor_property('body_instance').set_editor_property('collision_profile_name', 'NoCollision')
@@ -106,7 +117,7 @@ def add_layers(graph, source, meshes, include):
 
 
 def place_ecology(garden, graph):
-    volume = garden.spawn(ue.PCGVolume, '庭院生态 · 六层植被与岸石', (6200, 0, 120), 'PCG')
+    volume = garden.spawn(ue.PCGVolume, '庭院生态 · 植被与岸石', (6200, 0, 120), 'PCG')
     volume.set_actor_scale3d(ue.Vector(136, 136, 21))
     component = need(volume.get_component_by_class(ue.PCGComponent), 'PCG 组件')
     component.set_editor_property('generation_trigger', ue.PCGComponentGenerationTrigger.GENERATE_ON_LOAD)
@@ -117,6 +128,8 @@ def place_ecology(garden, graph):
 # 小型 PCG 植物使用按屏占比选择的三档网格。树木保留 Nanite，剔除距离仍由 PCG 各层决定。
 # 各物种记录中、远景切换阈值和相对于近景的目标三角面比例。
 FLORA_LODS = {
+    'Silkgrass': ((0.125, 0.45), (0.047, 0.18)),
+    'StarLily': ((0.087, 0.51), (0.031, 0.22)),
     'MeadowRush': ((0.092, 0.48), (0.034, 0.16)),
     'RoyalFern': ((0.115, 0.42), (0.040, 0.12)),
     'Cattail': ((0.116, 0.44), (0.036, 0.12)),

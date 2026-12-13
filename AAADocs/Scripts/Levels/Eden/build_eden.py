@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import eden_surfaces as surfaces
 import eden_soil as soil
+import eden_breeze as breeze
 from eden_blueprints import AS, ROOT, gate_blueprint, need, step_blueprint
 from eden_pcg import FLORA, FLORA_LODS, make_flora_lods, make_graph, place_ecology
 from eden_route import (
@@ -79,6 +80,7 @@ GAIN = {
     'Trail': 2.1,
     'Mist': 1.0,
     'Moonflower': 0.64,
+    'Silkgrass': 0.33,
     'Water': 0.62,
     'Orchard': 0.54,
     'Radiance': 4.9,
@@ -227,7 +229,7 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
     if key in FLORA.values():
         ED.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES, True)
     mat.set_editor_property('two_sided', key != 'Cloudbank')
-    lit = key in ('Rock', 'Reeds', 'Turf', 'Moonflower', 'Water', 'Blossom', 'Bark', 'Orchard', 'Conifer')
+    lit = key in ('Rock', 'Reeds', 'Turf', 'Moonflower', 'Silkgrass', 'Water', 'Blossom', 'Bark', 'Orchard', 'Conifer')
     if not lit:
         mat.set_editor_property('shading_model', ue.MaterialShadingModel.MSM_UNLIT)
     if key in ('Glass', 'Radiance', 'Underglow', 'Shaft'):
@@ -303,6 +305,7 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
         code = 'float3 col=max(0,float3(C0.x,C0.y,C1.x));\n'
         if key in (
             'Moonflower',
+            'Silkgrass',
             'Reeds',
             'Blossom',
             'Conifer',
@@ -321,7 +324,9 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
             terms['CoordWS'] = (expr(ue.MaterialExpressionWorldPosition, -870, 450), '')
             terms['Seconds'] = (expr(ue.MaterialExpressionTime, -870, 640), '')
             code += 'float3 p=CoordWS*.01;\n'
-        if key == 'Moonflower':
+        if key == 'Silkgrass':
+            code += 'float3 pigment=col;\n' + breeze.COLOUR
+        elif key == 'Moonflower':
             code += surfaces.MOONFLOWER
         elif key in ('Reeds', 'Blossom'):
             terms['LeafNormal'] = (expr(ue.MaterialExpressionPixelNormalWS, -860, 880), '')
@@ -415,7 +420,8 @@ col=lerp(col,float3(.048,.101,.039)*(.53+noiseSum),.76*moss);
             code += 'col=float3(.65,.84,1.);'
         elif key in ('Fire', 'PetalStars'):
             code += 'col*=.92+.18*sin(Seconds*2.2+dot(p,float3(2,1,1)));'
-        code += '\nreturn col;'
+        if key != 'Silkgrass':
+            code += '\nreturn col;'
     shader = expr(ue.MaterialExpressionCustom, -520, 15)
     inp = []
     for keyname in terms:
@@ -442,6 +448,13 @@ col=lerp(col,float3(.048,.101,.039)*(.53+noiseSum),.76*moss);
         )
         if key == 'Water':
             apply(constant(0.05, 510), MP.MP_METALLIC)
+    if key == 'Silkgrass':
+        breeze.bend_grass(expr, link, apply)
+        mat.set_editor_property('max_world_position_offset_displacement', 60.)
+        apply(constant(.08, 645), MP.MP_SPECULAR)
+        mat.set_editor_property('tangent_space_normal', False)
+        up = expr(ue.MaterialExpressionConstant3Vector, -190, 810, constant=ue.LinearColor(.0, .0, 1., 1.))
+        apply(up, MP.MP_NORMAL)
     # 升降只影响边缘显示网格。脚下六阶保持原位，碰撞不随材质变化。
     if key in ('Glass', 'Iridescence', 'Marble', 'Underglow'):
         center = expr(ue.MaterialExpressionActorPositionWS, -1110, -450)
@@ -686,6 +699,13 @@ class Garden:
         illuminate(self)
 
 
+def place_meadow(garden):
+    from eden_lighting import light_meadow
+
+    garden.spawn(breeze.breeze_class(), '星庭风与步迹', (6200, 0, 0), 'PCG')
+    light_meadow(garden)
+
+
 def build():
     verify()
     need(not AS.does_asset_exist(MAP), '已有星庭地图，拒绝覆盖')
@@ -700,6 +720,7 @@ def build():
     garden = Garden(world, meshes)
     garden.layout(stair, gate)
     place_ecology(garden, ecology)
+    place_meadow(garden)
     need(len(ue.GameplayStatics.get_all_actors_of_class(world, stair)) == VISIBLE, '踏板数量与要求不符')
     need(ue.EditorLoadingAndSavingUtils.save_map(world, MAP), '地图保存失败')
     ue.log('EDEN_MAP_OK ' + MAP)

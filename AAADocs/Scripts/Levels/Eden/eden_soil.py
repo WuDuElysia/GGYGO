@@ -60,19 +60,25 @@ float wash = sin(dot(float2(.18,.33),p+flow*2.1)) * cos(dot(float2(.39,-.15),p))
 float4 h = float4(LoamARH.b, ShingleARH.b, PetalsARH.b, SodARH.b);
 h = clamp((h - float4(.38,.48,.545,.365)) * float4(3.1,1.8,3.6,1.87), -.6, .6);
 float wet = saturate(Shore * Moisture);
-float rubble = smoothstep(.29,.72, Zones.r + .38*(h.y-h.x) + .08*wash);
+// 踏石之间保留一线暖色细土。平地上让贴地苔草贯通，池岸依旧露出湿砾。
+float road = (1.-smoothstep(.6,1.86,abs(p.y-1.6*sin(.144*p.x))+.18*wash))*(1.-smoothstep(17.,27.,p.x));
+float glade = (1.-road)*(1.-smoothstep(.06,.92,wet));
+float rubble = smoothstep(.29,.72, Zones.r + .38*(h.y-h.x) + .08*wash) * (1.-.87*glade);
 float debris = smoothstep(.32,.74, Zones.g + .39*(h.z-h.x) - .34*rubble);
 float turf = smoothstep(.28,.71, Zones.b + CoverBias + .42*(h.w-h.x) - .13*rubble);
+turf = lerp(turf, .93 + .035*wash, glade*.94);
 float4 w = float4((1.-rubble)*(1.-debris),rubble*(1.-debris),debris,0.) * (1.-turf);
 w.w = turf;
 
 // 同一组权重驱动各通道。水沿凹处加深，在凸起的砾石顶部保留干燥的粗糙面。
 float damp = saturate(wet*(1.07-.67*dot(h,w)) + .06*rubble);
 float shade = .93+.14*wash+.09*flow.x;
-float3 earth = LoamBC*float3(1.42,1.08,.84);
+float3 earth = LoamBC*float3(1.62,1.43,1.1)+float3(.043,.032,.016)*road;
 float3 gravel = ShingleBC*float3(1.95,1.59,1.36);
 float3 petals = PetalsBC*float3(1.27,1.2,1.35);
-float3 meadow = SodBC*float3(.35,.75,.51);
+float3 meadow = SodBC*float3(.68,1.05,.74);
+meadow = lerp(meadow, float3(.09,.23,.132), .44);
+meadow *= lerp(float3(.65,.93,1.18),float3(1.47,1.16,.76),.5+.5*wash);
 float3 colour = earth*w.x + gravel*w.y + petals*w.z + meadow*w.w;
 colour = lerp(colour, earth, .14*(w.z+w.y));
 // 水线附近的浅色冲积物能透过湿土露出来，保留原扫描的细碎明暗。
@@ -84,12 +90,12 @@ colour = lerp(colour, gravel * float3(.94,1.21,1.29), silt*.64);
 float2 slope = $NORMALS;
 float footprint = max(length(ddx(p)),length(ddy(p)));
 float fade = 1.-smoothstep(.026,.21,footprint);
-SurfaceNormal = normalize(float3(slope*Relief*fade,1.));
+SurfaceNormal = normalize(float3(slope*Relief*fade*(1.-.58*glade),1.));
 float ao = dot(float4(LoamARH.r,ShingleARH.r,PetalsARH.r,SodARH.r),w);
 Cavity = lerp(1.,ao,.91);
 float rough = dot(float4(LoamARH.g,ShingleARH.g,PetalsARH.g,SodARH.g),w);
 SurfaceRoughness = clamp(rough*(1.-.34*damp)+.08*(1.-fade),lerp(.68,.28,wet),.98);
-SpecularLevel = lerp(.12,.37,wet);
+SpecularLevel = lerp(.075,.37,wet);
 return colour;
 """
 

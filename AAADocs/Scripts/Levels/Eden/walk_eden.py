@@ -19,11 +19,11 @@ INPUT = ue.GGYGOPlayerInputBridgeLibrary
 
 
 def inspect_ecology(world):
-    """逐层确认本场景实际生成的实例。检查 PCG 实例未进入战斗圈。"""
+    """逐层确认本场景实际生成的实例。只允许无碰撞的低草和百合进入战斗圈。"""
     from collections import Counter
 
     from build_eden import NANITE
-    from eden_pcg import FLORA
+    from eden_pcg import FLORA, INNER_MESHES, WIND_MESHES
 
     volumes = GS.get_all_actors_of_class(world, ue.PCGVolume)
     assert len(volumes) == 1, ('PCG Volume', len(volumes))
@@ -38,6 +38,12 @@ def inspect_ecology(world):
         name = mesh.get_name().removeprefix('SM_Eden_')
         count = component.get_instance_count()
         instances[name] += count
+        if name in WIND_MESHES:
+            assert component.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION, name
+            for flag in ('cast_shadow', 'visible_in_ray_tracing', 'affect_distance_field_lighting'):
+                assert not component.get_editor_property(flag), (name, flag)
+        if name in INNER_MESHES:
+            continue
         for i in range(count):
             transform = component.get_instance_transform(i, world_space=True)
             pos = transform.translation
@@ -69,6 +75,9 @@ class Walk:
         self.shots = {}
         self.steps = []
         self.samples = 0
+        self.parted = self.recovered = False
+        self.breeze = ue.load_asset('/Game/Map/Eden/Materials/MPC_EdenBreeze')
+        assert self.breeze
         self.progress = ue.load_asset('/Game/Map/Eden/Materials/MPC_EdenAscent')
         self.handle = ue.register_slate_post_tick_callback(self.tick)
 
@@ -114,6 +123,24 @@ class Walk:
         assert req, stage
         self.shots[stage] = req
 
+    def sample_grass(self, world, location):
+        """在跑动和停稳后分别核对脚下定位、身后的弯折拖尾与归位。"""
+        moving = self.stage == 'Entrance' and 3500 < location.x < 5900
+        settled = self.stage == 'Arena' and GS.get_time_seconds(world) - self.last > 2.45
+        if not (moving or settled):
+            return
+        get = ue.MaterialLibrary.get_vector_parameter_value
+        args = (world, self.breeze) if 'world_context_object' in get.__doc__ else (self.breeze,)
+        center, wake = (get(*args, key) for key in ('Footprint', 'Wake'))
+        lag = center.r - wake.r
+        err = ((location.x-center.r)**2 + (location.y-center.g)**2 + (location.z-center.b)**2)**.5
+        if moving and lag > 30 and err < 45:
+            self.parted = True
+        if settled:
+            assert self.parted and abs(lag) < 2 and err < 3, (self.parted, lag, err)
+            self.recovered = True
+        ue.log(f'EDEN_BREEZE {self.stage} delta={lag:.2f} error={err:.2f}')
+
     def sample(self, world, location):
         if not self.steps:
             cls = ue.load_class(None, '/Game/Map/Eden/Blueprints/BP_EdenStep.BP_EdenStep_C')
@@ -135,6 +162,8 @@ class Walk:
             # 判断逻辑与角色移动可能相隔一次 Tick，稳定后必须回到正确窗口。
             if self.stage in ('Pause', 'ReverseStop') and GS.get_time_seconds(world) - self.last > 0.5:
                 assert low == expected, (low, expected)
+        if self.samples % 5 == 0:
+            self.sample_grass(world, location)
         if self.samples % 30 == 0:
             pc = GS.get_player_pawn(world, 0)
             v = pc.get_velocity()
@@ -245,6 +274,7 @@ class Walk:
                 self.hold(ctx, None)
                 self.mark(ctx, 'Arena')
         elif self.stage == 'Arena' and dt > 3 and not self.shots:
+            assert self.recovered, '未采到草甸交互归位'
             self.mark(ctx, 'Grove')
         elif self.stage == 'Grove' and dt > 1 and not self.shots:
             self.mark(ctx, 'Canopy')

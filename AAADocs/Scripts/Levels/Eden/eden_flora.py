@@ -120,8 +120,91 @@ def stone(part, rng):
         )
 
 
+def silkgrass(part, rng):
+    """丛生的弧叶。根部埋在土里，宽叶多留一节，远处交给网格 LOD。"""
+    r = rng.uniform
+    for i in range(42):
+        a = rng.random() * math.tau
+        root = direction(a, .78 * math.sqrt(rng.random()), -.029)
+        height = r(.14, .32)
+        for j in range(4):
+            az = a + j * 2.4 + r(-.49, .49)
+            base = root + direction(az, r(.006, .064))
+            h = height * r(.67, 1.23)
+            width = r(.0095, .021)
+            aside = direction(az + math.pi / 2, width)
+            tip = direction(az, r(.23, .91) * h, 0)
+            t = rng.random()
+            leaf = (.065 + .125*t, .32 + .23*t, .205 - .118*t)
+            l = part.pt(base - aside * .79, color(leaf, .28))
+            b = part.pt(base + aside * .79, color(leaf, .32))
+            knee = base + tip*.29 + UP*(h*.61)
+            mid = part.pt(knee - aside, color(leaf, .86))
+            edge = part.pt(knee + aside, color(leaf, 1.13))
+            end = part.pt(base + tip + UP*h, (.27 + t*.26, .66 + t*.14, .32 - t*.135))
+            part.face(l, b, edge, mid)
+            part.face(mid, edge, end)
+
+
+def star_lily(part, rng):
+    """金蕊白花。不同开度和倾向保留完整花冠，叶片共用草甸的弯折材质。"""
+    r = rng.uniform
+    for j in range(7):
+        a = j * 2.39996
+        root = direction(a, r(.04, .45), -.019)
+        h = r(.245, .455)
+        head = root + direction(a, .13, h)
+        part.tube([root, head], [.006, .003], (.145, .38, .133), 3)
+        for i in range(3):
+            blade(part, root, a + 2.09*i, .022, r(.091, .172), h*.66, h*.12, (.16,.42,.16), 2)
+        size = r(.054, .088)
+        opening = r(.15, .78)
+        for i in range(6):
+            phi = i * math.pi / 3 + a
+            v = direction(phi, size, size * (opening + .38*math.sin(phi-a)))
+            side = direction(phi + math.pi/2, size*.26)
+            base = part.pt(head, (1.2, .75, .26))
+            l = part.pt(head + v*.57 - side, (1.36, 1.34, .94))
+            mid = part.pt(head + v*.64 - UP*.01, (1.57, 1.56, 1.28))
+            b = part.pt(head + v*.57 + side, (1.04, 1.17, 1.24))
+            end = part.pt(head + v, (1.79, 1.69, 1.34))
+            part.face(base, l, mid)
+            part.face(base, mid, b)
+            part.face(l, end, mid)
+            part.face(mid, end, b)
+        part.ell(head + UP*.009, (.016, .016, .014), (2.5, 1.47, .22), 5, 2)
+
+
+def meadow_candidates(ground, beach):
+    """低草在场心连片，靠近水面和踏石时退让，花簇沿弯曲的草带生长。"""
+    rng = random.Random(93501)
+    seed = 60000
+    for j in range(-65, 66):
+        for i in range(-78, 79):
+            x = 62 + .86*i + rng.uniform(-.34, .34)
+            y = .86*j + rng.uniform(-.34, .34)
+            r = math.hypot(x - 62, y)
+            if r > 55 and (x > 20 or abs(y) > 16):
+                continue
+            if beach(x, y) < 1.8 or (x < 22 and abs(y - 1.6*math.sin(.144*x)) < 1.43):
+                continue
+            flow = .25*x + .47*y + 1.53*math.sin(.29*x - .18*y)
+            belt = math.sin(flow) + .47*math.cos(.25*x - .56*y) + .33*math.sin(1.25*y + .32*x)
+            if r > 48 and belt < -.17:
+                continue
+            seed += 1
+            z = ground(x, y)
+            yield 'Sward', x, y, z, min(1., .735 + .175*belt + .12*rng.random()), seed
+            # 让平地仍有清晰的近身视野，白花在两翼形成从石径向古树汇聚的花带。
+            line = abs(abs(y) - (5.6 + 3.9*math.sin(.119*x) + 2.6*math.cos(.162*x)))
+            chance = .029 + .24*max(0, belt - .53) + .56*max(0, 1 - line/2.5)
+            if rng.random() < chance * (.37 if r < 8 else 1.):
+                seed += 1
+                yield 'Lilies', x, y, z, .85, seed
+
+
 def planting_candidates(scene, beach):
-    """只采样明确的种植区。小径和战斗区域留空，近水和林间的密度分开。"""
+    """树木与石块留在场外。战斗平地只补低矮、无碰撞的花草。"""
     rng = random.Random(5207)
     r = rng.uniform
     terrain = scene.objects['SM_Meadow'].data
@@ -172,6 +255,7 @@ def planting_candidates(scene, beach):
             continue
         elevation = ground(x, y) - 0.48 if -55 < x < 181 and abs(y) < 109 else -1.2
         yield 'Fir', x, y, elevation, 0.36 * patch(x * 0.26, y * 0.26) + 0.64 * rng.random(), 51001 + j
+    yield from meadow_candidates(ground, beach)
 
 
 def preview_instances(scene, source, positions, rng):
@@ -212,6 +296,8 @@ def make_flora(part_class, scene, beach, directory, export):
             ('SilverFir', lambda p, r: silver_fir(p, r, True)),
             ('BlueSpruce', lambda p, r: silver_fir(p, r, False)),
         ],
+        'Sward': [('Silkgrass', silkgrass)],
+        'Lilies': [('StarLily', star_lily)],
     }
     candidates = list(planting_candidates(scene, beach))
     if export:
@@ -226,7 +312,11 @@ def make_flora(part_class, scene, beach, directory, export):
     for kind, variants in specimens.items():
         for variant, (name, author) in enumerate(variants):
             part = part_class('SM_Eden_' + name, 'Rock' if kind == 'Stone' else 'Reeds')
-            author(part, rng)
+            # 单独修订花草原型时，与全场生成使用同一确定性种子。
+            if name in ('Silkgrass', 'StarLily'):
+                author(part, random.Random(933 if name == 'Silkgrass' else 934))
+            else:
+                author(part, rng)
             obj = part.finish(kind == 'Stone')
             if export:
                 bpy.ops.object.select_all(action='DESELECT')
