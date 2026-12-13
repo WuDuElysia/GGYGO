@@ -10,6 +10,7 @@
 
 | 需求 | 负责人 | 状态 | 需求记录 |
 | --- | --- | --- | --- |
+| 伊甸星庭与动态玻璃阶梯 | Codex 统筹 | UE 5.9 独立关卡已交付。100 级循环显示 20 级，折返、白光、直径 88 m 的战斗区和池岸单机实测通过。五层 PCG 与 7 个 Nanite 网格已核。[提交](https://github.com/WuDuElysia/GGYGO/commit/b4a11e89a13d8d919c72b6016f63a22b833effd9) | [伊甸星庭](../需求文档/伊甸星庭.md) |
 | Pyrios 全动作原包特效 | FX 原会话（Codex） | 两段强化切入的武器发光已修复，普通三连、特殊技、强化特殊技单机命中 3／3／5 次。长待机尘粒和武器闪光已用临时 Montage 验证；闪避、TurnBack 的播放调用和挂点仍在查。 | [角色动作特效](../需求文档/fx_audio_wiring.md) · [原动画节点手册](../Assets/Pyrios/Pyrios_原动画节点.html) |
 | Pyrios 冲刺接跑 | Movement 原会话（Codex） | UE 5.9 单机验收通过。默认左 Shift 可改键。原前闪第 18 帧持方向接 Run，无方向完整收势，第 370 帧自然退出；收势中重按方向不补判。[能力实现](https://github.com/WuDuElysia/GGYGO_Source/commit/578a237) | [Pyrios 冲刺接跑](../需求文档/Pyrios冲刺接跑.md) |
 | Pyrios 普攻镜头跟随 | Codex | 三段普攻启用水平阻尼跟随，首刀最大滞后 78 厘米。单机打靶及空挥通过，观感待试玩。 | [普攻镜头跟随](../需求文档/普攻镜头跟随.md) |
