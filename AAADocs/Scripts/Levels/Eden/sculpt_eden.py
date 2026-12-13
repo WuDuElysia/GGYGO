@@ -29,6 +29,7 @@ from eden_route import (
 ROOT = Path(__file__).resolve().parents[4] / 'Saved/Codex/Eden'
 OUT = ROOT / 'FBX'
 from eden_highland import prism_engraving, ridges, short_meadow, waterlily
+from eden_meadow import moonfield, turf_masks
 from eden_reflections import PONDS, bake_ponds
 
 random.seed(148)
@@ -1242,6 +1243,7 @@ weather_rocks(scene.objects['SM_Banks'].data, shore_count, shore_stride)
 forest = Part('SM_Spires', 'Mist')
 ridges(forest, fbm)
 forest.finish(True)
+moonfield(Part, scene.objects['SM_Meadow'].data)
 
 
 # 每类网格保留一个本地原点，供 UE 独立编辑和替换。
@@ -1256,6 +1258,7 @@ def export_meshes():
             'SM_CloudSea',
             'SM_Heartwood',
             'SM_WildGrass',
+            'SM_Moonfield',
             'SM_Rosettes',
             'SM_Starlilies',
         }:
@@ -1279,6 +1282,7 @@ def export_meshes():
 if '--export' in sys.argv:
     export_meshes()
     bake_ponds(ponds, OUT)
+    turf_masks('T_EdenLeafBrush.png')
 
 from eden_flora import make_flora
 

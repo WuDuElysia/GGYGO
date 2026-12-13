@@ -163,21 +163,116 @@ STEMS = (
     LEAVES
     + """
 float tip=smoothstep(.07,.7,p.z);
+// 草场中的短叶向上受光。与地表保持相近的暗部，避免反向三角面远看成为黑点。
+float shortBlade=(1.-smoothstep(44.,47.,length(p.xy-float2(62.,0.))))*(1.-smoothstep(.13,.28,p.z));
+float edgeLight=smoothstep(.008,.099,p.z)*(.58+.42*dapple);
+float grassWave=.5+.26*sin(.38*p.x+.67*p.y+sin(p.y*.74))+.24*cos(.19*p.x-.51*p.y);
+float3 baseLeaf=lerp(float3(.053,.203,.177),float3(.169,.281,.127),grassWave);
+float3 sunTip=lerp(float3(.112,.243,.128),float3(.39,.4,.098),grassWave);
+col=lerp(col,baseLeaf+sunTip*(.18+1.64*edgeLight),shortBlade*.95);
 col+=lightness*(.17+.33*tip)*float3(.49,.85,.31);
 col+=float3(.78,.93,.416)*contour*tip*(.29+.51*dapple);
 """
 )
 
-# 低饱和的蓝紫暗部和有方向的亮面，沿地表形成不规则明暗区。
-MEADOW = """
-float2 field=p.xy*float2(.098,.36);
-float wash=.5+.21*sin(field.x+field.y)+.12*sin(.37*field.x-.91*field.y+.43*sin(field.x*3.9));
-wash+=.075*cos(2.07*field.y-field.x+.67*sin(field.x*3.3))+.24*(v-.28);
-float under=smoothstep(.325,.41,wash);
-float breakLight=smoothstep(.614,.73,wash);
-float3 shade=lerp(float3(.46,.685,1.17),float3(.89,1.13,1.016),under);
-shade=lerp(shade,float3(1.31,1.31,.68),breakLight);
-col*=shade;
-col+=float3(.008,.017,.036)*(1.-under);
-col+=float3(.061,.092,.019)*breakLight*(.47+v);
+# 星位固定在天球上，每颗星的核、光晕和衍射芒使用同一相位。星云暗带穿过密集星区。
+STELLAR = """
+float2 dome=(SphereUV-.5)*float2(6.2831853,-3.1415927);
+float2 pointSize=fwidth(dome);
+float lane=dome.y-.402+.191*sin(dome.x*2.+.46)+.039*sin(dome.x*7.-1.2);
+float cloud=.51+.21*sin(dome.x*24.+lane*16.+.9*sin(lane*95.))+.19*cos(lane*56.-dome.x*17.);
+float brightBand=exp2(-lane*lane*72.)*(.38+.83*cloud);
+float dust=exp2(-pow(abs(lane+.036*sin(32.*dome.x+1.7*cloud)),2.)*1260.);
+float3 stellar=lerp(float3(.037,.043,.168),float3(.136,.077,.219),cloud)*brightBand*(1.-.74*dust);
+float starPulse=.58+.42*sin(Seconds*2.26+57.*dome.x+211.*dome.y);
+stellar+=StarField*(.81+brightBand*2.7+starPulse*starPulse*1.93);
+float falloff=smoothstep(.007,.18,dome.y)*(1.-smoothstep(1.16,1.56,dome.y));
+[unroll] for (int layer=0;layer<2;++layer) {
+    float grid=layer==0 ? 46. : 132.;
+    float2 tile=SphereUV*float2(grid,grid*.5);
+    float3 rand3=frac(floor(tile).xyx*float3(.1031,.11369,.13787));
+    rand3+=dot(rand3,rand3.yzx+19.19);
+    float3 star=frac((rand3.xxy+rand3.yzz)*rand3.zyx);
+    float jitter=layer==0?.219:.278;
+    float2 offset=(frac(tile)-.5+(star.xy*2.-1.)*jitter)*(6.2831853/grid);
+    offset.x*=max(.61,cos(dome.y));
+    float r2=dot(offset,offset);
+    float temperature=frac(star.z*71.9);
+    float phase=Seconds*(1.1+2.64*star.y)+star.x*32.1;
+    float flicker=.5+.5*sin(phase+.76*sin(phase*.71+star.z*14.));
+    float flare=pow(flicker,6.);
+    float3 tint=lerp(float3(.28,.56,1.),float3(.73,.91,1.),saturate(temperature*1.94));
+    tint=lerp(tint,float3(1.,.732,.367),smoothstep(.64,.986,temperature));
+    float power=layer==0?smoothstep(.12,.89,star.z):(.17+brightBand*.7)*star.z;
+    float px=clamp(max(pointSize.x,pointSize.y),.0004,.005);
+    float size=layer==0?.00131+.00103*star.z:.00071;
+    float width2=size*size+.24*px*px;
+    float core=exp2(-r2/width2)*(size*size/width2);
+    float glow=exp2(-r2/(size*size*19.));
+    float brilliance=core*(2.42+6.6*flicker+19.*flare)+glow*(.11+.39*flicker+.78*flare);
+    if (layer==0){
+        float2 rays=abs(offset);
+        float extent=.0049+.013*flare+.0022*flicker;
+        float tip=.00081+.00042*flicker;
+        float spine=exp2(-rays.x/tip-rays.y/extent)+exp2(-rays.y/tip-rays.x/(extent*.72));
+        float fade=1.-smoothstep(.019,.033,length(offset));
+        brilliance+=spine*(.52+4.82*flare+.46*flicker)*fade;
+        brilliance+=exp2(-r2*3100.)*(.048+.16*flare)*fade;
+    }
+    stellar+=tint*brilliance*power*falloff;
+}
 """
+
+# 三个通道分别是折叶笔触、稀疏的花瓣与叶脊。纹理采样使用隐式导数，缩小时自然转入低分辨率 mip。
+MEADOW = """
+float2 wp=p.xy;
+float2 drift=float2(sin(.41*wp.y+.16*wp.x),cos(.27*wp.x-.13*wp.y));
+float2 bed=wp+.8*drift+.13*sin(1.7*wp.yx+.36*wp);
+float2 a=bed*float2(.13,.16);
+float2 b=mul(float2x2(.82,.57,-.57,.82),wp+.21*drift)*.263;
+float3 brush=Texture2DSample(Blade,BladeSampler,a).rgb;
+float3 tufts=Texture2DSample(Blade,BladeSampler,b).rgb;
+// 第三层按不同尺度绘制草叶簇，贴地时仍能读到平行叶脊。
+float3 clump=Texture2DSample(Blade,BladeSampler,(wp+drift*.48)*float2(.045,.076)).rgb;
+float2 stream=float2(bed.x,bed.y+3.1*sin(.139*wp.x+.057*wp.y)+1.34*sin(.31*wp.x-.11*wp.y));
+float flowerBand=.55*sin(.89*stream.y)+.36*cos(.32*wp.x-.13*wp.y)+.27*sin(1.98*wp.y-1.16*wp.x);
+float velvet=.5+.19*sin(.21*wp.y+.13*wp.x+.61*drift.x)+.17*cos(.36*wp.y-.29*wp.x)+.16*flowerBand;
+float strand=brush.r*.57+tufts.r*.47+.19*brush.b+.2*tufts.b-.57;
+strand+=clump.r*.428+clump.b*.28;
+float band=smoothstep(.26,.72,velvet+.28*strand);
+float light=smoothstep(.688,.883,velvet+.18*strand);
+float3 base=lerp(float3(.012,.062,.098),float3(.032,.212,.152),band);
+base=lerp(base,float3(.177,.345,.098),light);
+float path=1.-smoothstep(.32,2.08,abs(wp.y-1.6*sin(wp.x*.144))+.43*strand+.24*drift.y);
+path*=1.-smoothstep(8.,25.,wp.x);
+float wind=sin(.66*bed.y+.4*wp.x-.79*Seconds+.78*drift.y);
+float dew=saturate(.19+.57*wind+.61*flowerBand);
+float3 moss=lerp(base,col*float3(.86,.89,1.09),.29);
+float3 earth=lerp(float3(.071,.092,.097),float3(.263,.234,.132),saturate(velvet+strand));
+col=lerp(moss,earth,.78*path)*(.89+strand*.72);
+col+=float3(.08,.195,.136)*dew*brush.b+float3(.063,.122,.058)*tufts.b;
+float ink=smoothstep(.43,.88,clump.r+.39*clump.b);
+col+=float3(.074,.126,.084)*ink*(.22+.65*dew+.48*tufts.b)*(1.-path*.78);
+float petals=saturate(.79*brush.g+.62*tufts.g)*saturate(.32+flowerBand+.46*path);
+col=lerp(col,lerp(float3(.46,.84,1.1),float3(1.47,1.12,.58),band),petals);
+"""
+
+# 只有矮花的花冠带微光，近地短叶跟随地面色带。
+MOONFLOWER = """
+float bloom=smoothstep(.32,.72,max(col.b,col.r));
+float sunlit=.5+.5*sin(.41*p.x+.67*p.y+.81*sin(.3*p.y)-Seconds*.79);
+col*=lerp(float3(.62,.91,.94),float3(1.18,1.1,.86),sunlit);
+col*=.68+.75*bloom;
+"""
+
+MEADOW_NORMAL = '''
+float2 p=Pos.xy*.01;
+float2 uv=(p+.21*float2(sin(.41*p.y+.16*p.x),cos(.27*p.x-.13*p.y)));
+uv=mul(float2x2(.82,.57,-.57,.82),uv)*.263;
+float pixel=length(fwidth(uv))*1024.;
+float h=Texture2DSample(Blade,BladeSampler,uv).b;
+float dx=h-Texture2DSample(Blade,BladeSampler,uv+float2(.0009765625,0.)).b;
+float dy=h-Texture2DSample(Blade,BladeSampler,uv+float2(0.,.0009765625)).b;
+float2 slope=mul(float2x2(.82,-.57,.57,.82),float2(dx,dy));
+return normalize(float3(slope*.74*(1.-smoothstep(2.,10.,pixel)),1.));
+'''

@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import eden_surfaces as surfaces
 from eden_blueprints import AS, ROOT, gate_blueprint, need, step_blueprint
-from eden_pcg import FLORA, make_graph, place_ecology
+from eden_pcg import FLORA, FLORA_LODS, make_flora_lods, make_graph, place_ecology
 from eden_route import (
     COUNT,
     FIRST_X,
@@ -42,6 +42,7 @@ CHANNEL = {
     'Sunshaft': ['Shaft'],
     'Apples': ['Orchard'],
     'Meadow': ['Turf'],
+    'Moonfield': ['Moonflower', 'Rock'],
     'Springs': ['Water'],
     'Ripples': ['PetalStars'],
     'Banks': ['Rock'],
@@ -65,6 +66,7 @@ NANITE = {
     'Banks',
     'Apples',
     'Meadow',
+    'Moonfield',
     'SilverFir',
     'BlueSpruce',
 }
@@ -75,7 +77,8 @@ GAIN = {
     'Glass': 0.77,
     'Trail': 2.1,
     'Mist': 1.0,
-    'Turf': 0.203,
+    'Turf': 0.215,
+    'Moonflower': 0.64,
     'Water': 0.62,
     'Orchard': 0.54,
     'Radiance': 4.9,
@@ -220,7 +223,7 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
     if key in FLORA.values():
         ED.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES, True)
     mat.set_editor_property('two_sided', key != 'Cloudbank')
-    lit = key in ('Rock', 'Reeds', 'Turf', 'Water', 'Blossom', 'Bark', 'Orchard', 'Conifer')
+    lit = key in ('Rock', 'Reeds', 'Turf', 'Moonflower', 'Water', 'Blossom', 'Bark', 'Orchard', 'Conifer')
     if not lit:
         mat.set_editor_property('shading_model', ue.MaterialShadingModel.MSM_UNLIT)
     if key in ('Glass', 'Radiance', 'Underglow', 'Shaft'):
@@ -267,11 +270,8 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
             ),
         }
         code = (
-            """float2 st=floor(SphereUV*float2(880,440));
-float seed=frac(sin(dot(st,float2(32.3,80.1)))*1986.63);
-float pulse=.5+.5*sin(Seconds*(1.4+seed*1.8)+seed*35.);
-float3 stellar=StarField*(1.44+4.25*pulse*pulse);
-float3 dawn=lerp(float3(1.,.4,.34),float3(.006,.061,.26),smoothstep(-.08,.76,-Look.z));
+            surfaces.STELLAR
+            + """float3 dawn=lerp(float3(1.,.4,.34),float3(.006,.061,.26),smoothstep(-.08,.76,-Look.z));
 float3 deep=lerp(float3(.003,.009,.045),float3(.0005,.001,.003),smoothstep(0.,.8,-Look.z));
 float s=saturate(Route/99.);
 float space=saturate((s-.5)/.45);
@@ -294,6 +294,7 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
         code = 'float3 col=max(0,float3(C0.x,C0.y,C1.x));\n'
         if key in (
             'Turf',
+            'Moonflower',
             'Reeds',
             'Blossom',
             'Conifer',
@@ -313,41 +314,11 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
             terms['Seconds'] = (expr(ue.MaterialExpressionTime, -870, 640), '')
             code += 'float3 p=CoordWS*.01;\n'
         if key == 'Turf':
-            code += '''float2 z=p.xy*1.6;
-float v=.0;float amp=.32;
-for(int i=0;i<4;++i){
-  float2 f=frac(z);f=f*f*(3.-2.*f);
-  float2 id=floor(z);float r=dot(id,float2(1,61));
-  float4 h=frac(sin(r+float4(0,1,61,62))*4275.733);
-  v+=amp*lerp(lerp(h.x,h.y,f.x),lerp(h.z,h.w,f.x),f.y);
-  z=z*2.37+12.;amp*=.53;}
-col*=.47+v;
-// 距离变远时衰减单叶笔触，避免远处细纹闪烁。
-float2 q=p.xy*8.4;
-float span=length(fwidth(q));
-float coverage=1.-smoothstep(.24,.92,span);
-float2 swath=sin(p.yx*.71+p.xy*1.27)+sin(p.xy*3.04-.9*p.yx);
-col*=float3(.94,1.,.96)+float3(.093,.042,-.04)*swath.y;
-if(coverage>0.001){
-  float blade=0.;
-  [unroll] for(int j=0;j<3;j++){
-    float2 tile=q+float2(.331,.57)*j;
-    float2 local=frac(tile)-.5;
-    float3 h=frac(float3(floor(tile).xyx)*float3(.1031,.11369,.13787));
-    h+=dot(h,h.yzx+19.19);
-    float2 seed=frac((h.xx+h.yz)*h.zy);
-    float a=seed.x*4.1+swath.x*.55;
-    float2 dir=float2(cos(a),sin(a));
-    float2 uv=float2(dot(local,dir),dot(local,float2(-dir.y,dir.x)));
-    uv.y+=uv.x*uv.x*.21;
-    float len=.18+.25*seed.y;
-    float weight=saturate(1.-abs(uv.x)/len);
-    blade+=weight*(1.-smoothstep(0.,.038+span*.45,abs(uv.y)))*(.12/(.12+span))*(seed.x-.29);
-  }
-  col+=coverage*blade*float3(.100,.165,.049);
-}
-'''
+            mask = import_one('T_EdenLeafBrush', False)
+            terms['Blade'] = (expr(ue.MaterialExpressionTextureObject, -1040, 980, texture=mask), '')
             code += surfaces.MEADOW
+        elif key == 'Moonflower':
+            code += surfaces.MOONFLOWER
         elif key in ('Reeds', 'Blossom'):
             terms['LeafNormal'] = (expr(ue.MaterialExpressionPixelNormalWS, -860, 880), '')
             terms['LeafView'] = (expr(ue.MaterialExpressionCameraVectorWS, -860, 1070), '')
@@ -466,7 +437,20 @@ col=lerp(col,float3(.048,.101,.039)*(.53+noiseSum),.76*moss);
             MP.MP_ROUGHNESS,
         )
         if key == 'Turf':
-            apply(constant(0.032, 510), MP.MP_SPECULAR)
+            apply(constant(0.104, 510), MP.MP_SPECULAR)
+            bump_inputs = []
+            for name_in in ('Pos', 'Blade'):
+                pin = ue.CustomInput()
+                pin.set_editor_property('input_name', name_in)
+                bump_inputs.append(pin)
+            bump = expr(
+                ue.MaterialExpressionCustom, -440, 620, description='近景叶脊法线',
+                inputs=bump_inputs,
+                code=surfaces.MEADOW_NORMAL, output_type=ue.CustomMaterialOutputType.CMOT_FLOAT3,
+            )
+            link(terms['CoordWS'][0], bump, 'Pos')
+            link(terms['Blade'][0], bump, 'Blade')
+            apply(bump, MP.MP_NORMAL)
         if key == 'Water':
             apply(constant(0.05, 510), MP.MP_METALLIC)
     # 升降只影响边缘显示网格。脚下六阶保持原位，碰撞不随材质变化。
@@ -580,6 +564,8 @@ def make_meshes(progress):
             if mesh.get_material(i) != palette[tag]:
                 mesh.set_material(i, palette[tag])
         need(set(slots).issubset(used), '槽名与模型不一致 ' + key)
+        if key in FLORA_LODS:
+            make_flora_lods(key, mesh)
         save(mesh)
         meshes[key] = mesh
     return meshes
@@ -616,6 +602,7 @@ class Garden:
             'HangingStars',
             'Ripples',
             'WildGrass',
+            'Moonfield',
             'PrismStep',
             'Springs',
             'CloudSea',
@@ -668,6 +655,7 @@ class Garden:
             ('Springs', '三处水面', 'Meadow'),
             ('Ripples', '碎光', 'Meadow'),
             ('WildGrass', '野草', 'Meadow'),
+            ('Moonfield', '月白星花与贴地折叶', 'Meadow'),
             ('Starlilies', '野花与睡莲', 'Meadow'),
             ('Rosettes', '灌木', 'Meadow'),
             ('Banks', '溪石和入口小径', 'Meadow'),

@@ -36,7 +36,7 @@ def png(name, arr):
     raw = b''.join(b'\0' + r.tobytes() for r in np.clip(arr, 0, 255).astype('u1'))
     (OUT / name).write_bytes(
         b'\x89PNG\r\n\x1a\n'
-        + chunk(b'IHDR', struct.pack('>IIBBBBB', W, H, 8, 2, 0, 0, 0))
+        + chunk(b'IHDR', struct.pack('>IIBBBBB', arr.shape[1], arr.shape[0], 8, 2, 0, 0, 0))
         + chunk(b'IDAT', zlib.compress(raw, 4))
         + chunk(b'IEND', b'')
     )

@@ -173,6 +173,10 @@ class Walk:
                 return
             for command in ('Slate.bAllowThrottling 0', 't.MaxFPS 60', 'Editor.AsyncAssetCompilationFinishAll'):
                 ue.SystemLibrary.execute_console_command(world, command)
+            from eden_pcg import FLORA_LODS, check_flora_lods
+
+            for key in FLORA_LODS:
+                check_flora_lods(key, ue.load_asset('/Game/Map/Eden/Meshes/Flora/SM_Eden_' + key))
             self.stage = 'Start'
             self.levels.editor_request_begin_play()
             return

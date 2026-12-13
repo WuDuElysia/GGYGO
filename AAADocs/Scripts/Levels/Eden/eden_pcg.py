@@ -112,3 +112,42 @@ def place_ecology(garden, graph):
     component.set_editor_property('generation_trigger', ue.PCGComponentGenerationTrigger.GENERATE_ON_LOAD)
     component.set_graph(graph)
     need(component.get_graph() == graph, 'PCG 组件未引用庭院生态图')
+
+
+# 小型 PCG 植物使用按屏占比选择的三档网格。树木保留 Nanite，剔除距离仍由 PCG 各层决定。
+# 各物种记录中、远景切换阈值和相对于近景的目标三角面比例。
+FLORA_LODS = {
+    'MeadowRush': ((0.092, 0.48), (0.034, 0.16)),
+    'RoyalFern': ((0.115, 0.42), (0.040, 0.12)),
+    'Cattail': ((0.116, 0.44), (0.036, 0.12)),
+    'StarBell': ((0.098, 0.41), (0.037, 0.11)),
+    'SunCup': ((0.098, 0.41), (0.037, 0.11)),
+    'RiverPebbles': ((0.114, 0.50), (0.042, 0.18)),
+}
+
+
+def check_flora_lods(key, mesh):
+    """验证阈值和每档实际渲染顶点数，避免只写入降面设置。"""
+    sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+    sizes = list(sm.get_lod_screen_sizes(mesh))
+    targets = [1.0] + [size for size, _ in FLORA_LODS[key]]
+    need(len(sizes) == len(targets) and all(abs(x-y) < 0.001 for x, y in zip(sizes, targets)),
+         key + ' 屏占比错误 ' + str(sizes))
+    vertices = [sm.get_number_verts(mesh, i) for i in range(len(sizes))]
+    need(vertices[0] > vertices[1] > vertices[2] > 0, key + ' 顶点数 ' + str(vertices))
+    ue.log('EDEN_LOD ' + key + ' vertices=' + str(vertices) + ' sizes=' + str(sizes))
+
+
+def make_flora_lods(key, mesh):
+    """仅为尚无额外 LOD 的植被原型创建降面层级，已有层级只读检查。"""
+    sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+    if sm.get_lod_count(mesh) == 1:
+        entries = []
+        for size, ratio in ((1.0, 1.0), *FLORA_LODS[key]):
+            entry = ue.StaticMeshReductionSettings()
+            entry.set_editor_properties(dict(percent_triangles=ratio, screen_size=size))
+            entries.append(entry)
+        opts = ue.StaticMeshReductionOptions()
+        opts.set_editor_properties(dict(auto_compute_lod_screen_size=False, reduction_settings=entries))
+        need(sm.set_lods(mesh, opts) == len(entries), '无法建立 LOD ' + key)
+    check_flora_lods(key, mesh)
