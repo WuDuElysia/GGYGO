@@ -132,6 +132,21 @@ def check_ecology(world, tag, show, inside, main, reference, out):
     return main, reference
 
 
+def sample_plants(world, out):
+    """计时结束后导出实际世界变换。批次和组件顺序不参与布局比较。"""
+    volume, = GS.get_all_actors_of_class(world, ue.PCGVolume)
+    rows = []
+    for group in volume.get_components_by_class(ue.InstancedStaticMeshComponent):
+        name = group.get_editor_property("static_mesh").get_name()
+        for i in range(group.get_instance_count()):
+            item = group.get_instance_transform(i, world_space=True)
+            p, q, s = item.translation, item.rotation, item.scale3d
+            rows.append(f"{name},{p.x:.3f},{p.y:.3f},{p.z:.3f},{q.x:.6f},{q.y:.6f},{q.z:.6f},{q.w:.6f},"
+                        f"{s.x:.6f},{s.y:.6f},{s.z:.6f}")
+    (out / "placements.csv").write_text("Mesh,X,Y,Z,Qx,Qy,Qz,Qw,Sx,Sy,Sz\n" + "\n".join(sorted(rows)) + "\n",
+                                         encoding="utf8")
+
+
 def visit(world, pc, spawn_view, command, out):
     """相机沿着阶梯进入加载区，在白光前等待检查。镜头切回阶梯模拟离开，不更改游戏出口。"""
     pawn = pc.get_controlled_pawn()
@@ -149,6 +164,13 @@ def visit(world, pc, spawn_view, command, out):
                       ("Return", "Approach"), ("Redisplay", "Reveal"), ("Revisit", "Arena")):
         inside = name != "Start"
         visible = name not in ("Start", "Approach")
+        # 仅捕获穿越流送边界的各段。把截图、验证、主动回收与测量隔开。
+        profile = tag in ("Climb", "Reveal", "Reverse", "Leave", "Return", "Redisplay")
+        if profile:
+            command(f"CsvProfile startfile={out.name}_{tag}.csv")
+            command("CsvProfile START")
+            for _ in range(4):
+                yield
         pc.set_view_target_with_blend(cameras[name], 0.)
         start = last = time.perf_counter()
         ready = plants_ready = None
@@ -167,6 +189,10 @@ def visit(world, pc, spawn_view, command, out):
                 raise RuntimeError("庭园加载或退出超时 " + tag)
             if correct and ready is not None and now-start >= max(3., ready+.7):
                 break
+        if profile:
+            command("CsvProfile STOP")
+            for _ in range(12):
+                yield
         pos = view.get_camera_location()
         assert (pos - ue.Vector(*shots[name][0])).length() < 1, (tag, pos)
         ue.log(f"EDEN_VISIT {tag} ready={ready:.3f}s ticks={len(frames)} longest={max(frames):.2f}ms "
@@ -174,6 +200,8 @@ def visit(world, pc, spawn_view, command, out):
         if visible:
             assert plants_ready is not None, f"{tag} 庭园显示后实例未生成"
             ue.log(f"EDEN_PLANTS_VISIBLE {tag} ready={plants_ready:.3f}s lag={plants_ready-ready:.3f}s")
+        if tag == "Revisit":
+            sample_plants(world, out)
         loaded, actors = record(world, tag, now-start)
         check_floor(world, tag, visible, inside)
         main, reference = check_ecology(world, tag, visible, inside, main, reference, out)
