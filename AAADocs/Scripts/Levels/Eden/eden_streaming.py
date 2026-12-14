@@ -91,12 +91,83 @@ def inspect(world, stream):
             need(actor.get_outermost().get_name() == LEVEL, "出生、生态或光门移出了主关卡")
 
 
+def floor_parts(world):
+    """主关卡保留原有阻挡，子关卡只画地表。两者共用同一份网格和同一套坐标。"""
+    mesh = need(ue.load_asset(ROOT + "/Meshes/SM_Meadow"), "星庭地形缺失")
+    surface = need(ue.load_asset(ROOT + "/Materials/M_Eden_Turf"), "星庭地表材质缺失")
+    parts = [a.static_mesh_component for a in GS.get_all_actors_of_class(world, ue.StaticMeshActor)
+             if a.static_mesh_component.get_editor_property("static_mesh") == mesh]
+    bodies = [c for c in parts if c.get_outermost().get_name() == LEVEL]
+    views = [c for c in parts if c.get_outermost().get_name() == GARDEN]
+    need(len(bodies) == 1 and len(views) <= 1 and len(parts) == 1 + len(views), "地形分区与预期不符")
+    body = bodies[0]
+    need(str(body.get_collision_profile_name()) == "BlockAll" and
+         body.get_collision_enabled() != ue.CollisionEnabled.NO_COLLISION, "地形碰撞已改动")
+    need(not body.get_editor_property("override_materials"), "地形存在材质覆盖，不迁移")
+    if views:
+        view = views[0]
+        need(view.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION and view.is_visible(),
+             "庭园地表必须可见且不阻挡")
+        need(list(view.get_editor_property("override_materials")) == [surface], "庭园地表未绑定正式材质")
+        for left, right in ((body.get_owner().get_actor_location(), view.get_owner().get_actor_location()),
+                            (body.get_owner().get_actor_scale3d(), view.get_owner().get_actor_scale3d()),
+                            (body.get_forward_vector(), view.get_forward_vector()),
+                            (body.get_up_vector(), view.get_up_vector())):
+            need((left - right).length() < .001, "地表与碰撞坐标不符")
+    return mesh, surface, body, views
+
+
+def move_floor(world, stream):
+    """已有地形只移动着色依赖，不换掉碰撞图元。先存好可见地表再解除网格对材质的引用。"""
+    levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
+    mesh, surface, body, views = floor_parts(world)
+    need(len(mesh.get_editor_property("static_materials")) == 1, "地形材质槽数已变更")
+    if mesh.get_material(0) is None:
+        need(views and not body.is_visible(), "地形尚未正确分层")
+        return False
+    need(mesh.get_material(0) == surface and not surface.get_editor_property("phys_material"),
+         "当前地形材质或物理表面需要另行处理")
+    need(not any(p.get_name() == mesh.get_outermost().get_name()
+                 for p in ue.EditorLoadingAndSavingUtils.get_dirty_content_packages()), "存在未保存的地形网格编辑")
+    if not views:
+        need(body.is_visible(), "原地形不可见")
+        ue.EditorLevelUtils.make_level_current(stream)
+        need(levels.get_current_level().get_outermost().get_name() == GARDEN, "未进入庭园子关卡")
+        actors = ue.get_editor_subsystem(ue.EditorActorSubsystem)
+        owner = body.get_owner()
+        visual = need(actors.spawn_actor_from_class(ue.StaticMeshActor, owner.get_actor_location(),
+                                                   owner.get_actor_rotation()), "无法创建庭园地表")
+        visual.set_actor_label("草地与浅池 · 地表")
+        visual.set_folder_path("Eden/Meadow")
+        visual.set_actor_scale3d(owner.get_actor_scale3d())
+        plane = visual.static_mesh_component
+        plane.set_mobility(ue.ComponentMobility.STATIC)
+        plane.set_static_mesh(mesh)
+        plane.set_collision_profile_name("NoCollision")
+        plane.set_material(0, surface)
+        floor_parts(world)
+        need(levels.save_current_level(), "无法保存庭园地表")
+    need(levels.set_current_level_by_name("L_Eden"), "无法返回星庭")
+    need(levels.get_current_level().get_outermost().get_name() == LEVEL, "当前不是星庭主关卡")
+    if body.is_visible():
+        body.modify()
+        body.set_visibility(False)
+        body.get_owner().set_actor_label("草地与浅池 · 常驻碰撞")
+        need(levels.save_current_level(), "无法保存常驻碰撞")
+    # 网格本身仅承担几何与碰撞，可见图元显式持有材质。不要给主图补默认渲染材质。
+    mesh.set_material(0, None)
+    floor_parts(world)
+    need(mesh.get_material(0) is None and not body.is_visible(), "主图仍持有地表着色")
+    need(ue.EditorAssetLibrary.save_loaded_asset(mesh, False), "地形网格保存失败")
+    return True
+
+
 def migrate(world):
     levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
     stream = GS.get_streaming_level(world, GARDEN)
     if stream:
         inspect(world, stream)
-        return False
+        return move_floor(world, stream)
     need(not ue.EditorAssetLibrary.does_asset_exist(GARDEN), "子关卡已存在但未接入主关卡，拒绝覆盖")
     batch = targets(world)
     need(all(a.get_outermost().get_name() == LEVEL for a in batch), "存在其它关卡的同名景物")
@@ -113,6 +184,7 @@ def migrate(world):
     need(levels.set_current_level_by_name("L_Eden"), "无法切回星庭主关卡")
     need(levels.get_current_level().get_outermost().get_name() == LEVEL, "当前并非星庭主关卡")
     need(levels.save_current_level(), "保存星庭主关卡失败")
+    move_floor(world, stream)
     return True
 
 

@@ -5,6 +5,7 @@
 import unreal as ue
 
 from eden_blueprints import AS, ROOT, need
+from eden_soil_layers import LAYERS, TEXTURES
 
 ED = ue.MaterialEditingLibrary
 MP = ue.MaterialProperty
@@ -12,13 +13,6 @@ CM = ue.CustomMaterialOutputType
 TC = ue.TextureCompressionSettings
 ST = ue.MaterialSamplerType
 
-# 名称、材质实例分组、每次平铺的米数、从世界 XY 到贴图 UV 的旋转。
-LAYERS = (
-    ('Loam', '01 林地泥土', 2.18, (.96, .28)),
-    ('Shingle', '02 湿泥碎石', 1.48, (.6, -.8)),
-    ('Petals', '03 落瓣细土', 1.86, (.8, .6)),
-    ('Sod', '04 低草', 1.87, (.28, -.96)),
-)
 CHANNELS = {
     'BC': (TC.TC_DEFAULT, ST.SAMPLERTYPE_COLOR),
     'N': (TC.TC_NORMALMAP, ST.SAMPLERTYPE_NORMAL),
@@ -28,10 +22,7 @@ CHANNELS = {
 
 def load_textures(import_one, save):
     """仅给新导入的地表纹理配置压缩格式。已有包的采样约定不一致时给出资产名。"""
-    sources = {'T_EdenSoilRegions': TC.TC_MASKS}
-    for layer, _, _, _ in LAYERS:
-        for suffix, (compression, _) in CHANNELS.items():
-            sources[f'T_Eden{layer}_{suffix}'] = compression
+    sources = {name: CHANNELS[channel][0] for name, channel in TEXTURES.items()}
     return load_texture_set(import_one, save, sources)
 
 

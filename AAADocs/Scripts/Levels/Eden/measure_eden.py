@@ -54,7 +54,7 @@ def diagnose(world, body, grass, mode):
         for actor in GS.get_all_actors_of_class(world, ue.StaticMeshActor):
             c = actor.static_mesh_component
             mesh = c.get_editor_property("static_mesh")
-            if mesh and mesh.get_name() == "SM_Meadow":
+            if mesh and mesh.get_name() == "SM_Meadow" and c.is_visible():
                 ue.log(f"EDEN_FLOOR {c.get_material(0).get_path_name()} {actor.get_actor_scale3d()}")
     if mode in ("Trace", "Restored"):
         switch = ue.GGYGOCharacterShadowMode

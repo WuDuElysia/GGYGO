@@ -80,6 +80,8 @@ def dependencies(registry, options, root):
 
 
 def measure_layers(registry, options):
+    from eden_soil_layers import TEXTURES
+
     ordered = dependencies(registry, options, LEVEL)
     base = set(ordered)
     garden = set(dependencies(registry, options, GARDEN))
@@ -89,6 +91,10 @@ def measure_layers(registry, options):
     linked = GARDEN in map(str, registry.get_dependencies(LEVEL, soft) or [])
     ue.log(f"EDEN_LAYER_LINK hard={GARDEN in base} soft={linked}")
     assert GARDEN not in base and LEVEL not in garden and linked, "检查两张地图的硬、软引用"
+    assert ROOT + "Meshes/SM_Meadow" in base & garden, "碰撞与显示必须共用同一份地形"
+    surfaces = {ROOT + "Textures/" + name for name in TEXTURES}
+    surfaces.add(ROOT + "Materials/M_Eden_Turf")
+    assert surfaces <= garden - base, f"地表未随庭园独立加载 {sorted(surfaces - (garden - base))}"
     project = Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_content_dir()))
     with (OUT / "layers.log").open("w", encoding="utf-8") as report:
         for group, names in (("Main", base - garden), ("Shared", base & garden), ("Garden", garden - base)):

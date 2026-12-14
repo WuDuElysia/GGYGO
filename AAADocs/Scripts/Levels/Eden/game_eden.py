@@ -35,6 +35,39 @@ def spawn_view(world, shot):
     return actor
 
 
+def follow_collection(world, pc, cameras, stream, command):
+    """同一路线连续取帧，跨两轮自然回收。停留期间不截图，不清理资源，不重启 CSV。"""
+    get_float = ue.SystemLibrary.get_console_variable_float_value
+    enabled = ue.SystemLibrary.get_console_variable_int_value("gc.AllowIncrementalReachability")
+    budget = get_float("gc.IncrementalReachabilityTimeLimit")
+    interval = get_float("gc.TimeBetweenPurgingPendingKillObjects")
+    trial = "-EdenCollection=Incremental" in ue.SystemLibrary.get_command_line().split()
+    assert enabled == int(trial) and (not trial or abs(budget-.002) < .00001), (enabled, budget)
+    assert interval > 0
+    pc.set_view_target_with_blend(cameras["Arena"], 0.)
+    for _ in range(150):
+        yield
+    assert stream.is_level_visible(), "连续录制前庭园尚未显示"
+    manager = GS.get_player_camera_manager(world, 0)
+    ue.log(f"EDEN_COLLECTION_START incremental={enabled} budget_s={budget:.4f} interval_s={interval:.2f}")
+    command(f"CsvProfile startfile={OUT.name}_Continuous.csv")
+    command("CsvProfile START")
+    for mode, names in GAME_MODES.items():
+        for name in names:
+            pc.set_view_target_with_blend(cameras[name], 0.)
+            start = GS.get_time_seconds(world)
+            while GS.get_time_seconds(world) - start < 10.:
+                yield
+            pos, _, fov = GAME_SHOTS[name]
+            assert stream.is_level_visible() and (manager.get_camera_location() - ue.Vector(*pos)).length() < 1
+            assert abs(manager.get_fov_angle() - fov) < .01
+            ue.log(f"EDEN_COLLECTION_VIEW {mode}_{name} elapsed={GS.get_time_seconds(world) - start:.3f}")
+    command("CsvProfile STOP")
+    ue.log("EDEN_COLLECTION_END")
+    for _ in range(45):
+        yield
+
+
 def survey():
     if "-game" not in ue.SystemLibrary.get_command_line().lower().split():
         raise RuntimeError("本入口只用于独立游戏进程")
@@ -73,10 +106,16 @@ def survey():
 
         yield from visit(world, pc, spawn_view, command, OUT)
         return
-    command(f'Shot -nosuffix filename="{(OUT / "Start.png").as_posix()}"')
     stream = GS.get_streaming_level(world, GARDEN)
     assert stream, "星庭缺少庭园子关卡"
     cameras = {name: spawn_view(world, shot) for name, shot in GAME_SHOTS.items()}
+    if any(p.startswith("-EdenCollection=") for p in ue.SystemLibrary.get_command_line().split()):
+        yield from follow_collection(world, pc, cameras, stream, command)
+        assert pc.get_controlled_pawn() == pawn and abs(pawn.get_actor_location().x - FIRST_X) < 200
+        pc.set_view_target_with_blend(pawn, 0.0)
+        ue.log("EDEN_GAME_VIEWS_OK")
+        return
+    command(f'Shot -nosuffix filename="{(OUT / "Start.png").as_posix()}"')
     for _ in range(40):
         yield
     for mode, names in GAME_MODES.items():

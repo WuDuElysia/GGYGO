@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','Duel','DuelStill','Lighting','Ground','Field','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','Reeds','ReedView')][string]$Mode,
     [switch]$PondMotion,
     [switch]$SwapChain,
+    [ValidateSet('Default','Incremental')][string]$CollectionStudy,
     [switch]$FarOnly,
     [string]$Engine='F:/UE5.9/UE_5.9',
     [string]$Blender='F:/SteamLibrary/steamapps/common/Blender/blender.exe',
@@ -14,6 +15,7 @@ $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '../../../..')).Path
 if ($FarOnly -and $Mode -ne 'FieldView') { throw '最远层标色只适用于 FieldView' }
 if ($SwapChain -and $Mode -notin @('Game','Residency')) { throw '交换链对照只适用于独立 Game' }
+if ($CollectionStudy -and $Mode -notin @('Game','Route')) { throw '回收对照仅限独立取景及路线试走' }
 if ($PondMotion -and $Mode -notin @('Pond','Route')) { throw '连续水面读回只适用于 Pond 和 Route' }
 if ($PrecacheKB -ge 0 -and $Mode -ne 'Entry') { throw '预读量对照仅供 Entry 使用' }
 if ($SyncHeader -ge 0 -and $Mode -notin @('Entry','Duel')) { throw '读包头对照仅供 Entry 和 Duel 使用' }
@@ -53,6 +55,14 @@ $opts=@(('"'+$project+'"'),'-unattended','-NoEpicPortal','-NoSplash','-NoLiveCod
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.EditorLoadingSavingSettings]:bAutoSaveEnable=False')
 # 默认使用离屏纹理。交换链实测会创建原生游戏窗口，只在独立测试桌面选择。
 if (!$SwapChain) { $opts+='-RenderOffScreen' }
+if ($CollectionStudy) {
+    # 只影响本次 UE 进程。保留引擎的自然回收周期，不推迟、跳过或强制插入回收。
+    $opts+=@('-LogCmds="LogGarbage Log"',("-EdenCollection="+$CollectionStudy))
+    if ($CollectionStudy -eq 'Incremental') {
+        $opts+=@('-ini:Engine:[ConsoleVariables]:gc.AllowIncrementalReachability=1',
+                 '-ini:Engine:[ConsoleVariables]:gc.IncrementalReachabilityTimeLimit=0.002')
+    }
+}
 if ($PondMotion) { $opts+='-EdenPondMotion' }
 if ($FarOnly) { $opts+='-EdenFarOnly' }
 if ($SyncHeader -ge 0) { $opts+=("-ini:Editor:[ConsoleVariables]:cook.SkipAsyncLoaderForCookedData="+$SyncHeader) }

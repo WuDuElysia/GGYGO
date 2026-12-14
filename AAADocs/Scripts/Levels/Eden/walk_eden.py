@@ -37,19 +37,24 @@ def inspect_moon(world, body):
     ue.log(f'EDEN_MOON {render.get_path_name()} bound={moon.get_path_name()} methods={lighting_methods()}')
 
 
-def inspect_surfaces():
+def inspect_surfaces(world=None):
     """冷载后核对实际材质槽、纹理依赖和 mip 设置，不导入或保存资产。"""
     from eden_blueprints import ROOT
     from eden_pcg import field_slots
     from eden_relief import CHANNELS, SCANS, TC
-    from eden_soil import LAYERS, CHANNELS as soil_channels
+    from eden_soil_layers import TEXTURES
 
-    terrain = ue.load_asset(ROOT + '/Meshes/SM_Meadow')
-    soil = ue.load_asset(ROOT + '/Materials/M_Eden_Turf')
-    assert terrain and soil and terrain.get_material(0) == soil
-    layers = {f'T_Eden{layer}_{channel}' for layer, *_ in LAYERS for channel in soil_channels}
+    if world:
+        from eden_streaming import floor_parts
+
+        terrain, soil, body, surfaces = floor_parts(world)
+        assert surfaces and not body.is_visible()
+    else:
+        terrain = ue.load_asset(ROOT + '/Meshes/SM_Meadow')
+        soil = ue.load_asset(ROOT + '/Materials/M_Eden_Turf')
+    assert terrain and soil and terrain.get_material(0) is None
     textures = ue.MaterialEditingLibrary.get_material_used_textures(soil)
-    assert {texture.get_name() for texture in textures} == layers | {'T_EdenSoilRegions'}
+    assert {texture.get_name() for texture in textures} == set(TEXTURES)
     fill = ue.MaterialEditingLibrary.get_material_default_scalar_parameter_value(soil, 'GladeFill')
     assert 0 < fill <= .4, fill
     ue.log(f'EDEN_SURFACE Turf textures={len(textures)} GladeFill={fill:.3f}')
@@ -389,7 +394,7 @@ class Walk:
                 return
             for command in ('Slate.bAllowThrottling 0', 't.MaxFPS 60', 'Editor.AsyncAssetCompilationFinishAll'):
                 ue.SystemLibrary.execute_console_command(world, command)
-            inspect_surfaces()
+            inspect_surfaces(world)
             inspect_crown(world)
             inspect_leaf_fall(world)
             from eden_pcg import FLORA_LODS, check_flora_lods

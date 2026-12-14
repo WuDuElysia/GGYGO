@@ -234,6 +234,80 @@ def field_coverage(folder):
     return "\n".join(report) + "\n"
 
 
+def collection_report(path, log):
+    """连续取景覆盖切镜和自然回收。列名按 CSV 尾部完整表头读，缺测的 GC 列不补零。"""
+    _, start, tail = log.partition("EDEN_COLLECTION_START ")
+    window, end, _ = tail.partition("EDEN_COLLECTION_END")
+    if not start or not end or "EDEN_GAME_VIEWS_OK" not in log:
+        raise ValueError("引用检查取景未走完")
+    labels = [f"{mode}_{name}" for mode, names in GAME_MODES.items() for name in names]
+    sampled = [line.split("EDEN_COLLECTION_VIEW ")[1].split()[0] for line in window.splitlines()
+               if "EDEN_COLLECTION_VIEW " in line]
+    if sampled != labels:
+        raise ValueError("镜位顺序不符")
+    cycles = window.count("GC Reachability Analysis total time:")
+    if cycles < 2 or window.count("GC purged ") < 2:
+        raise ValueError("连续取景未覆盖两轮完整回收")
+    if ("incremental=1" in window.splitlines()[0]) != ("GC Reachability iteration time:" in window):
+        raise ValueError("回收方式与实际遍历记录不符")
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        lines = list(csv.reader(source))
+    if (len(lines) < 5 or lines[-2][:len(lines[0])] != lines[0]
+            or lines[-1][:2] != ["[HasHeaderRowAtEnd]", "1"]):
+        raise ValueError("连续 CSV 未写完")
+    keys = lines[-2]
+    rows = lines[1:-2]
+
+    def samples(key):
+        column = keys.index(key)
+        values = [float(row[column]) for row in rows if column < len(row)]
+        if len(values) != len(rows) or not all(map(math.isfinite, values)):
+            raise ValueError(f"连续帧字段不完整 {key}")
+        return values
+
+    frame = samples("FrameTime")
+    gpu = samples("GPUTime")
+    gt = samples("GameThreadTime")
+    rt = samples("RenderThreadTime")
+    memory = samples("PhysicalUsedMB")
+    if min(frame) <= 0 or min(gpu) <= 0 or sum(frame) < 119000:
+        raise ValueError("连续计时不完整")
+    positions = list(zip(*(samples("View/Pos" + axis) for axis in "XYZ")))
+    forwards = list(zip(*(samples("View/Forward" + axis) for axis in "XYZ")))
+    # 树冠是折返点。往返两次位置相同，在序列内合并为同一段。
+    cuts = []
+    for i, (position, direction) in enumerate(zip(positions, forwards)):
+        name = next((k for k, shot in GAME_SHOTS.items() if math.dist(position, shot[0]) < 1), None)
+        if not name:
+            raise ValueError(f"第 {i+1} 帧未知镜位 {position}")
+        pitch, yaw = map(math.radians, GAME_SHOTS[name][1])
+        expected = (math.cos(pitch) * math.cos(yaw), math.cos(pitch) * math.sin(yaw), math.sin(pitch))
+        if math.dist(direction, expected) > .001:
+            raise ValueError(f"第 {i+1} 帧朝向不符")
+        if not cuts or cuts[-1][0] != name:
+            cuts.append((name, i))
+    order = list(GAME_SHOTS)
+    if [name for name, _ in cuts] != order + order[-2::-1]:
+        raise ValueError(f"实际路线不符 {cuts}")
+
+    gc = keys.index("Exclusive/GameThread/GarbageCollection")
+    report = [window.splitlines()[0] + f" cycles={cycles} elapsed_s={sum(frame)/1000:.3f}",
+              "View Frames Median_ms P95_ms Max_ms GTMax_ms RTMedian_ms GPUMedian_ms Over50ms Peak_MB GCMax_ms"]
+    spans = [("All", 0, len(rows))]
+    for index, (name, begin) in enumerate(cuts):
+        stop = cuts[index+1][1] if index+1 < len(cuts) else len(rows)
+        phase = "Turn" if name == order[-1] else "Level" if index < len(order) else "Revisit"
+        spans.append((f"{phase}_{name}", begin, stop))
+    for name, i, j in spans:
+        data = sorted(frame[i:j])
+        costs = [float(row[gc]) for row in rows[i:j] if gc < len(row)]
+        report.append(format_metrics(name, (
+            len(data), median(data), data[math.ceil(.95*len(data))-1], data[-1], max(gt[i:j]),
+            median(rt[i:j]), median(gpu[i:j]), sum(t > 50 for t in data), max(memory[i:j]),
+            max(costs) if costs else "N/A")))
+    return "\n".join(report) + "\n"
+
+
 def summarize(folder):
     log = (folder / "editor.log").read_text(encoding="utf-8-sig", errors="replace")
     duel = folder.name.startswith(("Duel_", "DuelStill_"))
@@ -257,6 +331,8 @@ def summarize(folder):
         if marker not in log:
             raise ValueError(f"本轮缺少 {marker}")
     root = folder.parent / "Session/Saved/Profiling/CSV"
+    if game and "EDEN_COLLECTION_START " in log:
+        return collection_report(root / (folder.name + "_Continuous.csv"), log)
     result = ["Shot FrameMedian_ms FrameP95_ms FrameMax_ms GameMedian_ms GPUMedian_ms ProcessPeak_MB Frames Over50ms"]
     modes = MODES if "EDEN_MOON " in log else BASELINE
     views = SHADOW_SHOTS

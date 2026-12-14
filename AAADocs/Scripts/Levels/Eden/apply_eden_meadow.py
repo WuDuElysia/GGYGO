@@ -10,7 +10,7 @@ import unreal as ue
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_eden import ROOT, AS, make_material, need, save
 from eden_pcg import WIND_MESHES, FLORA_LODS, bind_field_material, field_slots, check_flora_lods
-from eden_soil import LAYERS, CHANNELS
+from eden_soil_layers import TEXTURES
 from walk_eden import OUT, inspect_surfaces
 
 
@@ -77,9 +77,8 @@ def apply():
         result = "EDEN_LANDMARKS_OK"
     elif OUT.name.startswith("Ground_"):
         targets = ("Turf", "Silkgrass")
-        paths = [f"Textures/T_Eden{layer}_{channel}" for layer, *_ in LAYERS for channel in CHANNELS]
+        paths = [f"Textures/{name}" for name in TEXTURES]
         paths += [
-            "Textures/T_EdenSoilRegions",
             "Textures/T_EdenVenation",
             "Textures/T_EdenVenation_N",
             "Materials/MPC_EdenBreeze",

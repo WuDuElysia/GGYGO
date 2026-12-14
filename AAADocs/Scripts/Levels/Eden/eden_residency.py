@@ -41,6 +41,31 @@ def record(world, tag, elapsed):
     return len(set(PROBES).intersection(meshes)), sum(actors.get(k, 0) for k in PROBES)
 
 
+def check_floor(world, tag, show, loaded):
+    """只查实存的图元和资源，不能为验证而加载纹理。旧版和新方案用同一路线。"""
+    ground = ue.find_object(None, "/Game/Map/Eden/Meshes/SM_Meadow.SM_Meadow")
+    assert ground, tag
+    soil = ue.find_object(None, "/Game/Map/Eden/Materials/M_Eden_Turf.M_Eden_Turf")
+    from eden_soil_layers import TEXTURES
+
+    count = sum(bool(ue.find_object(None, f"/Game/Map/Eden/Textures/{key}.{key}")) for key in TEXTURES)
+    parts = [a.static_mesh_component for a in GS.get_all_actors_of_class(world, ue.StaticMeshActor)
+             if a.static_mesh_component.get_editor_property("static_mesh") == ground]
+    collision = [c for c in parts if c.get_collision_enabled() != ue.CollisionEnabled.NO_COLLISION]
+    visible = [c for c in parts if c.is_visible()]
+    separate = ground.get_material(0) is None
+    ue.log(f"EDEN_FLOOR {tag} separate={separate} blocking={len(collision)} drawn={len(visible)} "
+           f"surface={bool(soil)} textures={count}")
+    assert len(collision) == 1 and str(collision[0].get_collision_profile_name()) == "BlockAll", tag
+    assert len(visible) == (int(show) if separate else 1), tag
+    if visible:
+        assert soil and visible[0].get_material(0) == soil, tag
+    if loaded or not separate:
+        assert soil and count == len(TEXTURES), tag
+    elif tag in ("Start", "Collected"):
+        assert not soil and count == 0, tag
+
+
 def visit(world, pc, spawn_view, command, out):
     """相机沿着阶梯进入加载区，在白光前等待检查。镜头切回阶梯模拟离开，不更改游戏出口。"""
     pawn = pc.get_controlled_pawn()
@@ -78,6 +103,7 @@ def visit(world, pc, spawn_view, command, out):
         ue.log(f"EDEN_VISIT {tag} ready={ready:.3f}s ticks={len(frames)} longest={max(frames):.2f}ms "
                f"over50={sum(v > 50 for v in frames)} position={pos}")
         loaded, actors = record(world, tag, now-start)
+        check_floor(world, tag, visible, inside)
         assert actors == (len(PROBES) - 1 + 111 if visible else 0), (tag, actors)
         if inside or tag == "Start":
             assert loaded == (len(PROBES) if inside else 0), (tag, loaded)
@@ -87,6 +113,7 @@ def visit(world, pc, spawn_view, command, out):
             for _ in range(45):
                 yield
             assert record(world, "Collected", time.perf_counter()-start) == (0, 0)
+            check_floor(world, 'Collected', False, False)
         command(f'Shot -nosuffix filename="{(out / (tag + ".png")).as_posix()}"')
         for _ in range(12):
             yield
