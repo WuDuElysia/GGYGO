@@ -90,6 +90,14 @@ def apply():
     for path in paths:
         need(AS.does_asset_exist(ROOT + "/" + path), "缺少现有星庭资产 " + path)
     if targets == ("Water",):
+        from eden_breeze import FIELD
+        from eden_pond_contact import wire_contacts
+
+        breeze = need(AS.load_asset(FIELD), FIELD)
+        changed = wire_contacts(breeze)
+        if changed:
+            need(ue.BlueprintEditorLibrary.compile_blueprint(breeze), "步迹蓝图编译失败")
+        ue.log(f"EDEN_CONTACT changed={changed}")
         sky, stars = [need(AS.load_asset(ROOT + "/" + p), p) for p in paths[:2]]
     for name in targets:
         make_material(name, sky, stars, None, rebuild=True)
@@ -99,6 +107,8 @@ def apply():
         need(AS.load_asset(f"{ROOT}/Materials/M_Eden_{key}"), "缺少场景材质 " + key)
     ue.SystemLibrary.execute_console_command(editor.get_editor_world(), "Editor.AsyncAssetCompilationFinishAll")
     inspect_surfaces()
+    if targets == ("Water",) and changed:
+        save(breeze)
     ue.log(result)
 
 

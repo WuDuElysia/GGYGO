@@ -4,9 +4,91 @@
 
 import unreal as ue
 
+from eden_breeze import PARAMETERS, collection
+from eden_pond_contact import POINTS, ripple_collection
+
 ED = ue.MaterialEditingLibrary
 MP = ue.MaterialProperty
 CM = ue.CustomMaterialOutputType
+
+# 世界坐标下的有限波列。点波扰动倒影，连续入水点之间的斜浪沿路径向外推进。
+RIPPLES = """
+float pixelCM = length(fwidth(Pos.xy));
+float fresh = Clock - Impact.b;
+[branch] if (fresh < -.04 || fresh >= .89 || Gain <= 0.)
+    return float3(0.,0.,0.);
+float fade = (1.-smoothstep(970.,2350.,length(Eye-Pos))) * (1.-smoothstep(2.,8.,pixelCM));
+float3 result = 0.;
+float2 local = Pos.xy - Impact.xy;
+[branch] if (fade > 0. && dot(local,local) < 1400.*1400.)
+{
+    float4 samples[5] = {Impact, Trail1, Trail2, Trail3, Trail4};
+    float2 chop = sin(Pos.xy*float2(.124,.16)+Pos.yx*.069+float2(1.3,-2.1)*Clock);
+    float grain = .5+.5*sin(dot(Pos.xy,float2(.37,-.21))+chop.x*2.3+Clock*.82);
+    float froth = smoothstep(-.58,.98,chop.y+chop.x*.47+grain*.52);
+    [unroll] for(int i=0;i<5;++i)
+    {
+        float4 pulseSample = samples[i];
+        float age = Clock - pulseSample.b;
+        float2 d = Pos.xy - pulseSample.xy;
+        float r2 = dot(d,d);
+        [branch] if (age >= 0. && age < .89 && r2 < 182.*182.)
+        {
+            float r = sqrt(r2);
+            float2 outward = d / max(4.,r);
+            float life = smoothstep(.0,.043,age)*(1.-smoothstep(.13,.89,age));
+            float radius = 9.+age*(168.-41.*age);
+            float x = (r-radius+dot(chop,outward)*(1.7+age*1.92))/(1.+age*.63);
+            float crest = exp2(-.071*x*x);
+            float shoulder = exp2(-.023*(x+11.)*(x+11.));
+            float back = exp2(-.019*(x+22.)*(x+22.));
+            float pulse = life*pulseSample.a*(.69+.24*chop.x);
+            float slope = .041*x*crest - .013*(x+11.)*shoulder + .006*(x+22.)*back;
+            result.xy += pulse*outward*slope;
+            // 只让朝向亮部的短弧显色，其余波纹由法线驱动，随背景变色。
+            float glint = smoothstep(.08,.94,dot(outward,float2(.77,-.64))+.39*chop.y);
+            result.z += pulse*glint*froth*(.21*crest+.05*shoulder);
+        }
+        // 对相邻采样点的水龄做插值，不连接传送、长时间停步或换人的两端。
+        float4 older = samples[min(i+1,4)];
+        float2 stepVec = older.xy - pulseSample.xy;
+        float step2 = dot(stepVec, stepVec);
+        [branch] if (step2 > 1. && step2 < 320.*320. && pulseSample.b-older.b < .39 &&
+                     r2 < 402.*402. && age >= 0. && age < .82)
+        {
+            float t = dot(d,stepVec)/step2;
+            float a = age + saturate(t)*(pulseSample.b-older.b);
+            float2 side = float2(-stepVec.y,stepVec.x)*rsqrt(step2);
+            float crossD = dot(d,side);
+            float waveD = abs(crossD) - (13.+a*(151.-46.*a)) + 2.7*chop.x + 1.6*chop.y;
+            float envelope = smoothstep(-.08,.04,t)*(1.-smoothstep(.92,1.08,t));
+            float wakeLife = envelope*(1.-smoothstep(.12,.82,a))*lerp(pulseSample.a,older.a,saturate(t));
+            float foremost = exp2(-.031*waveD*waveD);
+            float secondary = exp2(-.027*(waveD+13.)*(waveD+13.));
+            result.xy += wakeLife*side*sign(crossD)*(.037*waveD*foremost - .019*(waveD+13.)*secondary);
+            result.z += wakeLife*(.12+.73*froth)*(.65*foremost+.18*secondary);
+        }
+    }
+    // 紧贴腿部的短波随移动速度增强，角色停稳或上岸后只保留已经发出的波。
+    float2 tail = Wake.xy - Footprint.xy;
+    float lag = length(tail);
+    float2 axis = tail / max(1.,lag);
+    float2 q = Pos.xy - Footprint.xy;
+    float immersion = 1.-smoothstep(82.,88.,Footprint.z-Pos.z);
+    float skim = smoothstep(7.,61.,lag)*(1.-smoothstep(202.,270.,lag))*immersion;
+    float along = dot(q,axis);
+    float2 side = float2(-axis.y,axis.x);
+    float across = dot(q,side);
+    float span = 14.+.23*along;
+    float b = abs(across)-span+chop.y*3.2;
+    float trail = skim*smoothstep(-24.,6.,along)*(1.-smoothstep(15.,156.,along));
+    float ridge = trail*exp2(-.012*b*b);
+    float center = trail*exp2(-.0016*across*across);
+    result.xy += ridge*(.019*b)*(side*sign(across)-.28*axis) + center*.071*chop;
+    result.z += ridge*(.19+.86*grain)+center*froth*(.19+.58*grain);
+}
+return result*(fade*Gain);
+"""
 
 # 用世界坐标驱动长波，近处叠加被长波带动的细波。按投影足迹先过滤，再按距离衰减。
 NORMAL = """
@@ -31,7 +113,7 @@ float nearWeight = 1. - smoothstep(9.,43.,distanceM);
     weight *= .912;
 }
 float patches = .84+.24*sin(dot(p,float2(.52,-.47)) + .69*t+push.y);
-return normalize(float3(grad*WaveStrength*patches,1.));
+return normalize(float3(grad*WaveStrength*patches+Ripple.xy,1.));
 """
 
 # 底色缩放进入 Single Layer Water 的 ColorScaleBehindWater，仅对透过水面看到的水底生效。
@@ -118,7 +200,8 @@ float stroke = smoothstep(.018,.047,slope)*smoothstep(-.3,1.37,sway);
 float silver = stroke*stroke*(.14+.86*skySide)*smoothstep(.0,.45,layer);
 float3 gleam = float3(.48,.87,1.)*silver;
 float3 bank = float3(.29,.59,.57)*foam;
-return bank + gleam + tint*layer + reflection*(.08+.83*fresnel)*MirrorGain;
+float3 crestLight = float3(.34,.82,.96)*Ripple.z*smoothstep(0.,.095,layer);
+return crestLight + bank + gleam + tint*layer + reflection*(.08+.83*fresnel)*MirrorGain;
 """
 
 
@@ -150,8 +233,15 @@ def connect_water(mat, volume, sky, stars, shore, expr, link, apply):
     common = dict(Pos=expr(ue.MaterialExpressionWorldPosition, -2750, -380),
                   Eye=expr(ue.MaterialExpressionCameraPositionWS, -2750, -220),
                   Clock=expr(ue.MaterialExpressionTime, -2750, -60))
+    movement = dict(common)
+    for mpc, names, start in ((ripple_collection(), POINTS, -1890), (collection(), PARAMETERS, -640)):
+        for i, name in enumerate(names):
+            movement[name] = expr(ue.MaterialExpressionCollectionParameter, -3870, start + i*214,
+                                  collection=mpc, parameter_name=name)
+    movement["Gain"] = scalar("ContactGain", "04 涉水", 1., 2., -1900)
+    ripple = custom("涉水 · 五处波源与近身水脊", RIPPLES, movement, -2440, -1350)
     wave = custom("风场与分级细波", NORMAL, dict(
-        **common, WindSpeed=scalar("WindSpeed", "01 风与反射", 1., 3., 110),
+        **common, Ripple=ripple, WindSpeed=scalar("WindSpeed", "01 风与反射", 1., 3., 110),
         WaveStrength=scalar("WaveStrength", "01 风与反射", 1.06, 3., 310)), -1420, -180)
     apply(wave, MP.MP_NORMAL)
     apply(scalar("Roughness", "01 风与反射", .178, .65, 510), MP.MP_ROUGHNESS)
@@ -167,7 +257,7 @@ def connect_water(mat, volume, sky, stars, shore, expr, link, apply):
         Bottom=expr(ue.MaterialExpressionSceneDepthWithoutWater, -2260, -570),
         SurfaceZ=expr(ue.MaterialExpressionPixelDepth, -2260, -685)), -1580, -605, CM.CMOT_FLOAT1)
     glow = custom("夜空倒影与接触水线", SURFACE, dict(
-        **common, Wave=wave, Thickness=depth, Shallows=profile,
+        **common, Wave=wave, Ripple=ripple, Thickness=depth, Shallows=profile,
         MirrorGain=scalar("MirrorGain", "01 风与反射", 1., 3., 1370),
         EdgeGain=scalar("EdgeGain", "03 浅滩", 1.06, 2., 1570),
         Shore=expr(ue.MaterialExpressionTextureObject, -1850, -1070, texture=shore),
@@ -206,6 +296,14 @@ def inspect_water(mat):
         node = ED.get_material_property_input_node(mat, pin)
         assert isinstance(node, ue.MaterialExpressionCustom), node
         assert node.get_editor_property("code").replace("\r\n", "\n").strip() == source.strip(), pin
+    glow = ED.get_material_property_input_node(mat, MP.MP_EMISSIVE_COLOR)
+    (ripple,) = [n for n in ED.get_inputs_for_material_expression(mat, glow)
+                 if isinstance(n, ue.MaterialExpressionCustom)
+                 and n.get_editor_property("code").replace("\r\n", "\n").strip() == RIPPLES.strip()]
+    assert ripple in ED.get_inputs_for_material_expression(mat, ED.get_material_property_input_node(mat, MP.MP_NORMAL))
+    fields = [n for n in ED.get_inputs_for_material_expression(mat, ripple)
+              if isinstance(n, ue.MaterialExpressionCollectionParameter)]
+    assert tuple(str(n.get_editor_property("parameter_name")) for n in fields) == (*POINTS, *PARAMETERS)
     (volume,) = [node for node in ED.get_material_expressions(mat)
                  if isinstance(node, ue.MaterialExpressionSingleLayerWaterMaterialOutput)]
     scattering, absorption, phase, bed = ED.get_inputs_for_material_expression(mat, volume)

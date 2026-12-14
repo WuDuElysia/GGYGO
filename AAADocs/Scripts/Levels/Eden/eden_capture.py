@@ -11,6 +11,7 @@ from pathlib import Path
 from statistics import median
 
 # 近地、平地、树冠与池岸用同一组镜位和固定视角。沿用关卡厘米坐标。
+WADE_SHOT = ((6040, 5630, 268), (-24., 0.), 86.)
 SHOTS = {
     "Meadow": ((4300, 400, 145), (-26, 0), 51),
     "Arena": ((5680, -1, 255), (-7, 0), 77),
@@ -364,6 +365,28 @@ def verify_canopy_pans(folder, log):
             last = float(elapsed)
 
 
+def verify_wading(folder, log):
+    """旧版只有涉水动线。带录像的接入版还须验证波源记录与每一帧实际尺寸。"""
+    if "EDEN_WADE_OK " not in log or "EDEN_FORD_IN " not in log or "EDEN_FORD_OUT " not in log:
+        raise ValueError("涉水或上岸记录缺失")
+    if "-EdenWadeMotion" not in log and "EDEN_WADE_OK film=True" not in log:
+        return
+    if "EDEN_RIPPLE_OK " not in log or "EDEN_WADE_OK film=True" not in log:
+        raise ValueError("涉水波源未经过往返验证")
+    samples = re.findall(r"EDEN_WADE_FRAME (\w+) ([\d.]+)", log)
+    if len(samples) != 168:
+        raise ValueError("涉水录制帧数不符")
+    previous = 0.
+    for i, (tag, elapsed) in enumerate(samples):
+        if tag != f"Wade_{i:03d}" or float(elapsed) <= previous:
+            raise ValueError(f"涉水第 {i} 帧次序或时刻不符")
+        with (folder / (tag + ".png")).open("rb") as frame:
+            frame.seek(16)
+            if struct.unpack(">II", frame.read(8)) != (1920, 1080):
+                raise ValueError(f"涉水第 {i} 帧尺寸不符")
+        previous = float(elapsed)
+
+
 def summarize(folder):
     log = (folder / "editor.log").read_text(encoding="utf-8-sig", errors="replace")
     duel = folder.name.startswith(("Duel_", "DuelStill_"))
@@ -392,6 +415,11 @@ def summarize(folder):
     result = ["Shot FrameMedian_ms FrameP95_ms FrameMax_ms GameMedian_ms GPUMedian_ms ProcessPeak_MB Frames Over50ms"]
     modes = MODES if "EDEN_MOON " in log else BASELINE
     views = SHADOW_SHOTS
+    if folder.name.startswith("Wade_"):
+        verify_wading(folder, log)
+        metrics = read_capture(root / (folder.name + "_Enter_Ford.csv"), WADE_SHOT)
+        result.append(format_metrics("Enter_Ford", metrics))
+        return "\n".join(result) + "\n"
     if game or folder.name.startswith("Route_"):
         modes, views = GAME_MODES, GAME_SHOTS
     if folder.name.startswith("Pond_"):

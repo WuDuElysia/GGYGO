@@ -1,9 +1,10 @@
 # @file run_eden.ps1
 # @brief 星庭离线样件、UE 5.9 副本制作或独立单人试走，永不接管已打开的编辑器。
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Environment','CrownCost','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','Reeds','ReedView')][string]$Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Wade','Environment','CrownCost','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','Reeds','ReedView')][string]$Mode,
     [switch]$PondMotion,
     [switch]$CanopyMotion,
+    [switch]$WadeMotion,
     [switch]$SwapChain,
     [ValidateSet('Default','Incremental')][string]$CollectionStudy,
     [switch]$FarOnly,
@@ -17,6 +18,7 @@ $root=(Resolve-Path (Join-Path $PSScriptRoot '../../../..')).Path
 if ($FarOnly -and $Mode -ne 'FieldView') { throw '最远层标色只适用于 FieldView' }
 if ($SwapChain -and $Mode -notin @('Game','Residency')) { throw '交换链对照只适用于独立 Game' }
 if ($CollectionStudy -and $Mode -notin @('Game','Route')) { throw '回收对照仅限独立取景及路线试走' }
+if ($WadeMotion -and $Mode -ne 'Wade') { throw '涉水录像仅适用于 Wade' }
 if ($CanopyMotion -and ($Mode -ne 'Route' -or $PondMotion)) { throw '树冠实拍需单独使用 Route' }
 if ($PondMotion -and $Mode -notin @('Pond','Route')) { throw '连续水面读回只适用于 Pond 和 Route' }
 if ($PrecacheKB -ge 0 -and $Mode -ne 'Entry') { throw '预读量对照仅供 Entry 使用' }
@@ -36,7 +38,7 @@ if ($Mode -eq 'Study') {
 $project=Join-Path $root 'GGYGO.uproject'
 if ((Get-Content -Raw -LiteralPath $project | ConvertFrom-Json).EngineAssociation -ne '5.9') { throw '仅限 5.9 工程' }
 $duel=$Mode -in @('Duel','DuelStill')
-$measure=$duel -or $Mode -in @('Measure','Environment','CrownCost','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Queue','Route')
+$measure=$duel -or $Mode -in @('Measure','Wade','Environment','CrownCost','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Queue','Route')
 $map=Join-Path $root 'Content/Map/Eden/L_Eden.umap'
 if ($Mode -eq 'Build' -and (Test-Path -LiteralPath $map)) { throw '星庭地图已经存在，拒绝覆盖' }
 if (($measure -or $Mode -in @('Walk','Game','Residency','Lighting','CrownShadows','Load','Entry','Inherit','GardenLayer')) -and !(Test-Path -LiteralPath $map)) { throw '星庭尚未制作' }
@@ -65,6 +67,7 @@ if ($CollectionStudy) {
                  '-ini:Engine:[ConsoleVariables]:gc.IncrementalReachabilityTimeLimit=0.002')
     }
 }
+if ($WadeMotion) { $opts+='-EdenWadeMotion' }
 if ($CanopyMotion) { $opts+='-EdenCanopyMotion' }
 if ($PondMotion) { $opts+='-EdenPondMotion' }
 if ($FarOnly) { $opts+='-EdenFarOnly' }
@@ -116,7 +119,7 @@ if ($Mode -eq 'Build') {
     $walkScript='walk_eden.py'
     $desktop=@('-ResX=1536','-ResY=864')
     if ($measure -or $Mode -in @('FieldView','ReedView')) {
-        $walkScript=if($duel){'duel_eden.py'}else{'measure_eden.py'}
+        $walkScript=if($duel){'duel_eden.py'}elseif($Mode -eq 'Wade'){'wade_eden.py'}else{'measure_eden.py'}
         # 离屏虚拟桌面要能容纳 1080p 游戏区和浮窗边框。
         $desktop=@('-ResX=2560','-ResY=1440')
         $opts+=@('-csvGpuStats','-NoVSync','-NoScreenMessages')

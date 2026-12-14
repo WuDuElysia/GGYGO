@@ -61,6 +61,8 @@ def breeze_class():
     empty = g.math('MakeColor', 860, -530, B=-5000., A=0.)
     clear = publish((update, 'else'), 'Footprint', empty, 1280, -360)
     publish((clear, 'then'), 'Wake', empty, 1740, -360)
+    from eden_pond_contact import wire_contacts
+    wire_contacts(g.asset)
     return g.finish()
 
 
