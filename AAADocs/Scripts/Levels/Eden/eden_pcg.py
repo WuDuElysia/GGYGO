@@ -1,4 +1,6 @@
-"""制作可在 UE 中直接调整的 PCG 图。点、密度、形态与实例化都保留为图上的数据。"""
+"""@file eden_pcg.py
+@brief 制作可在 UE 中直接调整的 PCG 图。点、密度、形态与实例化都保留为图上的数据。
+"""
 
 import csv
 import math
@@ -11,7 +13,7 @@ GRAPH = ROOT + '/PCG/PCG_Eden_Garden'
 INNER_MESHES = {name for layer in INNER_LAYERS for name in LAYERS[layer][-1]}
 WIND_MESHES = INNER_MESHES | {'MeadowRush'}
 WIND_STOP_CM = 2500
-MATERIALS = {'Stone': 'Rock', 'Fir': 'Conifer', 'Grass': 'Silkgrass', 'Sward': 'Silkgrass', 'Lilies': 'Silkgrass'}
+MATERIALS = {'Reed': 'Cattail', 'Stone': 'Rock', 'Fir': 'Conifer', 'Grass': 'Silkgrass', 'Sward': 'Silkgrass', 'Lilies': 'Silkgrass'}
 FLORA = {
     name: MATERIALS.get(key, 'Reeds')
     for key, (_, _, _, _, _, meshes) in LAYERS.items()
@@ -123,7 +125,7 @@ FLORA_LODS = {
     'StarLily': ((0.238, 0.168), (0.127, 0.063)),
     'MeadowRush': ((0.207, 0.48), (0.116, 0.16)),
     'RoyalFern': ((0.115, 0.42), (0.040, 0.12)),
-    'Cattail': ((0.116, 0.44), (0.036, 0.12)),
+    'Cattail': ((0.710, None), (0.320, None)),  # 独立制作穗轴，禁用自动减面。
     'StarBell': ((0.098, 0.41), (0.037, 0.11)),
     'SunCup': ((0.098, 0.41), (0.037, 0.11)),
     'RiverPebbles': ((0.114, 0.50), (0.042, 0.18)),
@@ -154,6 +156,7 @@ def check_flora_lods(key, mesh, *, allow_previous=False):
 def make_flora_lods(key, mesh):
     """仅为尚无额外 LOD 的植被原型创建降面层级，已有层级只读检查。"""
     sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+    need(key != 'Cattail', '香蒲应导入独立制作的层级')
     if sm.get_lod_count(mesh) == 1:
         entries = []
         for size, ratio in ((1.0, 1.0), *FLORA_LODS[key]):

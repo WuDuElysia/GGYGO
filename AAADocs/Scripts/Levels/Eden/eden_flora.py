@@ -1,4 +1,6 @@
-"""生成小型生态模型和贴地种植候选。Blender 与 UE PCG 使用同一份地形采样。"""
+"""@file eden_flora.py
+@brief 生成小型生态模型和贴地种植候选。Blender 与 UE PCG 使用同一份地形采样。
+"""
 
 import csv
 import math
@@ -32,23 +34,14 @@ def blade(part, origin, angle, width, reach, rise, droop, pigment, segments):
                 part.face(k - 4, k - 3, k, k - 1)
 
 
-def tussock(part, rng, rush):
+def tussock(part, rng):
     r = rng.uniform
-    for i in range(30 if rush else 22):
+    for i in range(22):
         a = i * 2.39996
         p = direction(a, r(0.015, 0.21), -0.042)
-        h = r(0.46, 1.34) if rush else r(0.12, 0.38)
+        h = r(0.12, 0.38)
         pigment = (r(0.05, 0.18), r(0.21, 0.46), r(0.08, 0.18))
-        blade(part, p, a, r(0.009, 0.018), r(0.07, 0.36), h, h * r(0.09, 0.57), pigment, 4 if rush else 2)
-        if rush and i % 8 == 2:
-            top = p + direction(a, 0.13, h + 0.31)
-            part.tube([p, top], [0.008, 0.005], (0.15, 0.33, 0.059), 5)
-            part.tube(
-                [top + UP * z for z in (-0.048, -0.03, 0.122, 0.147, 0.19)],
-                [0.008, 0.026, 0.026, 0.006, 0.002],
-                (0.26, 0.103, 0.035),
-                8,
-            )
+        blade(part, p, a, r(0.009, 0.018), r(0.07, 0.36), h, h * r(0.09, 0.57), pigment, 2)
 
 
 def bells(part, rng, warm):
@@ -312,10 +305,11 @@ def preview_instances(scene, source, positions, rng):
 
 def make_flora(part_class, scene, beach, directory, export):
     from eden_highland import silver_fir
+    import eden_cattail
 
     specimens = {
-        'Grass': [('MeadowRush', lambda p, r: tussock(p, r, False))],
-        'Reed': [('Cattail', lambda p, r: tussock(p, r, True))],
+        'Grass': [('MeadowRush', tussock)],
+        'Reed': [('Cattail', eden_cattail.create)],
         'Fern': [('RoyalFern', fern)],
         'Stone': [('RiverPebbles', stone)],
         'Bloom': [('StarBell', lambda p, r: bells(p, r, False)), ('SunCup', lambda p, r: bells(p, r, True))],
@@ -338,14 +332,20 @@ def make_flora(part_class, scene, beach, directory, export):
     rng = random.Random(735)
     for kind, variants in specimens.items():
         for variant, (name, author) in enumerate(variants):
-            part = part_class('SM_Eden_' + name, 'Rock' if kind == 'Stone' else 'Reeds')
-            # 单独修订花草原型时，与全场生成使用同一确定性种子。
-            if name in ('Silkgrass', 'StarLily'):
-                author(part, random.Random(933 if name == 'Silkgrass' else 934))
+            if name == 'Cattail':
+                destination = directory / 'Cattail' if export else None
+                if destination:
+                    destination.mkdir(exist_ok=True)
+                obj = author(rng, destination)
             else:
-                author(part, rng)
-            obj = part.finish(kind == 'Stone')
-            if export:
+                part = part_class('SM_Eden_' + name, 'Rock' if kind == 'Stone' else 'Reeds')
+                # 单独修订花草原型时，与全场生成使用同一确定性种子。
+                if name in ('Silkgrass', 'StarLily'):
+                    author(part, random.Random(933 if name == 'Silkgrass' else 934))
+                else:
+                    author(part, rng)
+                obj = part.finish(kind == 'Stone')
+            if export and name != 'Cattail':
                 bpy.ops.object.select_all(action='DESELECT')
                 obj.select_set(True)
                 bpy.context.view_layer.objects.active = obj

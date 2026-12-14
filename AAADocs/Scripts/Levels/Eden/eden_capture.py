@@ -16,6 +16,7 @@ SHOTS = {
     "Bough": ((9850, -430, 460), (23, 6), 58),
     "Shore": ((5830, 4520, 145), (-4, 63), 75),
 }
+REED_RANGES = {f"Reed{m:02}": m for m in (2, 4, 6, 8, 11, 15, 19, 24, 31, 42, 58, 76)}
 FIELD_SHOTS = dict(Arena=SHOTS["Arena"], Shore=SHOTS["Shore"], High=((6200, 0, 1540), (-27, 0), 77))
 
 # 贴近根系观察木纹，再隔着草场看远山。两次经过完全沿用关卡参数。
@@ -164,6 +165,38 @@ def format_metrics(tag, metrics):
     return tag + " " + " ".join(f"{v:.2f}" if isinstance(v, float) else str(v) for v in metrics)
 
 
+def reed_coverage(folder):
+    """固定同一株的中心取样框，随透视缩小。只比较色标占比，不以像素数反推实例数。"""
+    from PIL import Image
+
+    log = (folder / "editor.log").read_text(encoding="utf-8-sig", errors="replace")
+    if not all(marker in log for marker in ("EDEN_REED_TARGET ", "EDEN_FIELD_VIEW_OK", "EDEN_WALK_OK")):
+        raise ValueError("缺少香蒲定位、标色或试走结果")
+    report = ["斜距_m 近档红 中档绿 远档品红 优势色档"]
+    observed = []
+    for name, distance in REED_RANGES.items():
+        with Image.open(folder / f"Field_{name}.png") as frame:
+            if frame.size != (1920, 1080):
+                raise ValueError("香蒲画面尺寸与标定不符")
+            dx, dy = round(600/distance), round(890/distance)
+            sample = frame.crop((960-dx, 540-dy, 960+dx, 540+dy)).convert("RGB")
+        counts = [0, 0, 0]
+        for r, g, b in sample.getdata():
+            if r > 150 and r-g > 60 and r-b > 55:
+                counts[0] += 1
+            elif g > 150 and g-r > 50 and g-b > 40:
+                counts[1] += 1
+            elif r > 150 and r-g > 60 and b-g > 40:
+                counts[2] += 1
+        dominant = counts.index(max(counts)) if max(counts) >= max(10, .90*sum(counts)) else None
+        if dominant is not None and (not observed or observed[-1] != dominant):
+            observed.append(dominant)
+        report.append(f"{distance} {counts[0]} {counts[1]} {counts[2]} {dominant if dominant is not None else '不确定'}")
+    if observed != [0, 1, 2]:
+        raise ValueError("未按距离观察到三档独立色标\n" + "\n".join(report))
+    return "\n".join(report) + "\n"
+
+
 def field_coverage(folder):
     """按相机射线与场地平面的交点估算品红覆盖。叶高、遮挡和泛光会改变比例，不能当作实例数。"""
     from PIL import Image
@@ -278,8 +311,8 @@ def summarize(folder):
 
 if __name__ == "__main__":
     folder = Path(sys.argv[1]).resolve()
-    if folder.name.startswith("FieldView_"):
-        report = field_coverage(folder)
+    if folder.name.startswith(("FieldView_", "ReedView_")):
+        report = reed_coverage(folder) if folder.name.startswith("ReedView_") else field_coverage(folder)
         (folder / "field_lod.log").write_text(report, encoding="utf-8")
         print(report)
         sys.exit(0)

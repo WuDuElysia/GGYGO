@@ -43,12 +43,14 @@ def load_texture_set(import_one, save, sources):
         fresh = not AS.does_asset_exist(path)
         tex = import_one(name, False, defer_save=True)
         size = 4096 if name.startswith('T_EdenLoam_') else 2048
+        if name.startswith('T_EdenCattail_'):
+            size = 1024
         if name in ('T_EdenHeartwood_N', 'T_EdenHeartwood_Age'):
             size = 4096
         # 冷载异步编译期间，渲染用的资源可能仍是占位纹理。这里核对当前平台实际构建的最高级。
         built = tex.blueprint_get_built_texture_size()
         need(built.x == size and built.y == size,
-             f'{path} 地表纹理期望 {size}×{size}，实际 {built.x}×{built.y}')
+             f'{path} 纹理期望 {size}×{size}，实际 {built.x}×{built.y}')
         srgb = compression == TC.TC_DEFAULT
         if fresh:
             tex.set_editor_properties(dict(compression_settings=compression, srgb=srgb))

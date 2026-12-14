@@ -14,6 +14,7 @@ import eden_surfaces as surfaces
 import eden_soil as soil
 import eden_water as water
 import eden_breeze as breeze
+import eden_reeds as reeds
 import eden_leaf_fall as leaves
 import eden_relief as relief
 from eden_blueprints import AS, ROOT, gate_blueprint, need, step_blueprint
@@ -121,7 +122,8 @@ def import_one(name, mesh, *, update_mesh=False, defer_save=False):
         if not (mesh and update_mesh):
             return item
     extension = '.fbx' if mesh else '.jpg' if name.endswith('_BC') else '.png'
-    f = SOURCE / (name + extension)
+    directory = SOURCE / 'Cattail' if key == 'Cattail' or name.startswith('T_EdenCattail_') else SOURCE
+    f = directory / (name + extension)
     need(f.is_file(), str(f))
     task = ue.AssetImportTask()
     task.set_editor_properties(
@@ -252,10 +254,10 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
         ), '缺少单层水输出')
     if any(key in CHANNEL[k] for k in NANITE):
         ED.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_NANITE, True)
-    if key in FLORA.values():
+    if key in FLORA.values() or key in reeds.MATERIALS:
         ED.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES, True)
     mat.set_editor_property('two_sided', key != 'Cloudbank')
-    lit = key in ('Rock', 'Reeds', 'Rosette', 'Turf', 'Moonflower', 'Silkgrass', 'Water', 'Blossom', 'Bark', 'Orchard', 'Conifer')
+    lit = key in reeds.MATERIALS or key in ('Rock', 'Reeds', 'Rosette', 'Turf', 'Moonflower', 'Silkgrass', 'Water', 'Blossom', 'Bark', 'Orchard', 'Conifer')
     if not lit:
         mat.set_editor_property('shading_model', ue.MaterialShadingModel.MSM_UNLIT)
     if key in ('Glass', 'Radiance', 'Underglow', 'Shaft'):
@@ -278,6 +280,10 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
     def constant(v, y):
         return expr(ue.MaterialExpressionConstant, -190, y, r=float(v))
 
+    if key in reeds.MATERIALS:
+        reeds.shade(key, mat, import_one, save, expr, link, apply)
+        save(mat)
+        return mat
     if key == 'Water':
         water.connect_water(mat, volume, sky, stars, import_one('T_EdenShore', False), expr, link, apply)
         ue.SystemLibrary.execute_console_command(
@@ -569,6 +575,9 @@ def make_meshes(progress):
     field = make_material('Silkgrass_Field', sky, stars, progress)
     meshes = {}
     for key, slots in CHANNEL.items():
+        if key == 'Cattail':
+            meshes[key] = reeds.make_reeds(SOURCE / 'Cattail', import_one, make_material, save)
+            continue
         mesh = import_one('SM_' + key, True)
         array = mesh.get_editor_property('static_materials')
         need(len(array) >= len(slots), '缺少材质槽 ' + key)

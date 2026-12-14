@@ -393,8 +393,12 @@ class Walk:
             inspect_crown(world)
             inspect_leaf_fall(world)
             from eden_pcg import FLORA_LODS, check_flora_lods
+            from eden_reeds import MESH, inspect as inspect_reeds
 
+            inspect_reeds(ue.load_asset(MESH))
             for key in FLORA_LODS:
+                if key == 'Cattail':
+                    continue
                 check_flora_lods(key, ue.load_asset('/Game/Map/Eden/Meshes/Flora/SM_Eden_' + key))
             self.stage = 'Start'
             self.begin_play(world)

@@ -12,6 +12,7 @@ import unreal as ue
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eden_capture import (
     FIELD_SHOTS,
+    REED_RANGES,
     DETAIL_MODES,
     DETAIL_SHOTS,
     DIAGNOSTICS,
@@ -97,6 +98,42 @@ def inspect_landmarks():
         ue.log(f"EDEN_LANDMARK {mesh} {mat.get_path_name()} {prop}")
 
 
+def mark_cattails(world):
+    """只改该次编辑器内的自发光输出，不替换网格、位移或实际 LOD 设置。"""
+    from eden_reeds import MATERIALS, ROOT
+
+    ed = ue.MaterialEditingLibrary
+    palette = ((3., 0., 0.), (0., 3., 0.), (3., 0., 1.9))
+    for key, color in zip(MATERIALS, palette):
+        mat = ue.load_asset(ROOT + "/Materials/M_Eden_" + key)
+        mark = ed.create_material_expression(mat, ue.MaterialExpressionConstant3Vector, -280, 710)
+        mark.set_editor_property("constant", ue.LinearColor(*color, 1.))
+        assert ed.connect_material_property(mark, "", ue.MaterialProperty.MP_EMISSIVE_COLOR)
+        assert not ed.recompile_material(mat)
+    command(world, "Editor.AsyncAssetCompilationFinishAll")
+
+
+def reed_distances(world, views):
+    """从正式池岸选一丛与其它植株分离的香蒲。同一真实实例由近至远取样。"""
+    volume, = GS.get_all_actors_of_class(world, ue.PCGVolume)
+    reeds, = [c for c in volume.get_components_by_class(ue.InstancedStaticMeshComponent)
+              if c.get_editor_property("static_mesh") and c.get_editor_property("static_mesh").get_name() == "SM_Eden_Cattail"]
+    assert reeds.get_instance_count() == 966 and reeds.get_editor_property("use_gpu_lod_selection")
+    plants = [reeds.get_instance_transform(i, world_space=True) for i in range(reeds.get_instance_count())]
+    positions = [x.translation for x in plants]
+    choices = [i for i, p in enumerate(positions)
+               if 4800 < p.x < 8200 and 4400 < p.y < 5900 and p.z > -35]
+    index = max(choices, key=lambda i: min((p-positions[i]).length() for j, p in enumerate(positions) if j != i))
+    scale = plants[index].scale3d.z
+    target = positions[index] + ue.Vector(0., 0., 70.*scale)
+    ue.log(f"EDEN_REED_TARGET id={index} origin={positions[index]} scale={scale:.4f} focus={target}")
+    for name, meters in REED_RANGES.items():
+        pos = target + ue.Vector(0., 86.60254*meters, 50.*meters)
+        views[name] = ((pos.x, pos.y, pos.z), (-30., -90.), 65.)
+        cam, = GS.get_all_actors_of_class_with_tag(world, ue.CameraActor, "EdenView_" + name)
+        cam.set_actor_location_and_rotation(pos, ue.Rotator(pitch=-30., yaw=-90., roll=0.), False, True)
+
+
 class Measure(Walk):
     def begin_play(self, world):
         # EditorRequestBeginPlay 固定使用活动面板，会忽略浮窗尺寸。显式请求独立的游戏视口。
@@ -135,6 +172,9 @@ class Measure(Walk):
         ue.log("EDEN_MEASURE_START " + str(actual))
 
     def camera_views(self):
+        if OUT.name.startswith("ReedView_"):
+            mark_cattails(self.editor.get_editor_world())
+            return {k: ((6380, 5080, 144), (-30., -90.), 65.) for k in REED_RANGES}
         if OUT.name.startswith("FieldView_"):
             from eden_blueprints import ROOT
 
@@ -163,11 +203,11 @@ class Measure(Walk):
             mat = ue.load_asset(f"{ROOT}/Meshes/SM_Springs").get_material(0)
             assert mat == ue.load_asset(f"{ROOT}/Materials/M_Eden_Water")
             inspect_water(mat)
+            self.pond_motion = "-EdenPondMotion" in ue.SystemLibrary.get_command_line().split()
             if OUT.name.startswith("Route_"):
                 self.sections = set()
                 self.moving = None
                 return dict(GAME_SHOTS, Passage=((8900, -7550, 370), (-17, 83), 78))
-            self.pond_motion = "-EdenPondMotion" in ue.SystemLibrary.get_command_line().split()
             if self.pond_motion:
                 return dict(POND_SHOTS, Lily=((6160, 5395, 116), (-29, -47), 68))
             return POND_SHOTS
@@ -211,7 +251,10 @@ class Measure(Walk):
     def record_water(self, world, pc):
         """性能采样结束后再连续读回。限制到 24 fps，逐帧记录游戏时间，禁止把读回耗时混进 CSV。"""
         setting(world, "t.MaxFPS", 24)
-        for name in ("Lily", "Lagoon", "Mirror"):
+        views = ("Lily", "Lagoon", "Mirror")
+        if OUT.name.startswith("Route_"):
+            views = ("Shore", "Shallows", "Mirror", "Lagoon")
+        for name in views:
             (actor,) = GS.get_all_actors_of_class_with_tag(world, ue.CameraActor, "EdenView_" + name)
             pc.set_view_target_with_blend(actor, 0.0)
             for _ in range(48):
@@ -261,7 +304,9 @@ class Measure(Walk):
                     )
                 )
             )
-        if OUT.name.startswith("FieldView_"):
+        if OUT.name.startswith(("FieldView_", "ReedView_")):
+            if OUT.name.startswith("ReedView_"):
+                reed_distances(world, self.views)
             command(world, "r.InstancedStaticMeshes.GpuLod")
             command(world, "r.StaticMeshLODDistanceScale")
             for c in grass:
@@ -277,6 +322,7 @@ class Measure(Walk):
                 position, angles, fov = self.views[name]
                 assert (view.get_camera_location() - ue.Vector(*position)).length() < 1
                 assert abs(view.get_camera_rotation().pitch - angles[0]) < .01
+                assert abs(view.get_camera_rotation().yaw - angles[1]) < .01
                 assert abs(view.get_fov_angle() - fov) < .01
                 tag = "Field_" + name
                 self.shots[tag] = ue.GGYGOViewportReadbackLibrary.begin_game_viewport_readback_to_file(
@@ -434,7 +480,7 @@ class Measure(Walk):
             while self.shots:
                 yield
         ue.log("EDEN_MEASURE_OK")
-        if OUT.name.startswith("Pond_") and self.pond_motion:
+        if OUT.name.startswith(("Pond_", "Route_")) and self.pond_motion:
             yield from self.record_water(world, pc)
         pc.set_view_target_with_blend(body, 0.0)
         self.mark(ctx, "ToShore")
