@@ -623,7 +623,7 @@ class Garden:
         c = a.get_component_by_class(ue.StaticMeshComponent)
         c.set_mobility(ue.ComponentMobility.MOVABLE if bp else ue.ComponentMobility.STATIC)
         c.set_static_mesh(self.meshes[key])
-        leaves.apply_distances(c, key)
+        leaves.configure_canopy_component(c, key)
         if key in ('Pillar', 'PrismStep'):
             c.set_editor_property('bounds_scale', 2.3)
         c.set_collision_profile_name('BlockAll' if key == 'Meadow' else 'NoCollision')

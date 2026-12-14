@@ -11,6 +11,11 @@ import unreal as ue
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eden_capture import (
+    CANOPY_PANS,
+    CROWN_MODES,
+    CROWN_SHOTS,
+    ENVIRONMENT_MODES,
+    ENVIRONMENT_SHOTS,
     FIELD_SHOTS,
     REED_RANGES,
     DETAIL_MODES,
@@ -207,13 +212,21 @@ class Measure(Walk):
             if OUT.name.startswith("Route_"):
                 self.sections = set()
                 self.moving = None
-                return dict(GAME_SHOTS, Passage=((8900, -7550, 370), (-17, 83), 78))
+                self.canopy_motion = "-EdenCanopyMotion" in ue.SystemLibrary.get_command_line().split()
+                route = dict(GAME_SHOTS, Passage=((8900, -7550, 370), (-17, 83), 78))
+                if self.canopy_motion:
+                    route["Roots"] = CROWN_SHOTS["Roots"]
+                return route
             if self.pond_motion:
                 return dict(POND_SHOTS, Lily=((6160, 5395, 116), (-29, -47), 68))
             return POND_SHOTS
         if OUT.name.startswith("Detail_"):
             inspect_landmarks()
             return DETAIL_SHOTS
+        if OUT.name.startswith("CrownCost_"):
+            return CROWN_SHOTS
+        if OUT.name.startswith("Environment_"):
+            return ENVIRONMENT_SHOTS
         return SHADOW_SHOTS if self.shadow_test else SHOTS
 
     def sample(self, world, location):
@@ -273,6 +286,39 @@ class Measure(Walk):
                 yield
         setting(world, "t.MaxFPS", 0)
         ue.log("EDEN_POND_MOTION_OK")
+
+    def record_canopy(self, world, pc):
+        """性能采样后横移实拍，逐帧核实相机实际轨迹。镜头都在独立测试世界中。"""
+        setting(world, "t.MaxFPS", 24)
+        camera = GS.get_player_camera_manager(world, 0)
+        for name, span in CANOPY_PANS.items():
+            (actor,) = GS.get_all_actors_of_class_with_tag(world, ue.CameraActor, "EdenView_" + name)
+            start, _, fov = self.views[name]
+            pc.set_view_target_with_blend(actor, 0.)
+            for _ in range(48):
+                yield
+            origin = ue.Vector(*start)
+            assert (camera.get_camera_location() - origin).length() < 1
+            assert abs(camera.get_fov_angle() - fov) < .01
+            begin = GS.get_time_seconds(world)
+            for i in range(60):
+                fraction = i / 59.
+                position = origin + ue.Vector(0, span * fraction * fraction * (3. - 2.*fraction), 0)
+                actor.set_actor_location(position, False, False)
+                yield
+                actual = camera.get_camera_location()
+                assert (actual - position).length() < 1, (name, i, actual, position)
+                tag = f"Canopy_{name}_{i:03d}"
+                ticket = ue.GGYGOViewportReadbackLibrary.begin_game_viewport_readback_to_file(
+                    world, str(OUT / (tag + ".png")), 6 * 1024 * 1024
+                )
+                assert ticket, tag
+                self.shots[tag] = ticket
+                ue.log(f"EDEN_CANOPY_FRAME {tag} {GS.get_time_seconds(world)-begin:.5f} y={actual.y:.3f}")
+            while self.shots:
+                yield
+        setting(world, "t.MaxFPS", 0)
+        ue.log("EDEN_CANOPY_MOTION_OK")
 
     def survey(self, ctx):
         world, _, pc, body = ctx[:4]
@@ -342,6 +388,12 @@ class Measure(Walk):
                 for k in ("r.AmbientOcclusionLevels", "r.DistanceFieldAO")
             }
         modes = DIAGNOSTICS if diagnostics else MODES
+        environment = None
+        if OUT.name.startswith(("Environment_", "CrownCost_")):
+            from eden_environment import Environment
+
+            environment = Environment(world, grass)
+            modes = CROWN_MODES if OUT.name.startswith("CrownCost_") else ENVIRONMENT_MODES
         if OUT.name.startswith("Detail_"):
             modes = DETAIL_MODES
         if OUT.name.startswith("Pond_"):
@@ -374,6 +426,8 @@ class Measure(Walk):
                 assert not capture.get_editor_property("render_in_main_renderer")
                 ue.log(f"EDEN_CAPTURE {capture.get_name()} {capture.get_editor_property('capture_source')}")
         for mode, names in modes.items():
+            if environment:
+                environment.apply(mode)
             if queue_test:
                 settings = original | QUEUE_TESTS[mode.removesuffix("Back")]
                 for key, value in settings.items():
@@ -463,6 +517,11 @@ class Measure(Walk):
                 if mode == "Threads":
                     command(world, "Trace.Stop")
                 assert (view.get_camera_location() - ue.Vector(*position)).length() < 1, tag
+            if environment:
+                environment.verify(mode)
+        if environment:
+            # 复测末组是两组件 AUTO 基线，恢复关卡本身的策略后再还给玩家视角。
+            environment.apply("Initial")
         for component in grass:
             component.set_evaluate_world_position_offset(True)
             component.set_world_position_offset_disable_distance(WIND_STOP_CM)
@@ -482,6 +541,8 @@ class Measure(Walk):
         ue.log("EDEN_MEASURE_OK")
         if OUT.name.startswith(("Pond_", "Route_")) and self.pond_motion:
             yield from self.record_water(world, pc)
+        if OUT.name.startswith("Route_") and self.canopy_motion:
+            yield from self.record_canopy(world, pc)
         pc.set_view_target_with_blend(body, 0.0)
         self.mark(ctx, "ToShore")
         yield

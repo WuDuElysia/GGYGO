@@ -140,7 +140,7 @@ def inspect_leaf_fall(world):
     """冷读关卡里的实际发射器、网格和叶材质，不创建替身。"""
     import json
 
-    from eden_leaf_fall import ATLAS, CENTER, EMITTER, LEAF_DISTANCE, LIBRARY, ROOT, SYSTEM, checked
+    from eden_leaf_fall import ATLAS, CENTER, CROWN_SHADOW, EMITTER, LEAF_DISTANCE, LIBRARY, ROOT, SYSTEM, checked, crown_components
 
     system = ue.load_asset(SYSTEM)
     actors = [a for a in GS.get_all_actors_of_class(world, ue.NiagaraActor)
@@ -163,18 +163,13 @@ def inspect_leaf_fall(world):
         assert mat.get_editor_property('two_sided')
         assert ATLAS in {t.get_name() for t in ue.MaterialEditingLibrary.get_material_used_textures(mat)}
     assert draw['OverrideMaterials'][0]['explicitMat']['refPath'] == mat.get_path_name() == mesh.get_material(0).get_path_name()
-    counts = dict.fromkeys(LEAF_DISTANCE, 0)
-    for actor in GS.get_all_actors_of_class(world, ue.StaticMeshActor):
-        component = actor.static_mesh_component
-        item = component.get_editor_property('static_mesh')
-        key = item.get_name().removeprefix('SM_') if item else ''
-        if key in LEAF_DISTANCE:
-            counts[key] += 1
-            assert component.get_editor_property('world_position_offset_disable_distance') == LEAF_DISTANCE[key]
-            if key != 'Wisteria':
-                assert component.get_editor_property('nanite_pixel_programmable_distance') == LEAF_DISTANCE[key]
-    assert counts == {'BlushingCrown': 1, 'Wisteria': 1}, counts
-    ue.log('EDEN_LEAF_LOD ' + str(counts))
+    crown = crown_components(world)
+    for key, component in crown.items():
+        assert component.get_editor_property('world_position_offset_disable_distance') == LEAF_DISTANCE[key]
+        if key != 'Wisteria':
+            assert component.get_editor_property('nanite_pixel_programmable_distance') == LEAF_DISTANCE[key]
+        assert component.get_editor_property('shadow_cache_invalidation_behavior') == CROWN_SHADOW, key
+    ue.log(f'EDEN_LEAF_LOD {LEAF_DISTANCE} shadow={CROWN_SHADOW}')
 
 
 def inspect_ecology(world):

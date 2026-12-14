@@ -21,9 +21,32 @@ LIBRARY = ue.GGYGONiagaraCompileLibrary
 LEAF_DISTANCE = {'BlushingCrown': 5600, 'Wisteria': 8000}
 
 
-def apply_distances(component, key):
+# 保留叶片风动，允许投影沿用缓存。组件和灯光移动仍由引擎处理。
+CROWN_SHADOW = ue.ShadowCacheInvalidationBehavior.RIGID
+
+
+def crown_components(world):
+    meshes = {ROOT + '/Meshes/SM_' + key + '.SM_' + key: key for key in LEAF_DISTANCE}
+    components = {}
+    for actor in ue.GameplayStatics.get_all_actors_of_class(world, ue.StaticMeshActor):
+        component = actor.static_mesh_component
+        mesh = component.get_editor_property('static_mesh')
+        key = meshes.get(mesh.get_path_name()) if mesh else None
+        if not key:
+            continue
+        need(key not in components, '神树冠层重复 ' + key)
+        need(component.get_editor_property('mobility') == ue.ComponentMobility.STATIC, '冠层组件可移动 ' + key)
+        need(component.get_editor_property('cast_shadow'), '冠层未投影 ' + key)
+        need(component.get_editor_property('evaluate_world_position_offset'), '冠层已停风 ' + key)
+        components[key] = component
+    need(components.keys() == LEAF_DISTANCE.keys(), '神树冠层缺失 ' + str(LEAF_DISTANCE.keys() - components.keys()))
+    return components
+
+
+def configure_canopy_component(component, key):
     if key not in LEAF_DISTANCE:
         return
+    component.set_editor_property('shadow_cache_invalidation_behavior', CROWN_SHADOW)
     distance = LEAF_DISTANCE[key]
     component.set_editor_property('world_position_offset_disable_distance', distance)
     if key != 'Wisteria':

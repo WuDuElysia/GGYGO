@@ -4,6 +4,7 @@
 
 import csv
 import math
+import re
 import struct
 import sys
 from pathlib import Path
@@ -47,6 +48,17 @@ ROUTE_SECTIONS = {
     "ToShore": ("Y", 700, 4200),
 }
 DUEL_SHOT = ((6450, -1175, 205), (-5, 66), 63)
+ENVIRONMENT_SHOTS = dict(Cross=DUEL_SHOT, Arena=SHOTS["Arena"], Bough=SHOTS["Bough"])
+ENVIRONMENT_MODES = {
+    mode: tuple(ENVIRONMENT_SHOTS) for mode in (
+        "Original", "NoGrassWPO", "NoCrownWPO", "NoLeaves", "NoVolume", "NoSpotShadows", "Restored"
+    )
+}
+CROWN_SHOTS = dict(**ENVIRONMENT_SHOTS, Roots=((10200, 420, 190), (-12, 4), 63))
+CANOPY_PANS = {"Arena": 216., "Roots": -154., "Bough": 126.}
+CROWN_MODES = {
+    mode: tuple(CROWN_SHOTS) for mode in ("Live", "Inner", "Both", "Vines", "Repeat")
+}
 FRAMES = 180
 BASELINE = {"Base": tuple(SHOTS), "NoLumen": tuple(SHOTS), "Distance": ("Arena",), "Still": ("Arena",)}
 MODES = {
@@ -104,7 +116,19 @@ DIAGNOSTICS = {
 }
 
 
-def read_capture(path, shot=None, *, section=None):
+# 只统计每一帧都有的通道。关闭相关效果时 UE 可能根本不写该列。
+ENVIRONMENT_STATS = {
+    "RenderCSV_ms": "RenderThreadTime",
+    "VisBuffer_ms": "GPU/NaniteVisBuffer",
+    "ShadowDepths_ms": "GPU/ShadowDepths",
+    "Volume_ms": "GPU/VolumetricFog",
+    "Velocities_ms": "GPU/RenderVelocities",
+    "DrawCalls": "RHI/DrawCalls",
+    "Primitives": "RHI/PrimitivesDrawn",
+}
+
+
+def read_capture(path, shot=None, *, section=None, environment=False):
     """UE 会在采样中追加统计列，尾部完整列头须保留起始列序。"""
     with path.open(encoding="utf-8-sig", newline="") as source:
         lines = list(csv.reader(source))
@@ -149,7 +173,7 @@ def read_capture(path, shot=None, *, section=None):
     if frame[0] <= 0 or min(gpu) <= 0:
         raise ValueError(f"{path.name} 缺有效帧时间或 GPU 计时")
     # 使用最近秩，保留首次进入视角时的长帧。
-    return (
+    metrics = (
         median(frame),
         frame[math.ceil(0.95 * len(frame)) - 1],
         frame[-1],
@@ -159,6 +183,18 @@ def read_capture(path, shot=None, *, section=None):
         len(frame),
         sum(value > 50 for value in frame),
     )
+    if not environment:
+        return metrics
+    extra = []
+    for key in ENVIRONMENT_STATS.values():
+        readings = values(key) if key in lines[0] else []
+        value = median(readings) if readings else 0
+        # 离屏渲染线程字段有小于 0.005 ms 的原始值，保留采样精度，不能据此估算线程成本。
+        if key == "RenderThreadTime" and value > 0:
+            extra.append(f"{value:.4f}")
+        else:
+            extra.append(value if value > 0 else "N/A")
+    return metrics + tuple(extra)
 
 
 def format_metrics(tag, metrics):
@@ -308,6 +344,26 @@ def collection_report(path, log):
     return "\n".join(report) + "\n"
 
 
+def verify_canopy_pans(folder, log):
+    samples = re.findall(r"EDEN_CANOPY_FRAME (\w+) ([\d.]+) y=([-\d.]+)", log)
+    if len(samples) != 60 * len(CANOPY_PANS) or "EDEN_CANOPY_MOTION_OK" not in log:
+        raise ValueError("神树横移实拍不完整")
+    frames = iter(samples)
+    for name, span in CANOPY_PANS.items():
+        last = 0.
+        for i in range(60):
+            tag, elapsed, y = next(frames)
+            fraction = i / 59.
+            expected = CROWN_SHOTS[name][0][1] + span * fraction**2 * (3. - 2. * fraction)
+            if tag != f"Canopy_{name}_{i:03d}" or float(elapsed) <= last or abs(float(y) - expected) >= 1:
+                raise ValueError(f"{name} 第 {i} 帧的时间或取景不符")
+            with (folder / (tag + ".png")).open("rb") as png:
+                png.seek(16)
+                if struct.unpack(">II", png.read(8)) != (1920, 1080):
+                    raise ValueError(f"{tag} 横移画幅异常")
+            last = float(elapsed)
+
+
 def summarize(folder):
     log = (folder / "editor.log").read_text(encoding="utf-8-sig", errors="replace")
     duel = folder.name.startswith(("Duel_", "DuelStill_"))
@@ -345,6 +401,16 @@ def summarize(folder):
         views = DETAIL_SHOTS
     if folder.name.startswith("Diagnose_"):
         modes = DIAGNOSTICS
+    environment = folder.name.startswith(("Environment_", "CrownCost_")) or duel
+    if environment:
+        result[0] += " " + " ".join(ENVIRONMENT_STATS)
+    if environment and not duel:
+        views, modes = ENVIRONMENT_SHOTS, ENVIRONMENT_MODES
+        if folder.name.startswith("CrownCost_"):
+            views, modes = CROWN_SHOTS, CROWN_MODES
+        for mode in modes:
+            if log.count(f"EDEN_ENVIRONMENT {mode} ") < 2:
+                raise ValueError(f"场景开销测量未核验 {mode}")
     if folder.name.startswith("Shadows_"):
         modes = SHADOW_MODES
     if folder.name.startswith("Queue_"):
@@ -369,10 +435,12 @@ def summarize(folder):
                 if struct.unpack(">II", png.read(8)) != (1920, 1080):
                     raise ValueError(f"{tag} 画幅异常")
             metrics = read_capture(
-                root / (folder.name + "_" + tag + ".csv"), DUEL_SHOT if duel else views[name]
+                root / (folder.name + "_" + tag + ".csv"), DUEL_SHOT if duel else views[name], environment=environment
             )
             result.append(format_metrics(tag, metrics))
     if folder.name.startswith("Route_"):
+        if "-EdenCanopyMotion" in log or "EDEN_CANOPY_FRAME " in log:
+            verify_canopy_pans(folder, log)
         for name in ROUTE_SECTIONS:
             # 旧版未采集登阶预载区，重读旧 CSV 时不将其计为已覆盖。
             if name == "Ascent" and "EDEN_GARDEN_STREAM " not in log:

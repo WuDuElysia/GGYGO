@@ -36,6 +36,34 @@ def wind_entries(graph):
     return targets
 
 
+def apply_crown_shadows(world):
+    """只给两处静态冠层启用投影复用，独立于主关卡灯光、地被与 PCG。"""
+    from eden_leaf_fall import CROWN_SHADOW, crown_components
+    from eden_level_mode import GARDEN
+
+    levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
+    need(not ue.EditorLoadingAndSavingUtils.get_dirty_map_packages(), "存在未保存地图")
+    stream = need(ue.GameplayStatics.get_streaming_level(world, GARDEN), "找不到庭园子关卡")
+    field = "shadow_cache_invalidation_behavior"
+    changes = []
+    crown = crown_components(world)
+    for key, component in crown.items():
+        need(component.get_outermost().get_name() == GARDEN, "冠层不在庭园 " + key)
+        current = component.get_editor_property(field)
+        if current != CROWN_SHADOW:
+            need(current == ue.ShadowCacheInvalidationBehavior.AUTO, f"{key} 已有其他投影设置 {current}")
+            changes.append(component)
+    if changes:
+        ue.EditorLevelUtils.make_level_current(stream)
+        need(levels.get_current_level().get_outermost().get_name() == GARDEN, "未进入庭园子关卡")
+        for component in changes:
+            component.modify()
+            component.set_editor_property(field, CROWN_SHADOW)
+        need(all(c.get_editor_property(field) == CROWN_SHADOW for c in crown.values()), "冠层投影读回不符")
+        need(levels.save_current_level(), "保存庭园子关卡失败")
+    ue.log(f"EDEN_CROWN_SHADOWS_OK changed={len(changes)} policy={CROWN_SHADOW}")
+
+
 def apply():
     editor = ue.get_editor_subsystem(ue.UnrealEditorSubsystem)
     need(not editor.get_game_world(), "请先退出 PIE")
@@ -44,6 +72,9 @@ def apply():
         need(ue.get_editor_subsystem(ue.LevelEditorSubsystem).load_level(LEVEL), "读取星庭失败")
         world = editor.get_editor_world()
     need(world.get_outermost().get_name() == LEVEL, "当前关卡不是星庭 " + world.get_path_name())
+    if "-EdenCrownShadows" in ue.SystemLibrary.get_command_line().split():
+        apply_crown_shadows(world)
+        return
     graph = need(AS.load_asset(GRAPH), GRAPH)
     saving = ue.EditorLoadingAndSavingUtils
     for package in [*saving.get_dirty_map_packages(), *saving.get_dirty_content_packages()]:

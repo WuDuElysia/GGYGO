@@ -1,8 +1,9 @@
 # @file run_eden.ps1
 # @brief 星庭离线样件、UE 5.9 副本制作或独立单人试走，永不接管已打开的编辑器。
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','Duel','DuelStill','Lighting','Ground','Field','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','Reeds','ReedView')][string]$Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Environment','CrownCost','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','Reeds','ReedView')][string]$Mode,
     [switch]$PondMotion,
+    [switch]$CanopyMotion,
     [switch]$SwapChain,
     [ValidateSet('Default','Incremental')][string]$CollectionStudy,
     [switch]$FarOnly,
@@ -16,6 +17,7 @@ $root=(Resolve-Path (Join-Path $PSScriptRoot '../../../..')).Path
 if ($FarOnly -and $Mode -ne 'FieldView') { throw '最远层标色只适用于 FieldView' }
 if ($SwapChain -and $Mode -notin @('Game','Residency')) { throw '交换链对照只适用于独立 Game' }
 if ($CollectionStudy -and $Mode -notin @('Game','Route')) { throw '回收对照仅限独立取景及路线试走' }
+if ($CanopyMotion -and ($Mode -ne 'Route' -or $PondMotion)) { throw '树冠实拍需单独使用 Route' }
 if ($PondMotion -and $Mode -notin @('Pond','Route')) { throw '连续水面读回只适用于 Pond 和 Route' }
 if ($PrecacheKB -ge 0 -and $Mode -ne 'Entry') { throw '预读量对照仅供 Entry 使用' }
 if ($SyncHeader -ge 0 -and $Mode -notin @('Entry','Duel')) { throw '读包头对照仅供 Entry 和 Duel 使用' }
@@ -34,10 +36,10 @@ if ($Mode -eq 'Study') {
 $project=Join-Path $root 'GGYGO.uproject'
 if ((Get-Content -Raw -LiteralPath $project | ConvertFrom-Json).EngineAssociation -ne '5.9') { throw '仅限 5.9 工程' }
 $duel=$Mode -in @('Duel','DuelStill')
-$measure=$duel -or $Mode -in @('Measure','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Queue','Route')
+$measure=$duel -or $Mode -in @('Measure','Environment','CrownCost','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Queue','Route')
 $map=Join-Path $root 'Content/Map/Eden/L_Eden.umap'
 if ($Mode -eq 'Build' -and (Test-Path -LiteralPath $map)) { throw '星庭地图已经存在，拒绝覆盖' }
-if (($measure -or $Mode -in @('Walk','Game','Residency','Lighting','Load','Entry','Inherit','GardenLayer')) -and !(Test-Path -LiteralPath $map)) { throw '星庭尚未制作' }
+if (($measure -or $Mode -in @('Walk','Game','Residency','Lighting','CrownShadows','Load','Entry','Inherit','GardenLayer')) -and !(Test-Path -LiteralPath $map)) { throw '星庭尚未制作' }
 if (Test-Path -LiteralPath (Join-Path $Engine '.egstore/.lock')) { throw 'Epic 安装器正在占用引擎' }
 $busy=Get-CimInstance -ClassName Win32_Process -Filter "Name LIKE 'UnrealEditor%' OR Name LIKE 'GGYGO%' OR Name LIKE 'UnrealBuildTool%' OR Name LIKE 'UnrealHeaderTool%' OR Name LIKE 'LiveCodingConsole%' OR Name LIKE 'ShaderCompileWorker%' OR Name='dotnet.exe'" |
     Where-Object { $_.Name -ne 'dotnet.exe' -or $_.CommandLine -match 'UnrealBuildTool|UnrealHeaderTool' }
@@ -63,6 +65,7 @@ if ($CollectionStudy) {
                  '-ini:Engine:[ConsoleVariables]:gc.IncrementalReachabilityTimeLimit=0.002')
     }
 }
+if ($CanopyMotion) { $opts+='-EdenCanopyMotion' }
 if ($PondMotion) { $opts+='-EdenPondMotion' }
 if ($FarOnly) { $opts+='-EdenFarOnly' }
 if ($SyncHeader -ge 0) { $opts+=("-ini:Editor:[ConsoleVariables]:cook.SkipAsyncLoaderForCookedData="+$SyncHeader) }
@@ -100,11 +103,14 @@ if ($Mode -eq 'Build') {
     $opts+=@('/Game/Map/Eden/L_Eden','-ResX=1280','-ResY=720',
         ('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/eden_level_mode.py"'))
     $success='EDEN_MODE_OK'
-} elseif ($Mode -eq 'Lighting') {
+} elseif ($Mode -in @('Lighting','CrownShadows')) {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('/Game/Map/Eden/L_Eden','-ResX=1280','-ResY=720',
         ('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/apply_eden_lighting.py"'))
-    $success='EDEN_LIGHTING_OK'
+    if ($Mode -eq 'CrownShadows') {
+        $opts+='-EdenCrownShadows'
+        $success='EDEN_CROWN_SHADOWS_OK'
+    } else { $success='EDEN_LIGHTING_OK' }
 } else {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $walkScript='walk_eden.py'
@@ -171,6 +177,9 @@ if ($Mode -eq 'Residency' -and (Select-String -LiteralPath $log -SimpleMatch ': 
 }
 if ($Mode -in @('FieldView','ReedView') -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_FIELD_VIEW_OK' -Quiet)) {
     throw "植被材质标色未完成，查看 $log"
+}
+if ($CanopyMotion -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_CANOPY_MOTION_OK' -Quiet)) {
+    throw "树冠连续读回未完成，查看 $log"
 }
 if ($PondMotion -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_POND_MOTION_OK' -Quiet)) {
     throw "水面连续读回未完成，查看 $log"
