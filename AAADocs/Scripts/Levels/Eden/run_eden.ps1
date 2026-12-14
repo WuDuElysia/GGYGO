@@ -1,7 +1,7 @@
 # @file run_eden.ps1
 # @brief 星庭离线样件、UE 5.9 副本制作或独立单人试走，永不接管已打开的编辑器。
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Wade','Environment','CrownCost','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','Reeds','ReedView')][string]$Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Wade','Environment','CrownCost','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','WaterPlants','LilyShade','Reeds','ReedView','LilyView')][string]$Mode,
     [switch]$PondMotion,
     [switch]$CanopyMotion,
     [switch]$WadeMotion,
@@ -92,11 +92,11 @@ if ($Mode -eq 'Build') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/profile_eden_load.py"'))
     $success=if($Mode -eq 'Entry'){'EDEN_ENTRY_OK'}else{'EDEN_LOAD_OK'}
-} elseif ($Mode -in @('Ground','Field','Landmarks','Water','Reeds')) {
-    if ($Mode -eq 'Reeds') { $opts+='-ini:Engine:[ConsoleVariables]:Interchange.FeatureFlags.Import.FBX=0' }
+} elseif ($Mode -in @('Ground','Field','Landmarks','Water','Reeds','WaterPlants','LilyShade')) {
+    if ($Mode -in @('Reeds','WaterPlants')) { $opts+='-ini:Engine:[ConsoleVariables]:Interchange.FeatureFlags.Import.FBX=0' }
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/apply_eden_meadow.py"'))
-    $success=if($Mode -eq 'Reeds'){'EDEN_REEDS_OK'}elseif($Mode -eq 'Field'){'EDEN_FIELD_OK'}elseif($Mode -eq 'Water'){'EDEN_WATER_OK'}elseif($Mode -eq 'Landmarks'){'EDEN_LANDMARKS_OK'}else{'EDEN_GROUND_OK'}
+    $success=if($Mode -in @('WaterPlants','LilyShade')){'EDEN_WATERPLANTS_OK'}elseif($Mode -eq 'Reeds'){'EDEN_REEDS_OK'}elseif($Mode -eq 'Field'){'EDEN_FIELD_OK'}elseif($Mode -eq 'Water'){'EDEN_WATER_OK'}elseif($Mode -eq 'Landmarks'){'EDEN_LANDMARKS_OK'}else{'EDEN_GROUND_OK'}
 } elseif ($Mode -eq 'GardenLayer') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/eden_streaming.py"'))
@@ -118,7 +118,7 @@ if ($Mode -eq 'Build') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $walkScript='walk_eden.py'
     $desktop=@('-ResX=1536','-ResY=864')
-    if ($measure -or $Mode -in @('FieldView','ReedView')) {
+    if ($measure -or $Mode -in @('FieldView','ReedView','LilyView')) {
         $walkScript=if($duel){'duel_eden.py'}elseif($Mode -eq 'Wade'){'wade_eden.py'}else{'measure_eden.py'}
         # 离屏虚拟桌面要能容纳 1080p 游戏区和浮窗边框。
         $desktop=@('-ResX=2560','-ResY=1440')
@@ -178,7 +178,7 @@ if ($own.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch $succ
 if ($Mode -eq 'Residency' -and (Select-String -LiteralPath $log -SimpleMatch ': Error:' -Quiet)) {
     throw "驻留已测完，运行或退出仍有错误，查看 $log"
 }
-if ($Mode -in @('FieldView','ReedView') -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_FIELD_VIEW_OK' -Quiet)) {
+if ($Mode -in @('FieldView','ReedView','LilyView') -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_FIELD_VIEW_OK' -Quiet)) {
     throw "植被材质标色未完成，查看 $log"
 }
 if ($CanopyMotion -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_CANOPY_MOTION_OK' -Quiet)) {
@@ -187,7 +187,7 @@ if ($CanopyMotion -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_CANO
 if ($PondMotion -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_POND_MOTION_OK' -Quiet)) {
     throw "水面连续读回未完成，查看 $log"
 }
-if ($measure -or $Mode -in @('Game','FieldView','ReedView')) {
+if ($measure -or $Mode -in @('Game','FieldView','ReedView','LilyView')) {
     & python -B (Join-Path $PSScriptRoot 'eden_capture.py') $out
     if ($LASTEXITCODE -ne 0) { throw "性能样本核对失败，查看 $log" }
 }

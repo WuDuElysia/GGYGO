@@ -178,6 +178,7 @@ def inspect_ecology(world):
 
     from build_eden import NANITE
     from eden_pcg import FLORA, INNER_MESHES, WIND_MESHES, WIND_STOP_CM
+    from eden_waterplants import COUNTS
 
     volumes = GS.get_all_actors_of_class(world, ue.PCGVolume)
     assert len(volumes) == 1, ('PCG Volume', len(volumes))
@@ -185,6 +186,7 @@ def inspect_ecology(world):
     graph = pcg.get_graph()
     assert graph and graph.get_name() == 'PCG_Eden_Garden'
     instances = Counter()
+    pads = []
     for component in volumes[0].get_components_by_class(ue.InstancedStaticMeshComponent):
         mesh = component.get_editor_property('static_mesh')
         if not mesh:
@@ -208,13 +210,29 @@ def inspect_ecology(world):
                        f'cull={component.get_editor_property("instance_end_cull_distance")}cm')
             for flag in ('cast_shadow', 'visible_in_ray_tracing', 'affect_distance_field_lighting'):
                 assert not component.get_editor_property(flag), (name, flag)
+        if name in COUNTS:
+            assert component.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION, name
+            assert component.get_editor_property("world_position_offset_disable_distance") == 1500, name
+            ue.log(f'EDEN_FLOATING {name} cull={component.get_editor_property("instance_end_cull_distance")}')
         if name in INNER_MESHES:
             continue
         for i in range(count):
             transform = component.get_instance_transform(i, world_space=True)
             pos = transform.translation
             assert (pos.x - 6200) ** 2 + pos.y**2 >= 4599**2, (name, pos)
+            if name in COUNTS:
+                assert abs(pos.z+16) < .05, (name, pos)
+                if OUT.name.startswith("Pond_"):
+                    # 使用 PCG 完成旋转与缩放后的世界变换烘焙水面接触，不能用原候选点代替。
+                    q = transform.rotation
+                    scale = transform.scale3d
+                    assert abs(q.x)+abs(q.y) < .001 and abs(scale.x-scale.y) < .001
+                    pads.append(f"{name},{pos.x:.3f},{pos.y:.3f},{scale.x:.6f},{q.z:.7f},{q.w:.7f}")
     ue.log('EDEN_PCG ' + str(dict(instances)))
+    for name, expected in COUNTS.items():
+        assert instances[name] == expected, (name, instances[name], expected)
+    if pads:
+        (OUT / "floating.csv").write_text("Plant,X,Y,Scale,Qz,Qw\n"+"\n".join(sorted(pads))+"\n", encoding="utf8")
     if not all(instances[name] > 0 for name in FLORA):
         ue.log_error('PCG 层不完整 ' + str(instances))
     mesh_names = []
@@ -394,12 +412,17 @@ class Walk:
             inspect_leaf_fall(world)
             from eden_pcg import FLORA_LODS, check_flora_lods
             from eden_reeds import MESH, inspect as inspect_reeds
+            from eden_waterplants import POND_MESHES, inspect as inspect_aquatic
 
             inspect_reeds(ue.load_asset(MESH))
             for key in FLORA_LODS:
                 if key == 'Cattail':
                     continue
-                check_flora_lods(key, ue.load_asset('/Game/Map/Eden/Meshes/Flora/SM_Eden_' + key))
+                mesh = ue.load_asset('/Game/Map/Eden/Meshes/Flora/SM_Eden_' + key)
+                if key in POND_MESHES:
+                    inspect_aquatic(key, mesh)
+                else:
+                    check_flora_lods(key, mesh)
             self.stage = 'Start'
             self.begin_play(world)
             return

@@ -5,6 +5,7 @@
 import unreal as ue
 
 from eden_breeze import PARAMETERS, collection
+from eden_pad_occlusion import UV
 from eden_pond_contact import POINTS, ripple_collection
 
 ED = ue.MaterialEditingLibrary
@@ -132,7 +133,8 @@ float d = j.x*j.y - .19*(curvature.y-curvature.z)*(curvature.y-curvature.z);
 float w = max(.052,.67*fwidth(d));
 float light = (1.-smoothstep(0.,.26+w,abs(d)))*(.13/(.075+w));
 float grain = .65+.35*sin(.37*u.x-.21*u.y+bend.y+t);
-return float3(.79,1.46,1.68)+float3(1.77,3.52,4.22)*FocusGain*focus*light*grain;
+float3 bed = float3(.79,1.46,1.68)+float3(1.77,3.52,4.22)*FocusGain*focus*light*grain;
+return bed*lerp(1.,float3(.25,.34,.44),Cover);
 """
 
 # 水深由去除水面的深度缓存与当前像素共同决定。岸坡原有的第二套 UV 只控制水体浓度。
@@ -147,11 +149,16 @@ float fresnel = pow(1.-saturate(dot(v,Wave)),4.);
 float2 xy = p.xy;
 float t = Clock*.88;
 float sway = sin(dot(xy,float2(2.33,-1.79))+.68*t)+.55*sin(dot(xy,float2(5.7,2.93))-1.41*t);
-float edge = max(0.,contact + sway*.87);
-float crest = .5+.5*cos(edge*.94+2.6*t+.6*sway);
-float foam = (1.-smoothstep(1.,5.2,edge))+.39*pow(crest,6.)*(1.-smoothstep(3.,18.,edge));
-foam *= smoothstep(-.62,1.,sway+.42*cos(p.y*13.1+p.x*8.4-t));
-foam *= EdgeGain*(1.-smoothstep(7.,19.,rangeM));
+// 以水深等值线生成贴岸的细浪，泥线本身保留透色。短波只在朝光的一侧连成弧。
+float width = max(.19,min(1.6,fwidth(contact)));
+float2 curl = sin(xy*float2(14.7,19.1)+xy.yx*float2(-6.1,7.4)+float2(.61,-.88)*t+sway);
+float sheet = contact - 1.65 - .78*sway - .52*curl.x - .28*curl.y;
+float bead = smoothstep(-.5,1.2,curl.x+.69*curl.y+.53*sway);
+float margin = (1.-smoothstep(.05,.76+width,abs(sheet)))*smoothstep(.15,1.3,contact);
+float trace = cos(sheet*1.43+t*1.93+.62*curl.y);
+float flecks = smoothstep(.8,1.,trace)*smoothstep(2.4,4.6,contact)*(1.-smoothstep(5.,11.,contact));
+float foam = (.54*margin+.14*flecks)*bead*smoothstep(-.35,1.1,sway+.35*curl.y);
+foam *= EdgeGain*(1.-smoothstep(7.,19.,rangeM))*(1.-.68*Cover);
 // T_EdenShore 各行在离地 6.5 厘米的池心烘焙。按池心到古树的距离投影，避免树冠跟着近岸漂移。
 struct PondProjection
 {
@@ -201,11 +208,12 @@ float silver = stroke*stroke*(.14+.86*skySide)*smoothstep(.0,.45,layer);
 float3 gleam = float3(.48,.87,1.)*silver;
 float3 bank = float3(.29,.59,.57)*foam;
 float3 crestLight = float3(.34,.82,.96)*Ripple.z*smoothstep(0.,.095,layer);
-return crestLight + bank + gleam + tint*layer + reflection*(.08+.83*fresnel)*MirrorGain;
+float3 transmitted = tint*layer + reflection*(.08+.83*fresnel)*MirrorGain;
+return crestLight + bank + (gleam+transmitted)*lerp(1.,float3(.24,.34,.42),Cover);
 """
 
 
-def connect_water(mat, volume, sky, stars, shore, expr, link, apply):
+def connect_water(mat, volume, sky, stars, shore, pad_shade, expr, link, apply):
     """池底透光交给 UE 水体通道，材质实例可分组调整吸收、散射、焦散、风和倒影。"""
     mat.set_editor_properties(dict(
         shading_model=ue.MaterialShadingModel.MSM_SINGLE_LAYER_WATER,
@@ -256,8 +264,16 @@ def connect_water(mat, volume, sky, stars, shore, expr, link, apply):
     depth = custom("实际水下光程（厘米）", "return max(0.,Bottom-SurfaceZ);", dict(
         Bottom=expr(ue.MaterialExpressionSceneDepthWithoutWater, -2260, -570),
         SurfaceZ=expr(ue.MaterialExpressionPixelDepth, -2260, -685)), -1580, -605, CM.CMOT_FLOAT1)
+    # 同一份线性遮光值驱动倒影和水下透光。先于最短的浮叶剔除距离消隐。
+    coords = custom("南北池分区", UV, dict(Pos=common["Pos"]), -2240, -2390, CM.CMOT_FLOAT2)
+    mask = expr(ue.MaterialExpressionTextureSample, -1800, -2400, texture=pad_shade,
+                sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    link(coords, mask, "UVs")
+    cover = custom("浮叶下方的柔和遮光",
+                   "return Shade.g*(1.-smoothstep(1350.,3050.,length(Eye-Pos)));",
+                   dict(Shade=mask, Eye=common["Eye"], Pos=common["Pos"]), -1400, -2340, CM.CMOT_FLOAT1)
     glow = custom("夜空倒影与接触水线", SURFACE, dict(
-        **common, Wave=wave, Ripple=ripple, Thickness=depth, Shallows=profile,
+        **common, Wave=wave, Ripple=ripple, Thickness=depth, Shallows=profile, Cover=cover,
         MirrorGain=scalar("MirrorGain", "01 风与反射", 1., 3., 1370),
         EdgeGain=scalar("EdgeGain", "03 浅滩", 1.06, 2., 1570),
         Shore=expr(ue.MaterialExpressionTextureObject, -1850, -1070, texture=shore),
@@ -265,7 +281,7 @@ def connect_water(mat, volume, sky, stars, shore, expr, link, apply):
         Stars=expr(ue.MaterialExpressionTextureObject, -1850, -1770, texture=stars)), -910, -990)
     apply(glow, MP.MP_EMISSIVE_COLOR)
     bed = custom("焦散 · 只调制水下场景", BED, dict(
-        **common, Thickness=depth, FocusDistance=scalar("FocusDistance", "03 浅滩", 19., 45., 1770),
+        **common, Thickness=depth, Cover=cover, FocusDistance=scalar("FocusDistance", "03 浅滩", 19., 45., 1770),
         FocusGain=scalar("FocusGain", "03 浅滩", 1.59, 3., 1970)), -1260, 1760)
     absorb = custom("深浅分区 · 每厘米吸收率", "return Attenuation.rgb*lerp(1.67,.29,Shallows);",
                     dict(Shallows=profile, Attenuation=expr(
@@ -310,5 +326,13 @@ def inspect_water(mat):
     assert all((scattering, absorption, phase, bed))
     assert bed.get_editor_property("code").replace("\r\n", "\n").strip() == BED.strip()
     textures = {tex.get_name() for tex in ED.get_material_used_textures(mat)}
-    assert textures == {"T_EdenSky", "T_EdenStars", "T_EdenShore"}, textures
+    assert textures == {"T_EdenSky", "T_EdenStars", "T_EdenShore", "T_EdenPondShade"}, textures
+    (cover,) = [x for x in ED.get_inputs_for_material_expression(mat, glow)
+                if isinstance(x, ue.MaterialExpressionCustom) and x in ED.get_inputs_for_material_expression(mat, bed)
+                and "Shade.g" in x.get_editor_property("code")]
+    (mask,) = [x for x in ED.get_inputs_for_material_expression(mat, cover)
+               if isinstance(x, ue.MaterialExpressionTextureSample)]
+    assert mask.get_editor_property("texture").get_name() == "T_EdenPondShade"
+    (coords,) = [x for x in ED.get_inputs_for_material_expression(mat, mask) if x]
+    assert coords.get_editor_property("code").replace("\r\n", "\n").strip() == UV.strip()
     ue.log("EDEN_WATER " + mat.get_path_name() + " SingleLayerWater " + str(sorted(textures)))

@@ -14,6 +14,9 @@ INNER_MESHES = {name for layer in INNER_LAYERS for name in LAYERS[layer][-1]}
 WIND_MESHES = INNER_MESHES | {'MeadowRush'}
 WIND_STOP_CM = 2500
 MATERIALS = {'Reed': 'Cattail', 'Stone': 'Rock', 'Fir': 'Conifer', 'Grass': 'Silkgrass', 'Sward': 'Silkgrass', 'Lilies': 'Silkgrass'}
+POND_LAYERS = {"Waterlilies", "Pads"}
+POND_MESHES = {name for layer in POND_LAYERS for name in LAYERS[layer][-1]}
+MATERIALS.update({k: "WaterLily" for k in POND_LAYERS})
 FLORA = {
     name: MATERIALS.get(key, 'Reeds')
     for key, (_, _, _, _, _, meshes) in LAYERS.items()
@@ -24,7 +27,13 @@ FLORA = {
 def read_candidates(source):
     """候选点按厘米存入资产。运行及打包均不读外部 CSV。"""
     rows = {kind: [] for kind in LAYERS}
-    with (source / 'EdenPlanting.csv').open(encoding='utf8', newline='') as f:
+    read_points(source / 'EdenPlanting.csv', rows)
+    read_points(source / 'WaterPlants/WaterPlants.csv', rows)
+    return rows
+
+
+def read_points(path, rows):
+    with path.open(encoding='utf8', newline='') as f:
         for row in csv.DictReader(f):
             x, y, z, density = (float(row[k]) for k in ('X', 'Y', 'Z', 'Density'))
             if row['Layer'] not in INNER_LAYERS:
@@ -34,7 +43,6 @@ def read_candidates(source):
             point.set_editor_property('density', density)
             point.set_editor_property('seed', int(row['Seed']))
             rows[row['Layer']].append(point)
-    return rows
 
 
 def make_node(graph, kind, title, x, y):
@@ -54,6 +62,10 @@ def mesh_option(mesh, weight, distance):
         descriptor.set_editor_properties(dict(
             cast_shadow=False, visible_in_ray_tracing=False, affect_distance_field_lighting=False,
             world_position_offset_disable_distance=WIND_STOP_CM))
+    if mesh.get_name().removeprefix('SM_Eden_') in POND_MESHES:
+        descriptor.set_editor_properties(dict(
+            cast_shadow=False, visible_in_ray_tracing=False, affect_distance_field_lighting=False,
+            world_position_offset_disable_distance=1500))
     descriptor.set_editor_property('instance_end_cull_distance', distance)
     descriptor.set_editor_property('instance_start_cull_distance', int(distance * 0.78))
     descriptor.get_editor_property('body_instance').set_editor_property('collision_profile_name', 'NoCollision')
@@ -129,6 +141,9 @@ FLORA_LODS = {
     'StarBell': ((0.098, 0.41), (0.037, 0.11)),
     'SunCup': ((0.098, 0.41), (0.037, 0.11)),
     'RiverPebbles': ((0.114, 0.50), (0.042, 0.18)),
+    # 按实际 PCG 实例标色校准。远处不再承担近景花蕊、脉络和水波的开销。
+    'WaterLily': ((.385, None), (.123, None)),
+    'LilyPad': ((.255, None), (.083, None)),
 }
 
 
@@ -140,10 +155,11 @@ def check_flora_lods(key, mesh, *, allow_previous=False):
     def matches(expected):
         return len(sizes) == len(expected) and all(abs(x-y) < 0.001 for x, y in zip(sizes, expected))
 
-    # 独立制作只迁移星庭首版三种草花。关卡验收始终按当前值检查。
+    # 只有定向制作时可迁移已知旧版。关卡验收始终按当前值检查。
     current = matches(targets)
     if not current:
-        old = {'Silkgrass': (1., .162, .052), 'StarLily': (1., .125, .043), 'MeadowRush': (1., .092, .034)}
+        old = {'Silkgrass': (1., .162, .052), 'StarLily': (1., .125, .043), 'MeadowRush': (1., .092, .034),
+               'WaterLily': (1., .170, .049), 'LilyPad': (1., .165, .054)}
         need(allow_previous and key in old and matches(old[key]), key + ' 屏占比错误 ' + str(sizes))
     vertices = [sm.get_number_verts(mesh, i) for i in range(len(sizes))]
     need(vertices[0] > vertices[1] > vertices[2] > 0, key + ' 顶点数 ' + str(vertices))
@@ -156,7 +172,7 @@ def check_flora_lods(key, mesh, *, allow_previous=False):
 def make_flora_lods(key, mesh):
     """仅为尚无额外 LOD 的植被原型创建降面层级，已有层级只读检查。"""
     sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
-    need(key != 'Cattail', '香蒲应导入独立制作的层级')
+    need(key != 'Cattail' and key not in POND_MESHES, key + ' 应导入独立制作的层级')
     if sm.get_lod_count(mesh) == 1:
         entries = []
         for size, ratio in ((1.0, 1.0), *FLORA_LODS[key]):

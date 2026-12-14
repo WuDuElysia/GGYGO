@@ -15,6 +15,7 @@ import eden_soil as soil
 import eden_water as water
 import eden_breeze as breeze
 import eden_reeds as reeds
+import eden_waterplants as pond_flora
 import eden_leaf_fall as leaves
 import eden_relief as relief
 from eden_blueprints import AS, ROOT, gate_blueprint, need, step_blueprint
@@ -123,6 +124,8 @@ def import_one(name, mesh, *, update_mesh=False, defer_save=False):
             return item
     extension = '.fbx' if mesh else '.jpg' if name.endswith('_BC') else '.png'
     directory = SOURCE / 'Cattail' if key == 'Cattail' or name.startswith('T_EdenCattail_') else SOURCE
+    if mesh and key in pond_flora.POND_MESHES | pond_flora.LAND.keys():
+        directory = SOURCE / 'WaterPlants'
     f = directory / (name + extension)
     need(f.is_file(), str(f))
     task = ue.AssetImportTask()
@@ -233,6 +236,8 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
     field = key == 'Silkgrass_Field'
     if field:
         key = 'Silkgrass'
+    if key == 'Water':
+        cover = soil.load_texture_set(import_one, save, {'T_EdenPondShade': soil.TC.TC_MASKS})
     if key == 'Turf':
         ground = soil.load_textures(import_one, save)
     if key == 'Mist':
@@ -254,11 +259,11 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
         ), '缺少单层水输出')
     if any(key in CHANNEL[k] for k in NANITE):
         ED.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_NANITE, True)
-    if key in FLORA.values() or key in reeds.MATERIALS:
+    if key in FLORA.values() or key in reeds.MATERIALS or key in pond_flora.MATERIALS:
         ED.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES, True)
     mat.set_editor_property('two_sided', key != 'Cloudbank')
     lit = key in reeds.MATERIALS or key in ('Rock', 'Reeds', 'Rosette', 'Turf', 'Moonflower', 'Silkgrass', 'Water', 'Blossom', 'Bark', 'Orchard', 'Conifer')
-    if not lit:
+    if not lit and key not in pond_flora.MATERIALS:
         mat.set_editor_property('shading_model', ue.MaterialShadingModel.MSM_UNLIT)
     if key in ('Glass', 'Radiance', 'Underglow', 'Shaft'):
         mat.set_editor_property('blend_mode', ue.BlendMode.BLEND_TRANSLUCENT)
@@ -280,12 +285,17 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
     def constant(v, y):
         return expr(ue.MaterialExpressionConstant, -190, y, r=float(v))
 
+    if key in pond_flora.MATERIALS:
+        pond_flora.shade(key, mat, import_one, expr, link, apply)
+        save(mat)
+        return mat
     if key in reeds.MATERIALS:
         reeds.shade(key, mat, import_one, save, expr, link, apply)
         save(mat)
         return mat
     if key == 'Water':
-        water.connect_water(mat, volume, sky, stars, import_one('T_EdenShore', False), expr, link, apply)
+        water.connect_water(mat, volume, sky, stars, import_one('T_EdenShore', False),
+                            cover['T_EdenPondShade'], expr, link, apply)
         ue.SystemLibrary.execute_console_command(
             ue.get_editor_subsystem(ue.UnrealEditorSubsystem).get_editor_world(), 'Editor.AsyncAssetCompilationFinishAll'
         )
@@ -575,6 +585,9 @@ def make_meshes(progress):
     field = make_material('Silkgrass_Field', sky, stars, progress)
     meshes = {}
     for key, slots in CHANNEL.items():
+        if key in pond_flora.POND_MESHES:
+            meshes[key] = pond_flora.make_plant(key, SOURCE, import_one, make_material, save)
+            continue
         if key == 'Cattail':
             meshes[key] = reeds.make_reeds(SOURCE / 'Cattail', import_one, make_material, save)
             continue

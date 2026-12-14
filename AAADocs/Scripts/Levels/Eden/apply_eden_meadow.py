@@ -47,6 +47,14 @@ def apply():
     need(not editor.get_game_world(), "不能在 PIE 中制作")
     dirty = {p.get_name() for p in ue.EditorLoadingAndSavingUtils.get_dirty_content_packages()}
     need(not any(p.startswith(ROOT + "/") for p in dirty), "星庭已有未保存内容")
+    if OUT.name.startswith(("WaterPlants_", "LilyShade_")):
+        from build_eden import SOURCE, import_one
+        from eden_waterplants import make_waterplants
+
+        make_waterplants(SOURCE, import_one, make_material, save, OUT.name.startswith("LilyShade_"))
+        ue.SystemLibrary.execute_console_command(editor.get_editor_world(), "Editor.AsyncAssetCompilationFinishAll")
+        ue.log("EDEN_WATERPLANTS_OK")
+        return
     if OUT.name.startswith("Reeds_"):
         from build_eden import SOURCE, import_one
         from eden_reeds import make_reeds

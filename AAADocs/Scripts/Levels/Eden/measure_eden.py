@@ -18,6 +18,7 @@ from eden_capture import (
     ENVIRONMENT_SHOTS,
     FIELD_SHOTS,
     REED_RANGES,
+    LILY_RANGES,
     DETAIL_MODES,
     DETAIL_SHOTS,
     DIAGNOSTICS,
@@ -103,13 +104,26 @@ def inspect_landmarks():
         ue.log(f"EDEN_LANDMARK {mesh} {mat.get_path_name()} {prop}")
 
 
-def mark_cattails(world):
-    """只改该次编辑器内的自发光输出，不替换网格、位移或实际 LOD 设置。"""
+def mark_plants(world, lilies):
+    """本次内存标色，不保存。浮叶的中远共用同一材质，远档临时使用另一无位移材质区分。"""
     from eden_reeds import MATERIALS, ROOT
+
+    materials = MATERIALS
+    if lilies:
+        from eden_waterplants import MATERIALS as flowers, POND_MESHES
+        materials = (*flowers, MATERIALS[2])
+        sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+        far = ue.load_asset(ROOT+"/Materials/M_Eden_"+materials[2])
+        for key in sorted(POND_MESHES):
+            mesh = ue.load_asset(ROOT+"/Meshes/Flora/SM_Eden_"+key)
+            assert [sm.get_lod_material_slot(mesh, i, 0) for i in range(3)] == [0, 1, 1]
+            mesh.add_material(far)
+            sm.set_lod_material_slot(mesh, 2, 2, 0)
+            assert mesh.get_material(sm.get_lod_material_slot(mesh, 2, 0)) == far
 
     ed = ue.MaterialEditingLibrary
     palette = ((3., 0., 0.), (0., 3., 0.), (3., 0., 1.9))
-    for key, color in zip(MATERIALS, palette):
+    for key, color in zip(materials, palette):
         mat = ue.load_asset(ROOT + "/Materials/M_Eden_" + key)
         mark = ed.create_material_expression(mat, ue.MaterialExpressionConstant3Vector, -280, 710)
         mark.set_editor_property("constant", ue.LinearColor(*color, 1.))
@@ -137,6 +151,38 @@ def reed_distances(world, views):
         views[name] = ((pos.x, pos.y, pos.z), (-30., -90.), 65.)
         cam, = GS.get_all_actors_of_class_with_tag(world, ue.CameraActor, "EdenView_" + name)
         cam.set_actor_location_and_rotation(pos, ue.Rotator(pitch=-30., yaw=-90., roll=0.), False, True)
+
+
+def lily_distances(world, views):
+    """同一池中按落点选花和邻距足够大的浮叶，由水面上方向下观察。"""
+    from eden_waterplants import COUNTS
+
+    volume, = GS.get_all_actors_of_class(world, ue.PCGVolume)
+    anchors = {}
+    for c in volume.get_components_by_class(ue.InstancedStaticMeshComponent):
+        mesh = c.get_editor_property("static_mesh")
+        if mesh and mesh.get_name().removeprefix("SM_Eden_") in COUNTS:
+            key = mesh.get_name().removeprefix("SM_Eden_")
+            assert c.get_instance_count() == COUNTS[key] and c.get_editor_property("use_gpu_lod_selection")
+            for i in range(COUNTS[key]):
+                anchors[key, i] = c.get_instance_transform(i, world_space=True)
+    for key in COUNTS:
+        choices = [(k, i) for (k, i), point in anchors.items() if k == key and point.translation.y > 4800]
+        if key == "WaterLily":
+            target = min(choices, key=lambda j: (anchors[j].translation-ue.Vector(6305, 5237, -16)).length())
+            assert (anchors[target].translation-ue.Vector(6305, 5237, -16)).length() < 1
+        else:
+            target = max(choices, key=lambda j: min((anchors[j].translation-t.translation).length()
+                                                    for k, t in anchors.items() if k != j))
+        origin = anchors[target].translation
+        ue.log(f"EDEN_LILY_TARGET {key} id={target[1]} origin={origin} scale={anchors[target].scale3d.z:.4f}")
+        for name, meters in LILY_RANGES.items():
+            if not name.startswith(key):
+                continue
+            pos = origin+ue.Vector(0., 60.*meters, 80.*meters)
+            views[name] = ((pos.x, pos.y, pos.z), (-53.130102, -90.), 65.)
+            cam, = GS.get_all_actors_of_class_with_tag(world, ue.CameraActor, "EdenView_"+name)
+            cam.set_actor_location_and_rotation(pos, ue.Rotator(pitch=-53.130102, yaw=-90., roll=0.), False, True)
 
 
 class Measure(Walk):
@@ -177,9 +223,10 @@ class Measure(Walk):
         ue.log("EDEN_MEASURE_START " + str(actual))
 
     def camera_views(self):
-        if OUT.name.startswith("ReedView_"):
-            mark_cattails(self.editor.get_editor_world())
-            return {k: ((6380, 5080, 144), (-30., -90.), 65.) for k in REED_RANGES}
+        if OUT.name.startswith(("ReedView_", "LilyView_")):
+            lilies = OUT.name.startswith("LilyView_")
+            mark_plants(self.editor.get_editor_world(), lilies)
+            return {k: ((6380, 5080, 144), (-30., -90.), 65.) for k in (LILY_RANGES if lilies else REED_RANGES)}
         if OUT.name.startswith("FieldView_"):
             from eden_blueprints import ROOT
 
@@ -217,8 +264,6 @@ class Measure(Walk):
                 if self.canopy_motion:
                     route["Roots"] = CROWN_SHOTS["Roots"]
                 return route
-            if self.pond_motion:
-                return dict(POND_SHOTS, Lily=((6160, 5395, 116), (-29, -47), 68))
             return POND_SHOTS
         if OUT.name.startswith("Detail_"):
             inspect_landmarks()
@@ -350,7 +395,9 @@ class Measure(Walk):
                     )
                 )
             )
-        if OUT.name.startswith(("FieldView_", "ReedView_")):
+        if OUT.name.startswith(("FieldView_", "ReedView_", "LilyView_")):
+            if OUT.name.startswith("LilyView_"):
+                lily_distances(world, self.views)
             if OUT.name.startswith("ReedView_"):
                 reed_distances(world, self.views)
             command(world, "r.InstancedStaticMeshes.GpuLod")

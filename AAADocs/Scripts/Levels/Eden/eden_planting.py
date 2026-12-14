@@ -15,6 +15,8 @@ LAYERS = {
     "Fir": ("山麓冷杉与云杉", 0.32, 0.57, 1.42, 36000, {"SilverFir": 4, "BlueSpruce": 5}),
     "Sward": ("风拂草甸", 0.32, 0.76, 1.24, 4860, {"Silkgrass": 1}),
     "Lilies": ("星辉百合", 0.32, 0.81, 1.28, 7100, {"StarLily": 1}),
+    "Waterlilies": ("池中睡莲", 0.32, 0.88, 1.17, 9200, {"WaterLily": 1}),
+    "Pads": ("浮叶群落", 0.32, 0.74, 1.23, 6600, {"LilyPad": 1}),
 }
 INNER_LAYERS = {"Sward", "Lilies"}
 

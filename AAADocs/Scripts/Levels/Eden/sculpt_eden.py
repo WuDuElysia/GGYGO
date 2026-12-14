@@ -1358,4 +1358,8 @@ camera('Grove', (71, 5, 2.1), (119, 0, 20), 91)
 camera('Vista', (-17, -29, 27), (84, 0, 18), 87)
 bpy.context.preferences.filepaths.save_version = 0
 bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / 'Eden_High.blend'), compress=True)
+# 保留完整 Blender 场景供预览。只在输出 UE 文件后拆分池面植物，拆分副本不写回原稿。
+if '--export' in sys.argv:
+    import bake_eden_waterlilies
+    bake_eden_waterlilies.build(OUT / 'WaterPlants')
 print('EDEN_MODEL_READY', flush=True)

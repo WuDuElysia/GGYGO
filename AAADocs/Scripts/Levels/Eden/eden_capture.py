@@ -19,6 +19,7 @@ SHOTS = {
     "Shore": ((5830, 4520, 145), (-4, 63), 75),
 }
 REED_RANGES = {f"Reed{m:02}": m for m in (2, 4, 6, 8, 11, 15, 19, 24, 31, 42, 58, 76)}
+LILY_RANGES = {f"{key}{m:02}": m for key in ("WaterLily", "LilyPad") for m in (2, 4, 5, 6, 8, 11, 14, 17, 20, 24, 30, 40)}
 FIELD_SHOTS = dict(Arena=SHOTS["Arena"], Shore=SHOTS["Shore"], High=((6200, 0, 1540), (-27, 0), 77))
 
 # 贴近根系观察木纹，再隔着草场看远山。两次经过完全沿用关卡参数。
@@ -38,8 +39,14 @@ POND_SHOTS = {
     "Mirror": ((5280, 7610, 76), (-4, -34), 71),
     "Lagoon": ((2430, -5540, 930), (-26, -35), 71),
 }
-POND_MODES = {"Level": tuple(POND_SHOTS), "Revisit": tuple(reversed(POND_SHOTS))}
 GAME_SHOTS = {**POND_SHOTS, "Bough": SHOTS["Bough"]}
+# 睡莲使用同一朵花的三个距离。独立游戏的六个镜位不变。
+POND_SHOTS.update(
+    Lily=((6160, 5395, 116), (-29, -47), 68),
+    Petals=((6251, 5297, 46), (-29, -47), 62),
+    Raft=((5853, 5724, 349), (-29, -47), 61),
+)
+POND_MODES = {"Level": tuple(POND_SHOTS), "Revisit": tuple(reversed(POND_SHOTS))}
 GAME_MODES = {"Level": tuple(GAME_SHOTS), "Revisit": tuple(reversed(GAME_SHOTS))}
 # 从角色实际位置跨过两个断面时开始和停止。避开转身、传送及截屏，不按机器快慢裁取固定帧数。
 ROUTE_SECTIONS = {
@@ -202,20 +209,20 @@ def format_metrics(tag, metrics):
     return tag + " " + " ".join(f"{v:.2f}" if isinstance(v, float) else str(v) for v in metrics)
 
 
-def reed_coverage(folder):
+def plant_coverage(folder, ranges, marker, box, label):
     """固定同一株的中心取样框，随透视缩小。只比较色标占比，不以像素数反推实例数。"""
     from PIL import Image
 
     log = (folder / "editor.log").read_text(encoding="utf-8-sig", errors="replace")
-    if not all(marker in log for marker in ("EDEN_REED_TARGET ", "EDEN_FIELD_VIEW_OK", "EDEN_WALK_OK")):
-        raise ValueError("缺少香蒲定位、标色或试走结果")
-    report = ["斜距_m 近档红 中档绿 远档品红 优势色档"]
+    if not all(entry in log for entry in (marker, "EDEN_FIELD_VIEW_OK", "EDEN_WALK_OK")):
+        raise ValueError(label+" 缺少定位、标色或试走结果")
+    report = [label+" 斜距_m 近档红 中档绿 远档品红 优势色档"]
     observed = []
-    for name, distance in REED_RANGES.items():
+    for name, distance in ranges.items():
         with Image.open(folder / f"Field_{name}.png") as frame:
             if frame.size != (1920, 1080):
-                raise ValueError("香蒲画面尺寸与标定不符")
-            dx, dy = round(600/distance), round(890/distance)
+                raise ValueError(label+" 画面尺寸与标定不符")
+            dx, dy = (round(side/distance) for side in box)
             sample = frame.crop((960-dx, 540-dy, 960+dx, 540+dy)).convert("RGB")
         counts = [0, 0, 0]
         for r, g, b in sample.getdata():
@@ -483,8 +490,15 @@ def summarize(folder):
 
 if __name__ == "__main__":
     folder = Path(sys.argv[1]).resolve()
-    if folder.name.startswith(("FieldView_", "ReedView_")):
-        report = reed_coverage(folder) if folder.name.startswith("ReedView_") else field_coverage(folder)
+    if folder.name.startswith(("FieldView_", "ReedView_", "LilyView_")):
+        if folder.name.startswith("LilyView_"):
+            report = "".join(plant_coverage(folder, {k: v for k, v in LILY_RANGES.items() if k.startswith(key)},
+                                            "EDEN_LILY_TARGET "+key, (307, 205), key)
+                             for key in ("WaterLily", "LilyPad"))
+        elif folder.name.startswith("ReedView_"):
+            report = plant_coverage(folder, REED_RANGES, "EDEN_REED_TARGET ", (600, 890), "香蒲")
+        else:
+            report = field_coverage(folder)
         (folder / "field_lod.log").write_text(report, encoding="utf-8")
         print(report)
         sys.exit(0)
