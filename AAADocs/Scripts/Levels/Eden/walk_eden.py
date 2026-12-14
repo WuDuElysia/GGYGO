@@ -296,6 +296,12 @@ class Walk:
         self.samples += 1
         return current
 
+    def begin_play(self, world):
+        self.levels.editor_request_begin_play()
+
+    def review_arena(self, ctx):
+        self.mark(ctx, 'ToShore')
+
     def update(self):
         if self.stage == 'Quit':
             if not self.editor.get_game_world():
@@ -324,7 +330,7 @@ class Walk:
             for key in FLORA_LODS:
                 check_flora_lods(key, ue.load_asset('/Game/Map/Eden/Meshes/Flora/SM_Eden_' + key))
             self.stage = 'Start'
-            self.levels.editor_request_begin_play()
+            self.begin_play(world)
             return
         world = self.editor.get_game_world()
         if not world:
@@ -398,7 +404,7 @@ class Walk:
         elif self.stage == 'Canopy' and dt > 1 and not self.shots:
             assert 6100 <= p.x <= 7300 and abs(p.z - 90) < 55, p
             assert inspect_ecology(world), 'PCG 实例缺失'
-            self.mark(ctx, 'ToShore')
+            self.review_arena(ctx)
         elif self.stage == 'ToShore' and dt > 1.0:
             self.hold(ctx, 'W')
             if p.y > 4510:

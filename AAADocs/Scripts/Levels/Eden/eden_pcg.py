@@ -5,20 +5,9 @@ import math
 
 import unreal as ue
 from eden_blueprints import AS, ROOT, need
+from eden_planting import INNER_LAYERS, LAYERS
 
 GRAPH = ROOT + '/PCG/PCG_Eden_Garden'
-# 层名、最小密度、随机缩放、最远绘制距离（厘米）、网格权重。
-LAYERS = {
-    'Grass': ('低草', 0.32, 0.72, 1.22, 4600, {'MeadowRush': 1}),
-    'Reed': ('水岸香蒲', 0.32, 0.75, 1.30, 13400, {'Cattail': 1}),
-    'Fern': ('林下蕨类', 0.32, 0.67, 1.19, 10500, {'RoyalFern': 1}),
-    'Stone': ('浅滩石群', 0.32, 0.54, 1.46, 10800, {'RiverPebbles': 1}),
-    'Bloom': ('星花与金盏', 0.32, 0.69, 1.17, 8400, {'StarBell': 1, 'SunCup': 1}),
-    'Fir': ('山麓冷杉与云杉', 0.32, 0.57, 1.42, 36000, {'SilverFir': 4, 'BlueSpruce': 5}),
-    'Sward': ('风拂草甸', 0.32, 0.76, 1.24, 4860, {'Silkgrass': 1}),
-    'Lilies': ('星辉百合', 0.32, 0.81, 1.28, 7100, {'StarLily': 1}),
-}
-INNER_LAYERS = {'Sward', 'Lilies'}
 INNER_MESHES = {name for layer in INNER_LAYERS for name in LAYERS[layer][-1]}
 WIND_MESHES = INNER_MESHES | {'MeadowRush'}
 MATERIALS = {'Stone': 'Rock', 'Fir': 'Conifer', 'Grass': 'Silkgrass', 'Sward': 'Silkgrass', 'Lilies': 'Silkgrass'}
