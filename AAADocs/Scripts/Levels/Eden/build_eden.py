@@ -121,7 +121,7 @@ def import_one(name, mesh, *, update_mesh=False, update_texture=False, defer_sav
             return item
     extension = '.fbx' if mesh else '.jpg' if name.endswith('_BC') else '.png'
     directory = SOURCE / 'Cattail' if key == 'Cattail' or name.startswith('T_EdenCattail_') else SOURCE
-    if mesh and key in pond_flora.POND_MESHES | pond_flora.LAND.keys():
+    if mesh and key in pond_flora.POND_MESHES | pond_flora.LAND.keys() | {'Springs'}:
         directory = SOURCE / 'WaterPlants'
     if key in conifers.KEYS or name == conifers.ATLAS:
         directory = SOURCE / 'Conifers'

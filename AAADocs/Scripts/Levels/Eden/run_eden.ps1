@@ -1,8 +1,9 @@
 # @file run_eden.ps1
 # @brief 星庭离线样件、UE 5.9 副本制作或独立单人试走，永不接管已打开的编辑器。
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Wade','Environment','CrownCost','Pond','Detail','Forest','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','WaterCheck','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','GardenBake','Firs','FirShade','WaterPlants','LilyShade','Reeds','ReedView','LilyView','FirView')][string]$Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Wade','Environment','CrownCost','Pond','Detail','Forest','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','WaterCheck','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','GardenBake','Firs','FirShade','Banks','WaterPlants','LilyShade','Reeds','ReedView','LilyView','FirView')][string]$Mode,
     [switch]$PondMotion,
+    [switch]$InspectBanks,
     [switch]$RefreshPondMask,
     [switch]$CanopyMotion,
     [switch]$WadeMotion,
@@ -25,6 +26,7 @@ if ($PondMotion -and $Mode -notin @('Pond','Route','Forest')) { throw '连续水
 if ($PrecacheKB -ge 0 -and $Mode -ne 'Entry') { throw '预读量对照仅供 Entry 使用' }
 if ($SyncHeader -ge 0 -and $Mode -notin @('Entry','Duel')) { throw '读包头对照仅供 Entry 和 Duel 使用' }
 if ($PrecacheKB -gt 0 -and $SyncHeader -ne 0) { throw '测试异步预读量时必须加 -SyncHeader 0' }
+if ($InspectBanks -and $Mode -ne 'WaterCheck') { throw '南池交界拆分只用于 WaterCheck' }
 if ($Mode -eq 'Study') {
     $out=Join-Path $root ('Saved/Codex/Eden/Study_'+(Get-Date -Format yyyyMMdd_HHmmssfff))
     New-Item -ItemType Directory -Path $out | Out-Null
@@ -87,6 +89,7 @@ if ($Mode -eq 'Build') {
     $opts+=@('/Game/Map/Eden/L_Eden','-game','-ResX=1920','-ResY=1080','-windowed','-ForceRes',
         '-csvGpuStats','-NoVSync','-NoScreenMessages',
         ('-ExecutePythonScript="'+$PSScriptRoot.Replace('\','/')+'/game_eden.py"'))
+    if ($InspectBanks) { $opts+='-EdenInspectBanks' }
     $success=if ($Mode -eq 'Residency'){'EDEN_RESIDENCY_OK'}elseif($Mode -eq 'WaterCheck'){'EDEN_POND_CHECK_OK'}else{'EDEN_GAME_VIEWS_OK'}
 } elseif ($Mode -in @('Load','Entry')) {
     if ($Mode -eq 'Entry') {
@@ -97,11 +100,11 @@ if ($Mode -eq 'Build') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/profile_eden_load.py"'))
     $success=if($Mode -eq 'Entry'){'EDEN_ENTRY_OK'}else{'EDEN_LOAD_OK'}
-} elseif ($Mode -in @('Ground','Field','Landmarks','Water','Firs','FirShade','Reeds','WaterPlants','LilyShade')) {
-    if ($Mode -in @('Reeds','WaterPlants','Firs')) { $opts+='-ini:Engine:[ConsoleVariables]:Interchange.FeatureFlags.Import.FBX=0' }
+} elseif ($Mode -in @('Ground','Field','Landmarks','Water','Firs','FirShade','Reeds','Banks','WaterPlants','LilyShade')) {
+    if ($Mode -in @('Reeds','Banks','WaterPlants','Firs')) { $opts+='-ini:Engine:[ConsoleVariables]:Interchange.FeatureFlags.Import.FBX=0' }
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/apply_eden_meadow.py"'))
-    $success=if($Mode -in @('Firs','FirShade')){'EDEN_FIRS_OK'}elseif($Mode -in @('WaterPlants','LilyShade')){'EDEN_WATERPLANTS_OK'}elseif($Mode -eq 'Reeds'){'EDEN_REEDS_OK'}elseif($Mode -eq 'Field'){'EDEN_FIELD_OK'}elseif($Mode -eq 'Water'){'EDEN_WATER_OK'}elseif($Mode -eq 'Landmarks'){'EDEN_LANDMARKS_OK'}else{'EDEN_GROUND_OK'}
+    $success=if($Mode -eq 'Banks'){'EDEN_BANKS_OK'}elseif($Mode -in @('Firs','FirShade')){'EDEN_FIRS_OK'}elseif($Mode -in @('WaterPlants','LilyShade')){'EDEN_WATERPLANTS_OK'}elseif($Mode -eq 'Reeds'){'EDEN_REEDS_OK'}elseif($Mode -eq 'Field'){'EDEN_FIELD_OK'}elseif($Mode -eq 'Water'){'EDEN_WATER_OK'}elseif($Mode -eq 'Landmarks'){'EDEN_LANDMARKS_OK'}else{'EDEN_GROUND_OK'}
 } elseif ($Mode -eq 'GardenBake') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/bake_eden_ecology.py"'))

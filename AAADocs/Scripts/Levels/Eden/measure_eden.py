@@ -33,6 +33,7 @@ from eden_capture import (
     SHOTS,
     SHADOW_MODES,
     SHADOW_SHOTS,
+    BANK_SHOTS,
     POND_SHOTS,
     POND_MODES,
     PACING_MODES,
@@ -329,7 +330,7 @@ class Measure(Walk):
                 if self.pond_motion:
                     return dict(FOREST_SHOTS, Lily=POND_SHOTS["Lily"], Mirror=POND_SHOTS["Mirror"])
                 return FOREST_SHOTS
-            return POND_SHOTS
+            return dict(POND_SHOTS, **BANK_SHOTS) if self.pond_motion else POND_SHOTS
         if OUT.name.startswith("Detail_"):
             inspect_landmarks()
             return DETAIL_SHOTS
@@ -374,7 +375,7 @@ class Measure(Walk):
     def record_water(self, world, pc):
         """性能采样结束后再连续读回。限制到 24 fps，逐帧记录游戏时间，禁止把读回耗时混进 CSV。"""
         setting(world, "t.MaxFPS", 24)
-        views = ("Lily", "Lagoon", "Mirror")
+        views = ("East", "Confluence", "Lily", "Mirror")
         if OUT.name.startswith("Forest_"):
             views = ("Lily", "Shore", "Mirror", "Ridge")
         if OUT.name.startswith("Route_"):

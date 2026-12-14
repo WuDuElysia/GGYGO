@@ -61,6 +61,14 @@ def apply():
         # 导入时已经逐档读回渲染数据，下一次独立检查用正式关卡冷读。
         ue.log("EDEN_FIRS_OK")
         return
+    if OUT.name.startswith("Banks_"):
+        from build_eden import SOURCE, import_one
+        from eden_waterplants import import_banks
+
+        import_banks(SOURCE, import_one, save)
+        ue.SystemLibrary.execute_console_command(editor.get_editor_world(), "Editor.AsyncAssetCompilationFinishAll")
+        ue.log("EDEN_BANKS_OK")
+        return
     if OUT.name.startswith(("WaterPlants_", "LilyShade_")):
         from build_eden import SOURCE, import_one
         from eden_waterplants import make_waterplants

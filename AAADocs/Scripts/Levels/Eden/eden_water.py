@@ -137,6 +137,13 @@ float3 bed = float3(.79,1.46,1.68)+float3(1.77,3.52,4.22)*FocusGain*focus*light*
 return bed*lerp(1.,float3(.25,.34,.44),Cover);
 """
 
+# 水面特写收敛方向光高光。低视角与中远景保留原有树影，不影响其他场景或全局反射。
+NEAR_GLARE = """
+float3 view = Eye-Pos;
+float distanceCm = max(1.,length(view));
+return Strength*(1.-smoothstep(460.,1150.,distanceCm))*smoothstep(.11,.31,view.z/distanceCm);
+"""
+
 # 水深由去除水面的深度缓存与当前像素共同决定。岸坡原有的第二套 UV 只控制水体浓度。
 SURFACE = """
 float3 v = normalize(Eye-Pos);
@@ -298,10 +305,16 @@ def connect_water(mat, volume, sky, stars, shore, pad_shade, trees, expr, link, 
         **common, Ripple=ripple, WindSpeed=scalar("WindSpeed", "01 风与反射", 1., 3., 110),
         WaveStrength=scalar("WaveStrength", "01 风与反射", 1.06, 3., 310)), -1420, -180)
     apply(wave, MP.MP_NORMAL)
-    apply(scalar("Roughness", "01 风与反射", .178, .65, 510), MP.MP_ROUGHNESS)
+    close = custom("近处俯视高光衰减", NEAR_GLARE, dict(
+        Eye=common["Eye"], Pos=common["Pos"], Strength=scalar("NearGlareControl", "01 风与反射", 1., 1., 2360)),
+        -1870, 310, CM.CMOT_FLOAT1)
+    gloss = scalar("Roughness", "01 风与反射", .178, .65, 510)
+    apply(custom("近景高光展宽", "return lerp(Base, max(Base,.64), Fade);", dict(Base=gloss, Fade=close),
+                 -1320, 420, CM.CMOT_FLOAT1), MP.MP_ROUGHNESS)
     apply(scalar("RefractionOffset", "02 透射与水色", 1.11, 1.5, 710), MP.MP_REFRACTION)
     apply(scalar("SurfaceOpacity", "02 透射与水色", .058, 1., 910), MP.MP_OPACITY)
-    apply(expr(ue.MaterialExpressionConstant, -320, -400, r=.155), MP.MP_SPECULAR)
+    apply(custom("保留掠射光", "return lerp(.155,.024,Fade);", dict(Fade=close),
+                 -870, -420, CM.CMOT_FLOAT1), MP.MP_SPECULAR)
     apply(expr(ue.MaterialExpressionConstant3Vector, -320, -580,
                constant=ue.LinearColor(.012, .105, .136, 1.)), MP.MP_BASE_COLOR)
     profile = custom("池岸到深水的浓度", "return saturate((Slope.y-.026)/.264);",
@@ -362,6 +375,11 @@ def inspect_water(mat):
         node = ED.get_material_property_input_node(mat, pin)
         assert isinstance(node, ue.MaterialExpressionCustom), node
         assert node.get_editor_property("code").replace("\r\n", "\n").strip() == source.strip(), pin
+    for pin in (MP.MP_ROUGHNESS, MP.MP_SPECULAR):
+        inputs = ED.get_inputs_for_material_expression(mat, ED.get_material_property_input_node(mat, pin))
+        assert any(isinstance(n, ue.MaterialExpressionCustom)
+                   and n.get_editor_property("code").replace("\r\n", "\n").strip() == NEAR_GLARE.strip()
+                   for n in inputs), pin
     glow = ED.get_material_property_input_node(mat, MP.MP_EMISSIVE_COLOR)
     (ripple,) = [n for n in ED.get_inputs_for_material_expression(mat, glow)
                  if isinstance(n, ue.MaterialExpressionCustom)

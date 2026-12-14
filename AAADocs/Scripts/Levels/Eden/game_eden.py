@@ -68,17 +68,61 @@ def follow_collection(world, pc, cameras, stream, command):
         yield
 
 
+def diagnose_bank(world, command):
+    """逐层关闭同一帧的花点、反射与折射。只改本次独立游戏的实例，结束时还原。"""
+    meshes = {}
+    for actor in GS.get_all_actors_of_class(world, ue.StaticMeshActor):
+        comp = actor.static_mesh_component
+        mesh = comp.get_editor_property("static_mesh")
+        if mesh and mesh.get_path_name() in ("/Game/Map/Eden/Meshes/SM_"+n+".SM_"+n for n in ("Starlilies", "Springs")):
+            assert mesh.get_name() not in meshes
+            meshes[mesh.get_name()] = comp
+    wild, pond = meshes["SM_Starlilies"], meshes["SM_Springs"]
+    parent = pond.get_material(0)
+    override = pond.create_dynamic_material_instance(0, parent)
+    reflection = "r.Water.SingleLayer.Reflection"
+    initial = ue.SystemLibrary.get_console_variable_int_value(reflection)
+    try:
+        wild.set_visibility(False)
+        yield "NoBuds"
+        wild.set_visibility(True)
+        override.set_scalar_parameter_value("NearGlareControl", 0.)
+        yield "OriginalGloss"
+        for value in (.34, .52, .76):
+            override.set_scalar_parameter_value("Roughness", value)
+            yield f"Rough{int(value*100)}"
+        override.set_scalar_parameter_value("Roughness", .178)
+        override.set_scalar_parameter_value("NearGlareControl", 1.)
+        command(f"{reflection} 2")
+        yield "CaptureOnly"
+        command(f"{reflection} 0")
+        assert ue.SystemLibrary.get_console_variable_int_value(reflection) == 0
+        yield "NoReflection"
+        for param, value in (("MirrorGain", 0.), ("RefractionOffset", 1.), ("WaveStrength", 0.)):
+            override.set_scalar_parameter_value(param, value)
+            yield "No"+param
+        pond.set_visibility(False)
+        yield "Bed"
+    finally:
+        wild.set_visibility(True)
+        pond.set_visibility(True)
+        pond.set_material(0, parent)
+        command(f"{reflection} {initial}")
+    yield "Restored"
+
+
 def inspect_pond(world, pc, stream, command):
     """用同一时刻的水面分辨旧碎光三角片。只切换测试游戏世界中的显示状态。"""
-    from eden_capture import POND_SHOTS
+    from eden_capture import BANK_SHOTS, POND_SHOTS
 
     view = GS.get_player_camera_manager(world, 0)
     # 南池最西侧香蒲、两片水面交界和东池睡莲。镜位不混入六镜性能样本。
     shots = {key: POND_SHOTS[key] for key in ("Shallows", "Lily", "Petals", "Mirror", "Lagoon")}
-    shots.update(West=((-1510, -7440, 133), (-36, -174), 67),
-                 Confluence=((8800, -6470, 135), (-41, -39), 70),
-                 East=((11340, -7260, 110), (-33, -132), 69))
+    shots.update(BANK_SHOTS)
+    inspect = "-EdenInspectBanks" in ue.SystemLibrary.get_command_line().split()
     for name, shot in shots.items():
+        if inspect and name != "Confluence":
+            continue
         pc.set_view_target_with_blend(spawn_view(world, shot), 0.)
         start = GS.get_time_seconds(world)
         while GS.get_time_seconds(world) - start < 2.5:
@@ -95,7 +139,11 @@ def inspect_pond(world, pc, stream, command):
         for _ in range(8):
             yield
         frozen = GS.get_time_seconds(world)
-        for suffix in (("Legacy", "Surface", "Restore") if old else ("Surface",)):
+        samples = ("Legacy", "Surface", "Restore") if old else ("Surface",)
+        if inspect:
+            from itertools import chain
+            samples = chain(samples, diagnose_bank(world, command))
+        for suffix in samples:
             if old:
                 old[0].set_actor_hidden_in_game(suffix == "Surface")
             for _ in range(20):

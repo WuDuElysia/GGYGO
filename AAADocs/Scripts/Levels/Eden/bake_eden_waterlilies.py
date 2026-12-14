@@ -15,6 +15,7 @@ from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eden_pad_occlusion import PADS
+from bake_eden_banks import merge_ponds, refine_bushes, take_buds
 
 Z = Vector((0, 0, 1))
 
@@ -41,7 +42,7 @@ def positions(mesh):
     return data
 
 
-def separate(folder):
+def separate(folder, banks_only=False):
     """三池各 78 个叶心，每隔三株有一朵花。先核对合批原稿，再在内存中删除完整连通片。"""
     scene = bpy.context.scene
     pads, petals, hearts = [scene.objects["SM_"+key] for key in ("Rosettes", "Starlilies", "Fireflies")]
@@ -80,7 +81,14 @@ def separate(folder):
         mesh.update()
         mesh.calc_loop_triangles()
         print("EDEN_LAND", obj.name, len(mesh.vertices), len(mesh.loop_triangles), flush=True)
+    refine_bushes(pads, take_buds(petals))
+    pond = scene.objects["SM_Springs"]
+    merge_ponds(pond)
+    for obj in (pond, petals, pads):
         export(obj, folder)
+    if banks_only:
+        return
+    export(hearts, folder)
     # 原稿 Blender Y 轴与 UE 相反。新原型以水面为原点，原来的 2 cm 花托高度归入模型。
     with (folder / "WaterPlants.csv").open("w", newline="", encoding="utf8") as stream:
         writer = csv.writer(stream)
@@ -231,6 +239,9 @@ class Plant:
 
 def build(folder):
     folder.mkdir(exist_ok=True)
+    if "--banks" in sys.argv:
+        separate(folder, banks_only=True)
+        return
     separate(folder)
     for lod in range(3):
         for key, pads in PADS.items():

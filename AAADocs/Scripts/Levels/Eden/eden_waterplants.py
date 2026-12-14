@@ -139,6 +139,40 @@ def make_plant(key, source, import_one, make_material, save, *, update=False):
     return mesh
 
 
+def import_banks(source, import_one, save):
+    """只替换水面和花丛网格，保留关卡实例、碰撞设置、独立睡莲和原材质。"""
+    surfaces = {"Springs": "Water", "Rosettes": "Rosette", "Starlilies": "PetalStars"}
+    originals = {}
+    for key, tag in surfaces.items():
+        path = source / f"WaterPlants/SM_{key}.fbx"
+        need(path.is_file(), str(path))
+        mesh = need(AS.load_asset(ROOT+"/Meshes/SM_"+key), key)
+        mat = need(AS.load_asset(ROOT+"/Materials/M_Eden_"+tag), tag)
+        need(mesh.get_material(0) == mat and mesh.get_num_sections(0) == 1, key+" 材质已修改")
+        need(mesh.get_editor_property("nanite_settings").get_editor_property("enabled") == (key == "Rosettes"),
+             key+" Nanite 配置变化")
+        originals[key] = mat, mesh.get_bounds().origin, mesh.get_bounds().box_extent
+    items = []
+    for key, (mat, center, extent) in originals.items():
+        mesh = import_one("SM_"+key, True, update_mesh=True)
+        mesh.set_material(0, mat)
+        bounds = mesh.get_bounds()
+        if key == "Starlilies":
+            # 最外圈花点已随原枝迁入 Rosettes。按原稿剩余 1410 朵五瓣野花的独立范围检查。
+            need(mesh.get_num_triangles(0) == 21150, "野花数量变化")
+            center = ue.Vector(6556.448, -24.098, 142.954)
+            extent = ue.Vector(8975.578, 8802.215, 140.947)
+        need((bounds.origin-center).length() < 15. and (bounds.box_extent-extent).length() < 15.,
+             key+" 包围盒变化超过 15 厘米，检查单位和落位")
+        need(mesh.get_editor_property("nanite_settings").get_editor_property("enabled") == (key == "Rosettes"),
+             key+" Nanite 状态不符")
+        need(mesh.get_num_sections(0) == 1 and mesh.get_material(0) == mat, key+" 导入失败")
+        ue.log(f"EDEN_BANK {key} tris={mesh.get_num_triangles(0)} mat={mat.get_name()}")
+        items.append(mesh)
+    for mesh in items:
+        save(mesh)
+
+
 def make_waterplants(source, import_one, make_material, save, only_shade):
     """更新现有星庭的三个陆地网格，原位给八层 PCG 加入两层浮叶，已有层不重建。"""
     graph = need(AS.load_asset(GRAPH), "缺少星庭生态图")
