@@ -3,6 +3,7 @@
 """
 
 import ctypes
+import json
 import os
 import time
 import traceback
@@ -25,12 +26,47 @@ def io_sample():
     return time.perf_counter(), counters[0], counters[3]
 
 
+def measure_entry(editor):
+    """从已打开但未运行的星庭，单独测首次读项目默认 GameMode 的开销。"""
+    key = "s.EditorLoadPrecacheSizeKB"
+    expected = int(os.environ["GGYGO_EDEN_PRECACHE_KB"])
+    actual = ue.SystemLibrary.get_console_variable_int_value(key)
+    assert expected == -1 or actual == expected, (key, expected, actual)
+    header = ue.SystemLibrary.get_console_variable_int_value("cook.SkipAsyncLoaderForCookedData")
+    expected_header = int(os.environ["GGYGO_EDEN_SYNC_HEADER"])
+    assert expected_header == -1 or header == expected_header, (header, expected_header)
+    cooked = ue.SystemLibrary.get_console_variable_int_value("cook.AllowCookedDataInEditorBuilds")
+    ue.log(f"EDEN_ENTRY_CONFIG syncHeader={header} cooked={cooked} precacheKB={actual}")
+    maps = ue.get_default_object(ue.load_class(None, "/Script/EngineSettings.GameMapsSettings"))
+    config = json.loads(ue.ToolsetLibrary.get_object_properties(maps, ["GlobalDefaultGameMode"]))
+    path = config["GlobalDefaultGameMode"]["refPath"]
+    assert path.startswith("/Game/"), path
+    levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
+    assert levels.load_level(LEVEL)
+    world = editor.get_editor_world()
+    assert world.get_outermost().get_name() == LEVEL
+    assert not world.get_world_settings().get_editor_property("default_game_mode")
+    assert not ue.find_object(None, path), f"开图已加载 {path}"
+    ue.log(f"EDEN_ENTRY_BEGIN package={path} precacheKB={actual}")
+    start, before_calls, before_bytes = io_sample()
+    game_mode = ue.load_class(None, path)
+    end, calls, size = io_sample()
+    assert game_mode and game_mode.get_path_name() == path
+    ue.log(
+        f"EDEN_ENTRY_OK precacheKB={actual} wall={end-start:.3f}s reads={calls-before_calls} "
+        f"readMiB={(size-before_bytes)/1048576:.1f}"
+    )
+
+
 def profile():
     editor = ue.get_editor_subsystem(ue.UnrealEditorSubsystem)
     world = editor.get_editor_world()
     assert "Untitled" in world.get_name() and not editor.get_game_world(), world
     registry = ue.AssetRegistryHelpers.get_asset_registry()
     registry.wait_for_completion()
+    if OUT.name.startswith("Entry_"):
+        measure_entry(editor)
+        return
     options = ue.AssetRegistryDependencyOptions()
     options.set_editor_property("include_hard_package_references", True)
     options.set_editor_property("include_soft_package_references", False)

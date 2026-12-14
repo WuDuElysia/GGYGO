@@ -211,6 +211,7 @@ class Walk:
         self.levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
         self.started = time.monotonic()
         self.stage = 'Load'
+        self.input_ready_logged = False
         self.keys = {}
         for key in ('W', 'S'):
             self.keys[key] = ue.Key()
@@ -243,6 +244,10 @@ class Walk:
         if status != ue.GGYGOPlayerInputAssemblyStatus.READY:
             return None
         assert pc == controller and body == pc.get_controlled_pawn()
+        if not self.input_ready_logged:
+            # 先记正式玩家的输入装配就绪，避免把截图等待算成加载。
+            ue.log(f'EDEN_INPUT_READY pawn={body.get_class().get_path_name()} worldSeconds={GS.get_time_seconds(world):.3f}')
+            self.input_ready_logged = True
         return world, lp, pc, body, inputs, comp, device
 
     def hold(self, ctx, name):

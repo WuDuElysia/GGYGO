@@ -1,12 +1,17 @@
 # @file run_eden.ps1
 # @brief 星庭离线样件、UE 5.9 副本制作或独立单人试走，永不接管已打开的编辑器。
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Detail','Diagnose','Shadows','Timing','Pacing','Duel','DuelStill','Lighting','Ground','Landmarks','Load','Inherit')][string]$Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Detail','Diagnose','Shadows','Timing','Pacing','Duel','DuelStill','Lighting','Ground','Landmarks','Load','Entry','Inherit')][string]$Mode,
     [string]$Engine='F:/UE5.9/UE_5.9',
-    [string]$Blender='F:/SteamLibrary/steamapps/common/Blender/blender.exe'
+    [string]$Blender='F:/SteamLibrary/steamapps/common/Blender/blender.exe',
+    [ValidateRange(-1,65536)][int]$PrecacheKB=-1,
+    [ValidateRange(-1,1)][int]$SyncHeader=-1
 )
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '../../../..')).Path
+if ($PrecacheKB -ge 0 -and $Mode -ne 'Entry') { throw '预读量对照仅供 Entry 使用' }
+if ($SyncHeader -ge 0 -and $Mode -notin @('Entry','Duel')) { throw '读包头对照仅供 Entry 和 Duel 使用' }
+if ($PrecacheKB -gt 0 -and $SyncHeader -ne 0) { throw '测试异步预读量时必须加 -SyncHeader 0' }
 if ($Mode -eq 'Study') {
     $out=Join-Path $root ('Saved/Codex/Eden/Study_'+(Get-Date -Format yyyyMMdd_HHmmssfff))
     New-Item -ItemType Directory -Path $out | Out-Null
@@ -24,7 +29,7 @@ $duel=$Mode -in @('Duel','DuelStill')
 $measure=$duel -or $Mode -in @('Measure','Detail','Diagnose','Shadows','Timing','Pacing')
 $map=Join-Path $root 'Content/Map/Eden/L_Eden.umap'
 if ($Mode -eq 'Build' -and (Test-Path -LiteralPath $map)) { throw '星庭地图已经存在，拒绝覆盖' }
-if (($measure -or $Mode -in @('Walk','Lighting','Load','Inherit')) -and !(Test-Path -LiteralPath $map)) { throw '星庭尚未制作' }
+if (($measure -or $Mode -in @('Walk','Lighting','Load','Entry','Inherit')) -and !(Test-Path -LiteralPath $map)) { throw '星庭尚未制作' }
 if (Test-Path -LiteralPath (Join-Path $Engine '.egstore/.lock')) { throw 'Epic 安装器正在占用引擎' }
 $busy=Get-CimInstance -ClassName Win32_Process -Filter "Name LIKE 'UnrealEditor%' OR Name LIKE 'GGYGO%' OR Name LIKE 'UnrealBuildTool%' OR Name LIKE 'UnrealHeaderTool%' OR Name LIKE 'LiveCodingConsole%' OR Name LIKE 'ShaderCompileWorker%' OR Name='dotnet.exe'" |
     Where-Object { $_.Name -ne 'dotnet.exe' -or $_.CommandLine -match 'UnrealBuildTool|UnrealHeaderTool' }
@@ -40,15 +45,21 @@ $opts=@(('"'+$project+'"'),'-unattended','-NoEpicPortal','-NoSplash','-NoLiveCod
     ('-UserDir="'+$root+'/Saved/Codex/Eden/Session"'),('-AbsLog="'+$log+'"'),'-d3d12','-RenderOffScreen',
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.EditorLoadingSavingSettings]:LoadLevelAtStartup=None',
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.EditorLoadingSavingSettings]:bAutoSaveEnable=False')
+if ($SyncHeader -ge 0) { $opts+=("-ini:Editor:[ConsoleVariables]:cook.SkipAsyncLoaderForCookedData="+$SyncHeader) }
 if ($Mode -eq 'Build') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ini:Engine:[ConsoleVariables]:Interchange.FeatureFlags.Import.FBX=0',
         ('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/build_eden.py"'))
     $success='EDEN_MAP_OK'
-} elseif ($Mode -eq 'Load') {
+} elseif ($Mode -in @('Load','Entry')) {
+    if ($Mode -eq 'Entry') {
+        $env:GGYGO_EDEN_PRECACHE_KB=$PrecacheKB
+        $env:GGYGO_EDEN_SYNC_HEADER=$SyncHeader
+        if ($PrecacheKB -ge 0) { $opts+=("-ini:Engine:[ConsoleVariables]:s.EditorLoadPrecacheSizeKB="+$PrecacheKB) }
+    }
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/profile_eden_load.py"'))
-    $success='EDEN_LOAD_OK'
+    $success=if($Mode -eq 'Entry'){'EDEN_ENTRY_OK'}else{'EDEN_LOAD_OK'}
 } elseif ($Mode -in @('Ground','Landmarks')) {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/apply_eden_meadow.py"'))
@@ -85,6 +96,17 @@ if ($Mode -eq 'Build') {
 }
 $own=Start-Process -FilePath $bin -ArgumentList $opts -WorkingDirectory $root -WindowStyle Hidden -PassThru
 Write-Output "UE PID $($own.Id) $log"
+if ($Mode -eq 'Entry') {
+    $memoryLog=Join-Path $out 'process.log'
+    Set-Content -LiteralPath $memoryLog -Encoding utf8 -Value 'UTC WorkingSetMiB PeakWorkingSetMiB PrivateMiB'
+    while (!$own.WaitForExit(250)) {
+        $own.Refresh()
+        if ($own.HasExited) { break }
+        $sample='{0:o} {1:F1} {2:F1} {3:F1}' -f [DateTime]::UtcNow,
+            ($own.WorkingSet64/1MB),($own.PeakWorkingSet64/1MB),($own.PrivateMemorySize64/1MB)
+        Add-Content -LiteralPath $memoryLog -Encoding utf8 -Value $sample
+    }
+}
 if ($measure) {
     # 只采本次编辑器 PID 的图形内存。带 UTC 时间，便于与 UE 日志按时段对齐。
     $counters=@()
