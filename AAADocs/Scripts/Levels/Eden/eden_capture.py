@@ -16,6 +16,8 @@ SHOTS = {
     "Bough": ((9850, -430, 460), (23, 6), 58),
     "Shore": ((5830, 4520, 145), (-4, 63), 75),
 }
+FIELD_SHOTS = dict(Arena=SHOTS["Arena"], Shore=SHOTS["Shore"], High=((6200, 0, 1540), (-27, 0), 77))
+
 # 贴近根系观察木纹，再隔着草场看远山。两次经过完全沿用关卡参数。
 DETAIL_SHOTS = {
     "Arena": SHOTS["Arena"],
@@ -157,12 +159,59 @@ def format_metrics(tag, metrics):
     return tag + " " + " ".join(f"{v:.2f}" if isinstance(v, float) else str(v) for v in metrics)
 
 
+def field_coverage(folder):
+    """按相机射线与场地平面的交点估算品红覆盖。叶高、遮挡和泛光会改变比例，不能当作实例数。"""
+    from PIL import Image
+
+    log = (folder / "editor.log").read_text(encoding="utf-8-sig", errors="replace")
+    if not all(marker in log for marker in ("EDEN_FIELD_VIEW_OK", "EDEN_WALK_OK")):
+        raise ValueError("缺少植被标色或试走结果")
+    report = ["镜位 斜距起点_m 斜距终点_m 取样像素 品红占比_%"]
+    for name in ("Arena", "High"):
+        position, angles, fov = FIELD_SHOTS[name]
+        with Image.open(folder / f"Field_{name}.png") as frame:
+            if frame.size != (1920, 1080):
+                raise ValueError("画面尺寸与标定不符")
+            pixels = frame.convert("RGB")
+        w, h = pixels.size
+        slope = 2 * math.tan(math.radians(fov / 2)) / w
+        pitch = math.radians(-angles[0])
+        bands = [[0, 0] for _ in range(11)]
+        for y in range(h):
+            v = (y + .5 - h / 2) * slope
+            down = math.sin(pitch) + math.cos(pitch) * v
+            if down <= 0:
+                continue
+            for x in range(0, w, 3):
+                u = (x + .5 - w / 2) * slope
+                distance = .01 * position[2] * math.sqrt(1 + u*u + v*v) / down
+                band = int(distance / 5)
+                if band < len(bands):
+                    r, g, b = pixels.getpixel((x, y))
+                    bands[band][0] += 1
+                    bands[band][1] += int(r > 155 and r-g > 61 and b-g > 38)
+        for i, (total, count) in enumerate(bands):
+            if total:
+                report.append(f"{name} {5*i} {5*i+5} {total} {100*count/total:.1f}")
+    return "\n".join(report) + "\n"
+
+
 def summarize(folder):
     log = (folder / "editor.log").read_text(encoding="utf-8-sig", errors="replace")
     duel = folder.name.startswith(("Duel_", "DuelStill_"))
     game = folder.name.startswith("Game_")
     markers = ("EDEN_GAME_MODE ", "EDEN_DUEL_OK") if duel else ("EDEN_MEASURE_OK", "EDEN_WALK_OK")
     if game:
+        if "EDEN_PRESENT " in log:
+            warmup = log.partition("EDEN_PRESENT ")[2].partition("EDEN_GAME_VIEW ")[0]
+            events, enabled, remaining = warmup.partition('D3D12.LogViewportEvents = "1"')
+            samples, disabled, _ = remaining.partition('D3D12.LogViewportEvents = "0"')
+            if not (enabled and disabled):
+                raise ValueError("D3D12 预热未完成提交跟踪")
+            submitted = "RHIEndDrawingViewport (Viewport " in samples
+            expected = "offscreen=False" if submitted else "offscreen=True"
+            if not events.startswith(expected):
+                raise ValueError("D3D12 预热提交记录与本轮显示路径不符")
         markers = ("EDEN_GAME_MODE ", "EDEN_GAME_READY ", "EDEN_GAME_VIEWS_OK")
         if ": Error:" in log.partition("EDEN_GAME_VIEWS_OK")[0]:
             raise ValueError("独立游戏采样前或采样中报错")
@@ -221,6 +270,11 @@ def summarize(folder):
 
 if __name__ == "__main__":
     folder = Path(sys.argv[1]).resolve()
+    if folder.name.startswith("FieldView_"):
+        report = field_coverage(folder)
+        (folder / "field_lod.log").write_text(report, encoding="utf-8")
+        print(report)
+        sys.exit(0)
     report = summarize(folder)
     (folder / "performance.log").write_text(report, encoding="utf-8")
     print(report)

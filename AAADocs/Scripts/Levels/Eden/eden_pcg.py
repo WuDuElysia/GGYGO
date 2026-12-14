@@ -119,9 +119,9 @@ def place_ecology(garden, graph):
 # 小型 PCG 植物使用按屏占比选择的三档网格。树木保留 Nanite，剔除距离仍由 PCG 各层决定。
 # 各物种记录中、远景切换阈值和相对于近景的目标三角面比例。
 FLORA_LODS = {
-    'Silkgrass': ((0.162, 0.2), (0.052, 0.077)),
-    'StarLily': ((0.125, 0.168), (0.043, 0.063)),
-    'MeadowRush': ((0.092, 0.48), (0.034, 0.16)),
+    'Silkgrass': ((0.300, 0.2), (0.158, 0.077)),
+    'StarLily': ((0.238, 0.168), (0.127, 0.063)),
+    'MeadowRush': ((0.207, 0.48), (0.116, 0.16)),
     'RoyalFern': ((0.115, 0.42), (0.040, 0.12)),
     'Cattail': ((0.116, 0.44), (0.036, 0.12)),
     'StarBell': ((0.098, 0.41), (0.037, 0.11)),
@@ -130,18 +130,25 @@ FLORA_LODS = {
 }
 
 
-def check_flora_lods(key, mesh):
+def check_flora_lods(key, mesh, *, allow_previous=False):
     """验证阈值和每档实际渲染顶点数，避免只写入降面设置。"""
     sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
     sizes = list(sm.get_lod_screen_sizes(mesh))
     targets = [1.0] + [size for size, _ in FLORA_LODS[key]]
-    need(len(sizes) == len(targets) and all(abs(x-y) < 0.001 for x, y in zip(sizes, targets)),
-         key + ' 屏占比错误 ' + str(sizes))
+    def matches(expected):
+        return len(sizes) == len(expected) and all(abs(x-y) < 0.001 for x, y in zip(sizes, expected))
+
+    # 独立制作只迁移星庭首版三种草花。关卡验收始终按当前值检查。
+    current = matches(targets)
+    if not current:
+        old = {'Silkgrass': (1., .162, .052), 'StarLily': (1., .125, .043), 'MeadowRush': (1., .092, .034)}
+        need(allow_previous and key in old and matches(old[key]), key + ' 屏占比错误 ' + str(sizes))
     vertices = [sm.get_number_verts(mesh, i) for i in range(len(sizes))]
     need(vertices[0] > vertices[1] > vertices[2] > 0, key + ' 顶点数 ' + str(vertices))
     triangles = [mesh.get_num_triangles(i) for i in range(len(sizes))]
     need(triangles[0] > triangles[1] > triangles[2] > 0, key + ' 三角面 ' + str(triangles))
     ue.log(f'EDEN_LOD {key} vertices={vertices} sizes={sizes} triangles={triangles}')
+    return current
 
 
 def make_flora_lods(key, mesh):
@@ -157,3 +164,35 @@ def make_flora_lods(key, mesh):
         opts.set_editor_properties(dict(auto_compute_lod_screen_size=False, reduction_settings=entries))
         need(sm.set_lods(mesh, opts) == len(entries), '无法建立 LOD ' + key)
     check_flora_lods(key, mesh)
+
+
+def field_slots(mesh, near, field):
+    """限制到单截面的三个草花原型，允许从旧版单槽定向升级。"""
+    name = mesh.get_name()
+    need(name.removeprefix('SM_Eden_') in WIND_MESHES, name)
+    sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+    need(sm.get_lod_count(mesh) == 3 and all(mesh.get_num_sections(i) == 1 for i in range(3)),
+         name + ' 层级或截面冲突')
+    count = len(mesh.get_editor_property('static_materials'))
+    need(count in (1, 2) and near and mesh.get_material(0) == near, name + ' 近景材质冲突')
+    if count == 2:
+        need(field and mesh.get_material(1) == field, name + ' 草甸材质槽已占用')
+    slots = [sm.get_lod_material_slot(mesh, i, 0) for i in range(3)]
+    need(slots[0] == 0 and all(0 <= i < count for i in slots), name + ' 截面冲突 ' + str(slots))
+    return slots
+
+
+def bind_field_material(mesh, near, field):
+    slots = field_slots(mesh, near, field)
+    if slots == [0, 1, 1]:
+        return False
+    mesh.modify()
+    if len(mesh.get_editor_property('static_materials')) == 1:
+        mesh.add_material(field)
+        need(mesh.get_material(1) == field, mesh.get_name() + ' 无法新增材质槽')
+    sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+    for lod in (1, 2):
+        if slots[lod] == 0:
+            sm.set_lod_material_slot(mesh, 1, lod, 0)
+    need(field_slots(mesh, near, field) == [0, 1, 1], mesh.get_name() + ' 写入层级失败')
+    return True

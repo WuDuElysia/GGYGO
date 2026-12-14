@@ -8,9 +8,38 @@ from pathlib import Path
 import unreal as ue
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_eden import ROOT, AS, make_material, need
+from build_eden import ROOT, AS, make_material, need, save
+from eden_pcg import WIND_MESHES, FLORA_LODS, bind_field_material, field_slots, check_flora_lods
 from eden_soil import LAYERS, CHANNELS
 from walk_eden import OUT, inspect_surfaces
+
+
+def apply_field():
+    near = need(AS.load_asset(ROOT + "/Materials/M_Eden_Silkgrass"), "缺少近景草材质")
+    path = ROOT + "/Materials/M_Eden_Silkgrass_Field"
+    field = AS.load_asset(path) if AS.does_asset_exist(path) else None
+    meshes = {}
+    for key in sorted(WIND_MESHES):
+        mesh = need(AS.load_asset(f"{ROOT}/Meshes/Flora/SM_Eden_{key}"), key)
+        current = check_flora_lods(key, mesh, allow_previous=True)
+        field_slots(mesh, near, field)
+        meshes[key] = mesh, current
+    parameters = ue.MaterialEditingLibrary.get_vector_parameter_names(field) if field else []
+    refresh = bool(field and "FieldTint" not in map(str, parameters))
+    field = make_material("Silkgrass_Field", None, None, None, rebuild=refresh)
+    changed = []
+    sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+    for key, (mesh, current) in meshes.items():
+        bound = bind_field_material(mesh, near, field)
+        if not current:
+            mesh.modify()
+            sizes = [1.] + [size for size, _ in FLORA_LODS[key]]
+            need(sm.set_lod_screen_sizes(mesh, sizes), key + " 写入屏占比失败")
+        if bound or not current:
+            check_flora_lods(key, mesh)
+            save(mesh)
+            changed.append(key)
+    ue.log(f"EDEN_FIELD_OK changed={changed}")
 
 
 def apply():
@@ -18,6 +47,8 @@ def apply():
     need(not editor.get_game_world(), "不能在 PIE 中制作")
     dirty = {p.get_name() for p in ue.EditorLoadingAndSavingUtils.get_dirty_content_packages()}
     need(not any(p.startswith(ROOT + "/") for p in dirty), "星庭已有未保存内容")
+    if OUT.name.startswith("Field_"):
+        return apply_field()
     # 此入口不导入或替换图片。检查所有采样输入后才开始制作。
     sky = stars = None
     if OUT.name.startswith("Water_"):
@@ -47,7 +78,7 @@ def apply():
         ]
         result = "EDEN_GROUND_OK"
     else:
-        raise ValueError("请使用 Water、Ground 或 Landmarks 制作入口")
+        raise ValueError("请使用 Water、Ground、Field 或 Landmarks 制作入口")
     paths += [f"Materials/M_Eden_{name}" for name in targets]
     for path in paths:
         need(AS.does_asset_exist(ROOT + "/" + path), "缺少现有星庭资产 " + path)

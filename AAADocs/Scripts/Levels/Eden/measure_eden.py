@@ -11,6 +11,7 @@ import unreal as ue
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eden_capture import (
+    FIELD_SHOTS,
     DETAIL_MODES,
     DETAIL_SHOTS,
     DIAGNOSTICS,
@@ -134,6 +135,27 @@ class Measure(Walk):
         ue.log("EDEN_MEASURE_START " + str(actual))
 
     def camera_views(self):
+        if OUT.name.startswith("FieldView_"):
+            from eden_blueprints import ROOT
+
+            # 此独立实例只检验着色覆盖，不保存任何包。保留原顶点位移、剔除和所有几何层级。
+            field = ue.load_asset(ROOT + "/Materials/M_Eden_Silkgrass_Field")
+            far_only = "-EdenFarOnly" in ue.SystemLibrary.get_command_line().split()
+            if far_only:
+                # 只隔离 LOD2 时，临时让 LOD1 回到同样带风动的近景槽。屏占比、剔除和实例数不变。
+                sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+                for key in sorted(WIND_MESHES):
+                    mesh = ue.load_asset(f"{ROOT}/Meshes/Flora/SM_Eden_{key}")
+                    sm.set_lod_material_slot(mesh, 0, 1, 0)
+                    assert [sm.get_lod_material_slot(mesh, lod, 0) for lod in range(3)] == [0, 0, 1]
+            ue.log(f"EDEN_FIELD_DIAGNOSTIC far_only={far_only}")
+            ed = ue.MaterialEditingLibrary
+            mark = ed.create_material_expression(field, ue.MaterialExpressionConstant3Vector, -260, 680)
+            mark.set_editor_property("constant", ue.LinearColor(3., .0, 1.8, 1.))
+            assert ed.connect_material_property(mark, "", ue.MaterialProperty.MP_EMISSIVE_COLOR)
+            assert not ed.recompile_material(field)
+            command(self.editor.get_editor_world(), "Editor.AsyncAssetCompilationFinishAll")
+            return FIELD_SHOTS
         if OUT.name.startswith(("Pond_", "Route_")):
             from eden_blueprints import ROOT
             from eden_water import inspect_water
@@ -239,6 +261,34 @@ class Measure(Walk):
                     )
                 )
             )
+        if OUT.name.startswith("FieldView_"):
+            command(world, "r.InstancedStaticMeshes.GpuLod")
+            command(world, "r.StaticMeshLODDistanceScale")
+            for c in grass:
+                selected = c.get_editor_property("use_gpu_lod_selection")
+                ue.log(f"EDEN_FIELD_GPU {c.get_name()} selection={selected}")
+                assert selected, c.get_name()
+            for name in self.views:
+                (actor,) = GS.get_all_actors_of_class_with_tag(world, ue.CameraActor, "EdenView_" + name)
+                pc.set_view_target_with_blend(actor, 0.0)
+                for _ in range(120):
+                    yield
+                view = GS.get_player_camera_manager(world, 0)
+                position, angles, fov = self.views[name]
+                assert (view.get_camera_location() - ue.Vector(*position)).length() < 1
+                assert abs(view.get_camera_rotation().pitch - angles[0]) < .01
+                assert abs(view.get_fov_angle() - fov) < .01
+                tag = "Field_" + name
+                self.shots[tag] = ue.GGYGOViewportReadbackLibrary.begin_game_viewport_readback_to_file(
+                    world, str(OUT / (tag + ".png")), 0
+                )
+                while self.shots:
+                    yield
+            ue.log("EDEN_FIELD_VIEW_OK")
+            pc.set_view_target_with_blend(body, 0.0)
+            self.mark(ctx, "ToShore")
+            yield
+            return
         diagnostics = OUT.name.startswith("Diagnose_")
         if diagnostics:
             ao = {

@@ -18,7 +18,7 @@ import eden_leaf_fall as leaves
 import eden_relief as relief
 from eden_blueprints import AS, ROOT, gate_blueprint, need, step_blueprint
 from eden_crown import bowers
-from eden_pcg import FLORA, FLORA_LODS, make_flora_lods, make_graph, place_ecology
+from eden_pcg import FLORA, FLORA_LODS, make_flora_lods, make_graph, place_ecology, WIND_MESHES, bind_field_material
 from eden_route import (
     COUNT,
     FIRST_X,
@@ -228,13 +228,16 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
     high_canopy = key == 'HighCanopy'
     if high_canopy:
         key = 'Blossom'
+    field = key == 'Silkgrass_Field'
+    if field:
+        key = 'Silkgrass'
     if key == 'Turf':
         ground = soil.load_textures(import_one, save)
     if key == 'Mist':
         cliff = soil.load_texture_set(import_one, save, {
             f'T_EdenGneiss_{channel}': relief.CHANNELS[channel][0] for channel in ('BC', 'N')
         })
-    if key in (*relief.SCANS, 'Silkgrass', 'Rosette', 'Blossom'):
+    if not field and key in (*relief.SCANS, 'Silkgrass', 'Rosette', 'Blossom'):
         textures = relief.textures_for(key, import_one, save)
     if exists:
         mat = need(AS.load_asset(path), path)
@@ -357,7 +360,14 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
             terms['CoordWS'] = (expr(ue.MaterialExpressionWorldPosition, -870, 450), '')
             terms['Seconds'] = (expr(ue.MaterialExpressionTime, -870, 640), '')
             code += 'float3 p=CoordWS*.01;\n'
-        if key in ('Silkgrass', 'Rosette', 'Blossom'):
+        if field:
+            # 与近景叶面细节完全衰减后的结果相同。中远景不再携带叶脉纹理、法线贴图和梯度采样。
+            mat.set_editor_property('tangent_space_normal', False)
+            up = expr(ue.MaterialExpressionConstant3Vector, -320, -440, constant=ue.LinearColor(0., 0., 1., 1.))
+            apply(up, MP.MP_NORMAL)
+            apply(constant(.81, 310), MP.MP_ROUGHNESS)
+            code += 'float3 Etch = 0.;\n'
+        elif key in ('Silkgrass', 'Rosette', 'Blossom'):
             terms['Etch'] = (relief.connect_leaf(key, mat, textures, expr, link, apply), '')
         if key == 'Silkgrass':
             code += 'float3 pigment=col;\n' + breeze.COLOUR
@@ -441,6 +451,14 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
     )
     for k, (src, pin) in terms.items():
         link(src, shader, k, pin)
+    if field:
+        # 折叠细长叶尖后，剩余顶点颜色向叶根偏移。只补偿中远景的草甸，不抬场景曝光。
+        tint = expr(ue.MaterialExpressionVectorParameter, -535, -255, parameter_name='FieldTint',
+                    default_value=ue.LinearColor(1.46, 1.32, 1.37, 1.), group='草甸色彩')
+        restored = expr(ue.MaterialExpressionMultiply, -190, 15)
+        link(shader, restored, 'A')
+        link(tint, restored, 'B')
+        shader = restored
     if lit:
         apply(shader, MP.MP_BASE_COLOR)
         if key == 'Blossom' and not high_canopy:
@@ -548,6 +566,7 @@ def make_meshes(progress):
     palette = {
         k: make_material(k, sky, stars, progress) for k in sorted({v for vs in CHANNEL.values() for v in vs})
     }
+    field = make_material('Silkgrass_Field', sky, stars, progress)
     meshes = {}
     for key, slots in CHANNEL.items():
         mesh = import_one('SM_' + key, True)
@@ -555,6 +574,8 @@ def make_meshes(progress):
         need(len(array) >= len(slots), '缺少材质槽 ' + key)
         used = set()
         for i, slot in enumerate(array):
+            if key in WIND_MESHES and i > 0:
+                continue
             tag = str(slot.get_editor_property('material_slot_name'))
             if len(slots) == 1:
                 tag = slots[0]
@@ -565,6 +586,8 @@ def make_meshes(progress):
         need(set(slots).issubset(used), '槽名与模型不一致 ' + key)
         if key in FLORA_LODS:
             make_flora_lods(key, mesh)
+        if key in WIND_MESHES:
+            bind_field_material(mesh, palette['Silkgrass'], field)
         save(mesh)
         meshes[key] = mesh
     return meshes

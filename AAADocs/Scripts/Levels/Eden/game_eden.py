@@ -55,8 +55,15 @@ def survey():
         command(f"{name} {value}")
         actual = ue.SystemLibrary.get_console_variable_int_value(name)
         assert actual == value, (name, actual)
-    for _ in range(100):
+    # 两次取景都在热身期抽查 D3D12 窗口提交事件。先关闭事件日志，再开始计时。
+    offscreen = "-renderoffscreen" in ue.SystemLibrary.get_command_line().lower().split()
+    ue.log(f"EDEN_PRESENT offscreen={offscreen}")
+    for _ in range(88):
         yield
+    command("D3D12.LogViewportEvents 1")
+    for _ in range(12):
+        yield
+    command("D3D12.LogViewportEvents 0")
     pawn = pc.get_controlled_pawn()
     assert pawn.get_class().get_name() == "BP_PC_Pyrios_C", pawn
     assert abs(pawn.get_actor_location().x - FIRST_X) < 200, pawn.get_actor_location()

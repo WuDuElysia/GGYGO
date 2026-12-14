@@ -39,6 +39,7 @@ def inspect_moon(world, body):
 def inspect_surfaces():
     """冷载后核对实际材质槽、纹理依赖和 mip 设置，不导入或保存资产。"""
     from eden_blueprints import ROOT
+    from eden_pcg import field_slots
     from eden_relief import CHANNELS, SCANS, TC
     from eden_soil import LAYERS, CHANNELS as soil_channels
 
@@ -52,6 +53,11 @@ def inspect_surfaces():
     assert 0 < fill <= .4, fill
     ue.log(f'EDEN_SURFACE Turf textures={len(textures)} GladeFill={fill:.3f}')
 
+    field = ue.load_asset(ROOT + '/Materials/M_Eden_Silkgrass_Field')
+    assert field and not ue.MaterialEditingLibrary.get_material_used_textures(field)
+    tint = ue.MaterialEditingLibrary.get_material_default_vector_parameter_value(field, 'FieldTint')
+    assert min(tint.r, tint.g, tint.b) > 0, tint
+    ue.log(f'EDEN_FIELD_TINT {tint.r:.3f}/{tint.g:.3f}/{tint.b:.3f}')
     for key, meshes in {
         'Bark': ['Heartwood'],
         'Blossom': ['BlushingCrown', 'Wisteria'],
@@ -65,6 +71,10 @@ def inspect_surfaces():
             path = ROOT+'/Meshes/'+(name if '/' in name else 'SM_'+name)
             mesh = ue.load_asset(path)
             assert mesh and material and mesh.get_material(0) == material, (path, key)
+            if key == 'Silkgrass':
+                slots = field_slots(mesh, material, field)
+                assert slots == [0, 1, 1], (path, slots)
+                ue.log(f'EDEN_FIELD_SLOTS {name} {slots} {field.get_name()} textures=0')
         expected = {'T_EdenVenation': TC.TC_MASKS, 'T_EdenVenation_N': TC.TC_NORMALMAP}
         if key == 'Blossom':
             expected['T_EdenLamina'] = TC.TC_MASKS
@@ -184,6 +194,17 @@ def inspect_ecology(world):
         if name in WIND_MESHES:
             assert component.get_editor_property('world_position_offset_disable_distance') == WIND_STOP_CM, name
             assert component.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION, name
+            scales = []
+            for index in range(count):
+                scale = component.get_instance_transform(index, world_space=True).scale3d
+                scales.append(max(abs(scale.x), abs(scale.y), abs(scale.z)))
+            assert component.get_material(1) == mesh.get_material(1), name
+            if scales:
+                scales.sort()
+                ue.log(f'EDEN_LOD_BOUNDS {name} {component.get_class().get_name()} count={count} '
+                       f'boxRadius={mesh.get_bounds().box_extent.length():.2f}cm '
+                       f'scale={scales[0]:.3f}/{scales[count // 2]:.3f}/{scales[-1]:.3f} '
+                       f'cull={component.get_editor_property("instance_end_cull_distance")}cm')
             for flag in ('cast_shadow', 'visible_in_ray_tracing', 'affect_distance_field_lighting'):
                 assert not component.get_editor_property(flag), (name, flag)
         if name in INNER_MESHES:

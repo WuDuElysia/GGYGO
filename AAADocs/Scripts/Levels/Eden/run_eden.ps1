@@ -1,8 +1,10 @@
 # @file run_eden.ps1
 # @brief 星庭离线样件、UE 5.9 副本制作或独立单人试走，永不接管已打开的编辑器。
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Duel','DuelStill','Lighting','Ground','Landmarks','Water','Load','Entry','Inherit')][string]$Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Duel','DuelStill','Lighting','Ground','Field','FieldView','Landmarks','Water','Load','Entry','Inherit')][string]$Mode,
     [switch]$PondMotion,
+    [switch]$SwapChain,
+    [switch]$FarOnly,
     [string]$Engine='F:/UE5.9/UE_5.9',
     [string]$Blender='F:/SteamLibrary/steamapps/common/Blender/blender.exe',
     [ValidateRange(-1,65536)][int]$PrecacheKB=-1,
@@ -10,6 +12,8 @@ param(
 )
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '../../../..')).Path
+if ($FarOnly -and $Mode -ne 'FieldView') { throw '最远层标色只适用于 FieldView' }
+if ($SwapChain -and $Mode -ne 'Game') { throw '交换链对照只适用于独立 Game' }
 if ($PondMotion -and $Mode -ne 'Pond') { throw '连续水面读回只适用于 Pond' }
 if ($PrecacheKB -ge 0 -and $Mode -ne 'Entry') { throw '预读量对照仅供 Entry 使用' }
 if ($SyncHeader -ge 0 -and $Mode -notin @('Entry','Duel')) { throw '读包头对照仅供 Entry 和 Duel 使用' }
@@ -44,10 +48,13 @@ New-Item -ItemType Directory -Path $out | Out-Null
 $env:GGYGO_EDEN_OUTPUT=$out
 $log=Join-Path $out 'editor.log'
 $opts=@(('"'+$project+'"'),'-unattended','-NoEpicPortal','-NoSplash','-NoLiveCoding','-SCCProvider=None','-notraceserver','-traceautostart=0','-NoSound',
-    ('-UserDir="'+$root+'/Saved/Codex/Eden/Session"'),('-AbsLog="'+$log+'"'),'-d3d12','-RenderOffScreen',
+    ('-UserDir="'+$root+'/Saved/Codex/Eden/Session"'),('-AbsLog="'+$log+'"'),'-d3d12',
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.EditorLoadingSavingSettings]:LoadLevelAtStartup=None',
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.EditorLoadingSavingSettings]:bAutoSaveEnable=False')
+# 默认使用离屏纹理。交换链实测会创建原生游戏窗口，只在独立测试桌面选择。
+if (!$SwapChain) { $opts+='-RenderOffScreen' }
 if ($PondMotion) { $opts+='-EdenPondMotion' }
+if ($FarOnly) { $opts+='-EdenFarOnly' }
 if ($SyncHeader -ge 0) { $opts+=("-ini:Editor:[ConsoleVariables]:cook.SkipAsyncLoaderForCookedData="+$SyncHeader) }
 if ($Mode -eq 'Build') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
@@ -69,10 +76,10 @@ if ($Mode -eq 'Build') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/profile_eden_load.py"'))
     $success=if($Mode -eq 'Entry'){'EDEN_ENTRY_OK'}else{'EDEN_LOAD_OK'}
-} elseif ($Mode -in @('Ground','Landmarks','Water')) {
+} elseif ($Mode -in @('Ground','Field','Landmarks','Water')) {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/apply_eden_meadow.py"'))
-    $success=if($Mode -eq 'Water'){'EDEN_WATER_OK'}elseif($Mode -eq 'Landmarks'){'EDEN_LANDMARKS_OK'}else{'EDEN_GROUND_OK'}
+    $success=if($Mode -eq 'Field'){'EDEN_FIELD_OK'}elseif($Mode -eq 'Water'){'EDEN_WATER_OK'}elseif($Mode -eq 'Landmarks'){'EDEN_LANDMARKS_OK'}else{'EDEN_GROUND_OK'}
 } elseif ($Mode -eq 'Inherit') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('/Game/Map/Eden/L_Eden','-ResX=1280','-ResY=720',
@@ -87,7 +94,7 @@ if ($Mode -eq 'Build') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $walkScript='walk_eden.py'
     $desktop=@('-ResX=1536','-ResY=864')
-    if ($measure) {
+    if ($measure -or $Mode -eq 'FieldView') {
         $walkScript=if($duel){'duel_eden.py'}else{'measure_eden.py'}
         # 离屏虚拟桌面要能容纳 1080p 游戏区和浮窗边框。
         $desktop=@('-ResX=2560','-ResY=1440')
@@ -144,10 +151,13 @@ if ($measure -or $Mode -eq 'Game') {
 }
 $own.WaitForExit()
 if ($own.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch $success -Quiet)) { throw "未通过，查看 $log" }
+if ($Mode -eq 'FieldView' -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_FIELD_VIEW_OK' -Quiet)) {
+    throw "植被材质标色未完成，查看 $log"
+}
 if ($PondMotion -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_POND_MOTION_OK' -Quiet)) {
     throw "水面连续读回未完成，查看 $log"
 }
-if ($measure -or $Mode -eq 'Game') {
+if ($measure -or $Mode -in @('Game','FieldView')) {
     & python -B (Join-Path $PSScriptRoot 'eden_capture.py') $out
     if ($LASTEXITCODE -ne 0) { throw "性能样本核对失败，查看 $log" }
 }
