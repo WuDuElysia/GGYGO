@@ -19,6 +19,8 @@ from eden_capture import (
     SHOTS,
     SHADOW_MODES,
     SHADOW_SHOTS,
+    POND_SHOTS,
+    POND_MODES,
     PACING_MODES,
     TIMING_MODES,
 )
@@ -127,6 +129,17 @@ class Measure(Walk):
         ue.log("EDEN_MEASURE_START " + str(actual))
 
     def camera_views(self):
+        if OUT.name.startswith("Pond_"):
+            from eden_blueprints import ROOT
+            from eden_water import inspect_water
+
+            mat = ue.load_asset(f"{ROOT}/Meshes/SM_Springs").get_material(0)
+            assert mat == ue.load_asset(f"{ROOT}/Materials/M_Eden_Water")
+            inspect_water(mat)
+            self.pond_motion = "-EdenPondMotion" in ue.SystemLibrary.get_command_line().split()
+            if self.pond_motion:
+                return dict(POND_SHOTS, Lily=((6160, 5395, 116), (-29, -47), 68))
+            return POND_SHOTS
         if OUT.name.startswith("Detail_"):
             inspect_landmarks()
             return DETAIL_SHOTS
@@ -140,6 +153,29 @@ class Measure(Walk):
         super().update()
         if self.stage == "Measure":
             next(self.step)
+
+    def record_water(self, world, pc):
+        """性能采样结束后再连续读回。限制到 24 fps，逐帧记录游戏时间，禁止把读回耗时混进 CSV。"""
+        setting(world, "t.MaxFPS", 24)
+        for name in ("Lily", "Lagoon", "Mirror"):
+            (actor,) = GS.get_all_actors_of_class_with_tag(world, ue.CameraActor, "EdenView_" + name)
+            pc.set_view_target_with_blend(actor, 0.0)
+            for _ in range(48):
+                yield
+            start = GS.get_time_seconds(world)
+            for i in range(48):
+                tag = f"Water_{name}_{i:03d}"
+                ticket = ue.GGYGOViewportReadbackLibrary.begin_game_viewport_readback_to_file(
+                    world, str(OUT / (tag + ".png")), 6 * 1024 * 1024
+                )
+                assert ticket, tag
+                self.shots[tag] = ticket
+                ue.log(f"EDEN_WATER_FRAME {tag} {GS.get_time_seconds(world)-start:.5f}")
+                yield
+            while self.shots:
+                yield
+        setting(world, "t.MaxFPS", 0)
+        ue.log("EDEN_POND_MOTION_OK")
 
     def survey(self, ctx):
         world, _, pc, body = ctx[:4]
@@ -180,6 +216,8 @@ class Measure(Walk):
         modes = DIAGNOSTICS if diagnostics else MODES
         if OUT.name.startswith("Detail_"):
             modes = DETAIL_MODES
+        if OUT.name.startswith("Pond_"):
+            modes = POND_MODES
         pacing = OUT.name.startswith("Pacing_")
         if pacing:
             modes = PACING_MODES
@@ -285,6 +323,8 @@ class Measure(Walk):
             component.set_evaluate_world_position_offset(True)
             component.set_world_position_offset_disable_distance(WIND_STOP_CM)
         ue.log("EDEN_MEASURE_OK")
+        if OUT.name.startswith("Pond_") and self.pond_motion:
+            yield from self.record_water(world, pc)
         pc.set_view_target_with_blend(body, 0.0)
         self.mark(ctx, "ToShore")
         yield

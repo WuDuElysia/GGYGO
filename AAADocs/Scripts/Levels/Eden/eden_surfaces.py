@@ -1,56 +1,5 @@
 """庭院的局部材质表达式。建图时写入材质，运行时没有文件或 Python 依赖。"""
 
-# 多个风向的毛细波叠加在缓慢的长波之上。根据像素覆盖面积压掉远处的尖亮横线。
-WAVE_NORMAL = """
-float2 p=Pos.xy*.01;
-float2 current=float2(sin(dot(p,float2(.37,.66))+Clock*.39),cos(dot(p,float2(.68,-.22))-Clock*.43));
-float2 grad=0.;
-float2 d=float2(.879,.477);
-float k=2.7;
-float amplitude=.012;
-[unroll] for(int i=0;i<6;++i){
-    float x=dot(p+current*.094,d)*k+Clock*sqrt(k)*.73;
-    float footprint=abs(ddx(x))+abs(ddy(x));
-    grad+=d*(amplitude*cos(x)*(1.-smoothstep(.50,3.1,footprint)));
-    d=mul(float2x2(.363,.932,-.932,.363),d);
-    k*=1.86;
-    amplitude*=.886;
-}
-return normalize(float3(grad,1.));
-"""
-
-WATER = """
-float3 ray=reflect(-normalize(ViewToEye),Ripples);
-// 每层倒影以池心为基准，按扩大的岸线椭圆校正近岸视差。
-float idx=p.y>0.?1.:(p.x>89.?2.:0.);
-float4 pool=idx==1.?float4(68.,72.,54.,21.):(idx==2.?float4(119.,-60.,32.,15.):float4(32.,-68.,50.,20.));
-float2 radius=pool.zw*1.34;
-float2 a=(p.xy-pool.xy)/radius;
-float2 d=ray.xy/radius;
-float prod=dot(a,d);
-float dist=(-prod+sqrt(max(.0,prod*prod-dot(d,d)*(dot(a,a)-1.))))/max(1e-7,dot(d,d));
-float3 localDir=normalize(float3(p.xy-pool.xy+ray.xy*dist,max(.04,ray.z*dist)));
-float2 probeUV=float2(.5+atan2(localDir.y,localDir.x)/6.283185,(idx+clamp(asin(saturate(localDir.z))*.63662,.008,.984))*.25);
-float4 shore=Texture2DSampleLevel(Shore,ShoreSampler,probeUV,1.1);
-float shallow=saturate((col.g-.026)/.264);
-float f=pow(1.-saturate(dot(normalize(ViewToEye),Ripples)),3.);
-ray.z=max(.003,ray.z)*2.21;
-ray=normalize(ray);
-float2 uv=float2(.5+atan2(ray.y,ray.x)/6.283185,.5-asin(clamp(ray.z,-1.,1.))/3.1415927);
-float3 reflected=Texture2DSample(ReflectedSky,ReflectedSkySampler,uv).rgb;
-reflected+=Texture2DSample(ReflectedStars,ReflectedStarsSampler,uv).rgb*1.9;
-float sun=pow(saturate(dot(ray,normalize(float3(.8219,-.4927,.286)))),1100.);
-float moonDrift=.5+.5*cos(p.x*2.61+p.y*1.9+Seconds*.49+3.*sin(.87*p.x+Seconds*.21));
-float3 water=lerp(float3(.009,.055,.134),float3(.022,.29,.274),shallow);
-float3 reflection=lerp(reflected*float3(.57,.84,1.08)+float3(.039,.075,.175),shore.rgb*float3(.45,.72,.93),shore.a);
-col=lerp(water,reflection,.25+.62*f);
-float crest=smoothstep(.96,1.,moonDrift)*smoothstep(.007,.021,Ripples.x);
-float glint=crest*smoothstep(-.25,.7,cos(p.y*4.73-p.x*1.96+Seconds*.86));
-float rim=smoothstep(.71,.96,shallow)*(.28+.72*moonDrift);
-col+=float3(.17,.325,.49)*glint+float3(.061,.182,.157)*rim;
-col+=float3(.82,.97,1.)*sun*(1.-shore.a);
-"""
-
 # 距离雾负责山谷的近层空气，岩脊的积雪和坡面随自身法线变化。
 # 三圈山体沿用插值法线和顶点色。把岸石的裂隙放大到山体尺度，沿两侧岩壁投影。
 # 世界空间采样含径向变化，相邻山峰不会因前后重叠而出现相同的积雪边缘。

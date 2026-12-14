@@ -25,6 +25,15 @@ DETAIL_SHOTS = {
     "Shore": SHOTS["Shore"],
 }
 DETAIL_MODES = {"Level": tuple(DETAIL_SHOTS), "Revisit": tuple(reversed(DETAIL_SHOTS))}
+# 湖岸与水下细节、倒映神树和远眺的同机位对照。保留场中镜位检查水渲染对主战区的影响。
+POND_SHOTS = {
+    "Arena": SHOTS["Arena"],
+    "Shore": SHOTS["Shore"],
+    "Shallows": ((6380, 5080, 144), (-42, 49), 72),
+    "Mirror": ((5280, 7610, 76), (-4, -34), 71),
+    "Lagoon": ((2430, -5540, 930), (-26, -35), 71),
+}
+POND_MODES = {"Level": tuple(POND_SHOTS), "Revisit": tuple(reversed(POND_SHOTS))}
 DUEL_SHOT = ((6450, -1175, 205), (-5, 66), 63)
 FRAMES = 180
 BASELINE = {"Base": tuple(SHOTS), "NoLumen": tuple(SHOTS), "Distance": ("Arena",), "Still": ("Arena",)}
@@ -122,6 +131,8 @@ def summarize(folder):
     result = ["Shot FrameMedian_ms FrameP95_ms FrameMax_ms GameMedian_ms GPUMedian_ms ProcessPeak_MB"]
     modes = MODES if "EDEN_MOON " in log else BASELINE
     views = SHADOW_SHOTS
+    if folder.name.startswith("Pond_"):
+        modes, views = POND_MODES, POND_SHOTS
     if folder.name.startswith("Detail_"):
         modes = DETAIL_MODES
         views = DETAIL_SHOTS

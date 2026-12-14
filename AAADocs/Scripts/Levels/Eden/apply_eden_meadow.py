@@ -1,5 +1,5 @@
 """@file apply_eden_meadow.py
-@brief 定向重建星庭的地表或神树与山景材质，保留贴图和布景。"""
+@brief 定向重建星庭的地表、水面、神树或山景材质，保留贴图和布景。"""
 
 import sys
 import traceback
@@ -19,7 +19,12 @@ def apply():
     dirty = {p.get_name() for p in ue.EditorLoadingAndSavingUtils.get_dirty_content_packages()}
     need(not any(p.startswith(ROOT + "/") for p in dirty), "星庭已有未保存内容")
     # 此入口不导入或替换图片。检查所有采样输入后才开始制作。
-    if OUT.name.startswith("Landmarks_"):
+    sky = stars = None
+    if OUT.name.startswith("Water_"):
+        targets = ("Water",)
+        paths = ["Textures/T_EdenSky", "Textures/T_EdenStars", "Textures/T_EdenShore"]
+        result = "EDEN_WATER_OK"
+    elif OUT.name.startswith("Landmarks_"):
         targets = ("Bark", "Mist")
         paths = [
             "Textures/T_EdenHeartwood_Age",
@@ -42,12 +47,14 @@ def apply():
         ]
         result = "EDEN_GROUND_OK"
     else:
-        raise ValueError("请使用 Ground 或 Landmarks 制作入口")
+        raise ValueError("请使用 Water、Ground 或 Landmarks 制作入口")
     paths += [f"Materials/M_Eden_{name}" for name in targets]
     for path in paths:
         need(AS.does_asset_exist(ROOT + "/" + path), "缺少现有星庭资产 " + path)
+    if targets == ("Water",):
+        sky, stars = [need(AS.load_asset(ROOT + "/" + p), p) for p in paths[:2]]
     for name in targets:
-        make_material(name, None, None, None, rebuild=True)
+        make_material(name, sky, stars, None, rebuild=True)
     # 独立制作进程没有加载关卡。把全场检查需要的材质先载入，避免读到异步纹理的占位尺寸。
     surfaces = ("Turf", "Silkgrass", "Bark", "Blossom", "HighCanopy", "Rock", "Rosette")
     for key in surfaces:

@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import eden_surfaces as surfaces
 import eden_soil as soil
+import eden_water as water
 import eden_breeze as breeze
 import eden_leaf_fall as leaves
 import eden_relief as relief
@@ -88,7 +89,6 @@ GAIN = {
     'Mist': 1.0,
     'Moonflower': 0.64,
     'Silkgrass': 0.256,
-    'Water': 0.62,
     'Orchard': 0.54,
     'Radiance': 4.9,
     'Shaft': 1.7,
@@ -242,6 +242,11 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
         ED.delete_all_material_expressions(mat)
     else:
         mat = need(TOOLS.create_asset(name, dest, ue.Material, ue.MaterialFactoryNew()), name)
+    # 改属性时编辑器会重编预览。先补上着色模型必需的体积输入，再改水材质的属性。
+    if key == 'Water':
+        volume = need(ED.create_material_expression(
+            mat, ue.MaterialExpressionSingleLayerWaterMaterialOutput, -320, 1290
+        ), '缺少单层水输出')
     if any(key in CHANNEL[k] for k in NANITE):
         ED.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_NANITE, True)
     if key in FLORA.values():
@@ -270,6 +275,14 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
     def constant(v, y):
         return expr(ue.MaterialExpressionConstant, -190, y, r=float(v))
 
+    if key == 'Water':
+        water.connect_water(mat, volume, sky, stars, import_one('T_EdenShore', False), expr, link, apply)
+        ue.SystemLibrary.execute_console_command(
+            ue.get_editor_subsystem(ue.UnrealEditorSubsystem).get_editor_world(), 'Editor.AsyncAssetCompilationFinishAll'
+        )
+        water.inspect_water(mat)
+        save(mat)
+        return mat
     if key == 'Turf':
         soil.connect_soil(mat, ground, expr, link, apply)
         save(mat)
@@ -332,7 +345,6 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
             'Reeds',
             'Blossom',
             'Conifer',
-            'Water',
             'Fire',
             'PetalStars',
             'Cloudbank',
@@ -359,31 +371,6 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
                 code += surfaces.ROSETTE
         elif key == 'Conifer':
             code += 'col=lerp(col*float3(.56,.73,1.),float3(.064,.113,.189),.36)+float3(.008,.014,.026);'
-        elif key == 'Water':
-            shore = import_one('T_EdenShore', False)
-            terms['Shore'] = (expr(ue.MaterialExpressionTextureObject, -1090, 1350, texture=shore), '')
-            terms['ViewToEye'] = (expr(ue.MaterialExpressionCameraVectorWS, -840, 875), '')
-            terms['ReflectedSky'] = (expr(ue.MaterialExpressionTextureObject, -840, 1160, texture=sky), '')
-            terms['ReflectedStars'] = (expr(ue.MaterialExpressionTextureObject, -840, 1450, texture=stars), '')
-            ripple_inputs = []
-            for label in ('Pos', 'Clock'):
-                slot = ue.CustomInput()
-                slot.set_editor_property('input_name', label)
-                ripple_inputs.append(slot)
-            ripples = expr(
-                ue.MaterialExpressionCustom,
-                -640,
-                1570,
-                inputs=ripple_inputs,
-                code=surfaces.WAVE_NORMAL,
-                output_type=ue.CustomMaterialOutputType.CMOT_FLOAT3,
-                description='细波法线与倒影偏移',
-            )
-            link(terms['CoordWS'][0], ripples, 'Pos')
-            link(terms['Seconds'][0], ripples, 'Clock')
-            apply(ripples, MP.MP_NORMAL)
-            terms['Ripples'] = (ripples, '')
-            code += surfaces.WATER
         elif key == 'Mist':
             for index, (pin, channel) in enumerate((('Cliff', 'BC'), ('Fracture', 'N'))):
                 tex = cliff['T_EdenGneiss_' + channel]
@@ -459,10 +446,8 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
         if key == 'Blossom' and not high_canopy:
             leaves.canopy(mat, textures[leaves.ATLAS], shader, expr, link, apply)
         if key not in ('Silkgrass', 'Rosette', 'Blossom'):
-            roughness = {'Water': .18, 'Orchard': .32, 'Reeds': .66}.get(key, .81)
+            roughness = {'Orchard': .32, 'Reeds': .66}.get(key, .81)
             apply(constant(roughness, 310), MP.MP_ROUGHNESS)
-        if key == 'Water':
-            apply(constant(0.05, 510), MP.MP_METALLIC)
     if key == 'Silkgrass':
         breeze.bend_grass(expr, link, apply)
         mat.set_editor_property('max_world_position_offset_displacement', 60.)

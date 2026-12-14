@@ -1,7 +1,8 @@
 # @file run_eden.ps1
 # @brief 星庭离线样件、UE 5.9 副本制作或独立单人试走，永不接管已打开的编辑器。
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Detail','Diagnose','Shadows','Timing','Pacing','Duel','DuelStill','Lighting','Ground','Landmarks','Load','Entry','Inherit')][string]$Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Duel','DuelStill','Lighting','Ground','Landmarks','Water','Load','Entry','Inherit')][string]$Mode,
+    [switch]$PondMotion,
     [string]$Engine='F:/UE5.9/UE_5.9',
     [string]$Blender='F:/SteamLibrary/steamapps/common/Blender/blender.exe',
     [ValidateRange(-1,65536)][int]$PrecacheKB=-1,
@@ -9,6 +10,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '../../../..')).Path
+if ($PondMotion -and $Mode -ne 'Pond') { throw '连续水面读回只适用于 Pond' }
 if ($PrecacheKB -ge 0 -and $Mode -ne 'Entry') { throw '预读量对照仅供 Entry 使用' }
 if ($SyncHeader -ge 0 -and $Mode -notin @('Entry','Duel')) { throw '读包头对照仅供 Entry 和 Duel 使用' }
 if ($PrecacheKB -gt 0 -and $SyncHeader -ne 0) { throw '测试异步预读量时必须加 -SyncHeader 0' }
@@ -26,7 +28,7 @@ if ($Mode -eq 'Study') {
 $project=Join-Path $root 'GGYGO.uproject'
 if ((Get-Content -Raw -LiteralPath $project | ConvertFrom-Json).EngineAssociation -ne '5.9') { throw '仅限 5.9 工程' }
 $duel=$Mode -in @('Duel','DuelStill')
-$measure=$duel -or $Mode -in @('Measure','Detail','Diagnose','Shadows','Timing','Pacing')
+$measure=$duel -or $Mode -in @('Measure','Pond','Detail','Diagnose','Shadows','Timing','Pacing')
 $map=Join-Path $root 'Content/Map/Eden/L_Eden.umap'
 if ($Mode -eq 'Build' -and (Test-Path -LiteralPath $map)) { throw '星庭地图已经存在，拒绝覆盖' }
 if (($measure -or $Mode -in @('Walk','Lighting','Load','Entry','Inherit')) -and !(Test-Path -LiteralPath $map)) { throw '星庭尚未制作' }
@@ -45,6 +47,7 @@ $opts=@(('"'+$project+'"'),'-unattended','-NoEpicPortal','-NoSplash','-NoLiveCod
     ('-UserDir="'+$root+'/Saved/Codex/Eden/Session"'),('-AbsLog="'+$log+'"'),'-d3d12','-RenderOffScreen',
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.EditorLoadingSavingSettings]:LoadLevelAtStartup=None',
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.EditorLoadingSavingSettings]:bAutoSaveEnable=False')
+if ($PondMotion) { $opts+='-EdenPondMotion' }
 if ($SyncHeader -ge 0) { $opts+=("-ini:Editor:[ConsoleVariables]:cook.SkipAsyncLoaderForCookedData="+$SyncHeader) }
 if ($Mode -eq 'Build') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
@@ -60,10 +63,10 @@ if ($Mode -eq 'Build') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/profile_eden_load.py"'))
     $success=if($Mode -eq 'Entry'){'EDEN_ENTRY_OK'}else{'EDEN_LOAD_OK'}
-} elseif ($Mode -in @('Ground','Landmarks')) {
+} elseif ($Mode -in @('Ground','Landmarks','Water')) {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/apply_eden_meadow.py"'))
-    $success=if($Mode -eq 'Landmarks'){'EDEN_LANDMARKS_OK'}else{'EDEN_GROUND_OK'}
+    $success=if($Mode -eq 'Water'){'EDEN_WATER_OK'}elseif($Mode -eq 'Landmarks'){'EDEN_LANDMARKS_OK'}else{'EDEN_GROUND_OK'}
 } elseif ($Mode -eq 'Inherit') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('/Game/Map/Eden/L_Eden','-ResX=1280','-ResY=720',
@@ -135,6 +138,9 @@ if ($measure) {
 }
 $own.WaitForExit()
 if ($own.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch $success -Quiet)) { throw "未通过，查看 $log" }
+if ($PondMotion -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_POND_MOTION_OK' -Quiet)) {
+    throw "水面连续读回未完成，查看 $log"
+}
 if ($measure) {
     & python -B (Join-Path $PSScriptRoot 'eden_capture.py') $out
     if ($LASTEXITCODE -ne 0) { throw "性能样本核对失败，查看 $log" }
