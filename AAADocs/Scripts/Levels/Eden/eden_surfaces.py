@@ -150,16 +150,18 @@ CANOPY = (
 float crown=smoothstep(19.,57.,p.z+.26*p.x-29.);
 float rim=saturate(length((p.xy-float2(126.,2.))*float2(.031,.026)));
 float clear=smoothstep(.28,.83,lightness+.34*dapple+.22*crown);
-float transmission=back*clear*(.26+crown*.34+rim*.4);
-col+=float3(.53,.59,.098)*transmission;
+float transmission=back*clear*(.22+crown*.31+rim*.35);
+col+=float3(.35,.58,.090)*transmission;
 col+=float3(.69,.84,.39)*contour*(.12+.62*clear)*(.42+.58*crown);
 // 叠叶暗处偏青，受光薄边偏暖，近处的主脉和侧脉来自叶片烘焙。
 float canopyLight=saturate(.38*dapple+.42*crown+.24*topBand);
-col *= lerp(float3(.61,.84,1.05),float3(1.27,1.08,.69),canopyLight);
+col *= lerp(float3(.55,.97,.91),float3(1.12,1.12,.62),canopyLight);
 col *= 1.+.83*Etch.g-.16*Etch.r;
 col += float3(.129,.202,.044)*Etch.r*(.46+.61*canopyLight);
 col += float3(.219,.245,.077)*Etch.b*(.25+.63*canopyLight);
-col += float3(.019,.038,.046)*(.44+.56*dapple);
+col += float3(.009,.042,.026)*(.44+.56*dapple);
+// 新树冠网格把承托叶扇的小枝合并到同一个槽，小枝保留木色。
+if(C0.x>C0.y) col=float3(C0.x,C0.y,C1.x)*(.66+.44*litBand);
 """
 )
 

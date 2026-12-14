@@ -29,7 +29,7 @@ from eden_route import (
 ROOT = Path(__file__).resolve().parents[4] / 'Saved/Codex/Eden'
 OUT = ROOT / 'FBX'
 from eden_highland import prism_engraving, ridges, short_meadow, waterlily
-from eden_arbor import buttress, crown_leaf, map_tree, sculpt_wood
+from eden_arbor import buttress, crown_leaf, export_cage, grow_canopy, map_tree, sculpt_wood
 from eden_botany import bake_venation, leaf_uv
 from eden_meadow import moonfield, soil_regions
 from eden_reflections import PONDS, bake_ponds
@@ -737,6 +737,7 @@ filigree = Part('SM_HangingStars', 'Fire')
 willow = Part('SM_Wisteria', 'PetalStars')
 bark.rings = []
 flowers.leaf_count = 0
+limb_ends = []
 willow.leaf_count = 0
 fruit = Part('SM_Apples', 'Orchard')
 foot = V((63, 1, 0))
@@ -818,8 +819,8 @@ def vine(p, length):
 
 def crown(p, r):
     hue = R(0, 0.98)
-    low = blend((0.006, 0.056, 0.049), (0.012, 0.099, 0.055), hue)
-    top = blend((0.064, 0.52, 0.117), (0.105, 0.68, 0.287), hue)
+    low = blend((0.007, 0.11, 0.038), (0.014, 0.175, 0.062), hue)
+    top = blend((0.076, 0.68, 0.082), (0.138, 0.81, 0.19), hue)
     # 蓬松树冠由重叠的小枝团组成，轮廓处布置独立叶片和下垂花穗。
     for k in range(13):
         a = 2.39996 * k
@@ -844,7 +845,7 @@ def crown(p, r):
                 col = tint(blend(low, top, tone), R(0.66, 1.35))
                 blade = radial(turn, length * R(0.77, 1.19), length * (vertical * 0.56 + R(-0.72, 0.21)))
                 width = radial(turn + pi / 2, length * R(0.22, 0.41), length * R(-0.17, 0.18))
-                crown_leaf(flowers, q, blade, width, col, length * .135)
+                crown_leaf(flowers, q, blade*1.13, width*1.21, col, length * .15)
         if k % 3 == 0:
             bark.tube([p, pos], [r * 0.041, r * 0.014], wood, 5)
         if k > 6 and U() < 0.35:
@@ -893,6 +894,7 @@ for i in range(19):
             + V((R(-0.22, 0.22), R(-0.22, 0.22), R(-0.27, 0.27)))
         )
     branch(points, [R(1.68, 2.05) * (1 - j / 11) ** 1.37 + 0.13 for j in range(12)])
+    limb_ends.append((points[8], points[-1]))
     crown(points[-1] + Z * 0.45, R(3.3, 5.2))
     for j in [4, 7, 9]:
         s = points[j]
@@ -919,6 +921,7 @@ for i in range(9):
     branch(stems, [0.85, 0.65, 0.55, 0.4, 0.22, 0.11, 0.025])
     crown(stems[-1], R(4.0, 5.0))
 crown(trunk[-1] + Z * 1.1, 5.5)
+grow_canopy(flowers, foot, limb_ends)
 for i in range(10):
     a = i * TAU / 10
     pts = [trunk[j] + radial(a + j * 0.15, 4.3 - j * 0.252) for j in range(1, 11)]
@@ -932,6 +935,8 @@ for i in range(920):
 # 原点保持在世界坐标，导出后五层能按同一变换装配。
 for part in [bark, flowers, willow, filigree, fruit]:
     part.v = [(126 + (x - 63) * 1.74, -2 + (y + 1) * 1.74, z * 1.74) for x, y, z in part.v]
+    if part is bark and ('--export' in sys.argv or '--bake-tree' in sys.argv):
+        export_cage(part, ROOT / 'Eden_Heartwood_Cage.npz')
     part.finish(part in (bark, flowers, fruit))
 # 星芒穿过树冠，薄片两侧和顶部淡出。
 shafts = Part('SM_Sunshaft', 'Shaft')

@@ -39,12 +39,12 @@ def inspect_surfaces():
         if key in SCANS:
             expected = {f'T_Eden{SCANS[key]}_{suffix}': spec[0] for suffix, spec in CHANNELS.items()}
         if key == 'Bark':
-            expected.update(T_EdenCambium=TC.TC_MASKS, T_EdenCambium_N=TC.TC_NORMALMAP)
+            expected.update(T_EdenHeartwood_Age=TC.TC_MASKS, T_EdenHeartwood_N=TC.TC_NORMALMAP)
         textures = ue.MaterialEditingLibrary.get_material_used_textures(material)
         assert {t.get_name() for t in textures} == set(expected), (key, textures)
         for tex in textures:
             fmt = expected[tex.get_name()]
-            size = 1024 if tex.get_name() == 'T_EdenCambium' else 2048
+            size = 4096 if tex.get_name() in ('T_EdenHeartwood_N', 'T_EdenHeartwood_Age') else 2048
             assert tex.blueprint_get_size_x() == tex.blueprint_get_size_y() == size, tex.get_name()
             assert tex.get_editor_property('compression_settings') == fmt, tex.get_name()
             assert tex.get_editor_property('srgb') == (fmt == TC.TC_DEFAULT), tex.get_name()
