@@ -10,7 +10,16 @@ from pathlib import Path
 import unreal as ue
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from eden_capture import DIAGNOSTICS, FRAMES, MODES, SHOTS, SHADOW_MODES, SHADOW_SHOTS
+from eden_capture import (
+    DIAGNOSTICS,
+    FRAMES,
+    MODES,
+    SHOTS,
+    SHADOW_MODES,
+    SHADOW_SHOTS,
+    PACING_MODES,
+    TIMING_MODES,
+)
 from eden_pcg import WIND_MESHES, WIND_STOP_CM
 from walk_eden import GS, OUT, Walk
 
@@ -75,7 +84,7 @@ class Measure(Walk):
             setting(world, name, value)
         actors = ue.get_editor_subsystem(ue.EditorActorSubsystem)
         self.shadow_test = OUT.name.startswith("Shadows_")
-        self.views = SHADOW_SHOTS if self.shadow_test else SHOTS
+        self.views = self.camera_views()
         for label, (position, angles, fov) in self.views.items():
             actor = actors.spawn_actor_from_class(
                 ue.CameraActor, ue.Vector(*position), ue.Rotator(pitch=angles[0], yaw=angles[1], roll=0)
@@ -90,6 +99,9 @@ class Measure(Walk):
         )
         assert self.request
         ue.log("EDEN_MEASURE_START " + str(actual))
+
+    def camera_views(self):
+        return SHADOW_SHOTS if self.shadow_test else SHOTS
 
     def review_arena(self, ctx):
         self.stage = "Measure"
@@ -137,6 +149,13 @@ class Measure(Walk):
                 for k in ("r.AmbientOcclusionLevels", "r.DistanceFieldAO")
             }
         modes = DIAGNOSTICS if diagnostics else MODES
+        pacing = OUT.name.startswith("Pacing_")
+        if pacing:
+            modes = PACING_MODES
+            sync = ue.SystemLibrary.get_console_variable_int_value("r.GTSyncType")
+            assert sync == 0, sync
+        if OUT.name.startswith("Timing_"):
+            modes = TIMING_MODES
         if self.shadow_test:
             modes = SHADOW_MODES
             assert (
@@ -148,6 +167,10 @@ class Measure(Walk):
                 assert not capture.get_editor_property("render_in_main_renderer")
                 ue.log(f"EDEN_CAPTURE {capture.get_name()} {capture.get_editor_property('capture_source')}")
         for mode, names in modes.items():
+            if pacing:
+                setting(world, "r.GTSyncType", 1 if mode == "RHI" else sync)
+                setting(world, "t.MaxFPS", 60 if mode == "Capped" else 0)
+                command(world, "r.GTSyncType")
             if self.shadow_test and mode != "Separate":
                 for capture in originals:
                     capture.set_editor_property("render_in_main_renderer", mode == "Shared")
@@ -210,10 +233,17 @@ class Measure(Walk):
                 for _ in range(30):
                     yield
                 # 读回和内存查询在测量区间外。每个镜头单独写 UE 内置 CSV，避免将 Slate Tick 算作 GPU 耗时。
+                if mode == "Threads":
+                    path = (OUT / "Bough.utrace").as_posix()
+                    command(world, f'Trace.File "{path}" cpu,frame,gpu,bookmark')
+                    for _ in range(12):
+                        yield
                 command(world, f"CsvProfile startfile={OUT.name}_{tag}.csv")
                 command(world, f"CsvProfile frames={FRAMES}")
                 for _ in range(FRAMES + 35):
                     yield
+                if mode == "Threads":
+                    command(world, "Trace.Stop")
                 assert (view.get_camera_location() - ue.Vector(*position)).length() < 1, tag
         for component in grass:
             component.set_evaluate_world_position_offset(True)

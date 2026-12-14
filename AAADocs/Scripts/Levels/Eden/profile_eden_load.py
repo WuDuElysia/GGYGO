@@ -1,0 +1,131 @@
+"""@file profile_eden_load.py
+@brief 在独立空白编辑器中按依赖顺序读星庭资产，定位重复读取。只测本进程，不写入资产。
+"""
+
+import ctypes
+import os
+import time
+import traceback
+from collections import deque
+from pathlib import Path
+
+import unreal as ue
+
+LEVEL = "/Game/Map/Eden/L_Eden"
+ROOT = "/Game/Map/Eden/"
+OUT = Path(os.environ["GGYGO_EDEN_OUTPUT"])
+
+
+def io_sample():
+    # Windows IO_COUNTERS，第三方驱动与缓存都会影响计数。ReadTransferCount 不代表磁盘吞吐。
+    counters = (ctypes.c_ulonglong * 6)()
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    if not kernel.GetProcessIoCounters(ctypes.c_void_p(-1), ctypes.byref(counters)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return time.perf_counter(), counters[0], counters[3]
+
+
+def profile():
+    editor = ue.get_editor_subsystem(ue.UnrealEditorSubsystem)
+    world = editor.get_editor_world()
+    assert "Untitled" in world.get_name() and not editor.get_game_world(), world
+    registry = ue.AssetRegistryHelpers.get_asset_registry()
+    registry.wait_for_completion()
+    options = ue.AssetRegistryDependencyOptions()
+    options.set_editor_property("include_hard_package_references", True)
+    options.set_editor_property("include_soft_package_references", False)
+    visited = set()
+    ordered = []
+
+    def gather(path):
+        if path in visited or not path.startswith(ROOT):
+            return
+        visited.add(path)
+        for dep in sorted(map(str, registry.get_dependencies(path, options) or [])):
+            gather(dep)
+        ordered.append(path)
+
+    gather(LEVEL)
+    assert len(ordered) > 1 and ordered[-1] == LEVEL
+    maps = ue.get_default_object(ue.load_class(None, "/Script/EngineSettings.GameMapsSettings"))
+    ue.log(
+        "EDEN_CONFIG "
+        + ue.ToolsetLibrary.get_object_properties(
+            maps, ["GlobalDefaultGameMode", "GlobalDefaultServerGameMode", "GameModeMapPrefixes"]
+        )
+    )
+    ue.log(
+        "EDEN_EXTERNAL "
+        + str(
+            [
+                str(p)
+                for p in registry.get_dependencies(LEVEL, options)
+                if str(p).startswith("/Game/") and not str(p).startswith(ROOT)
+            ]
+        )
+    )
+    mode = "/Game/BP/GamePlay/BP_GameMode"
+    trace_mode = mode in map(str, registry.get_dependencies(LEVEL, options))
+    if trace_mode:
+        queue = deque([(mode,)])
+        seen = set()
+        project = Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_content_dir()))
+        while queue:
+            stack = queue.popleft()
+            current = stack[-1]
+            if current in seen or not current.startswith("/Game/"):
+                continue
+            seen.add(current)
+            package = project / (current[6:] + ".uasset")
+            if current.endswith("/BP_PC_Pyrios") or (
+                package.is_file() and package.stat().st_size > 12 * 1024**2
+            ):
+                ue.log("EDEN_PATH " + " -> ".join(stack))
+            for dep in registry.get_dependencies(current, options) or []:
+                queue.append((*stack, str(dep)))
+        ue.log(f"EDEN_CHAIN count={len(seen)}")
+        ordered.insert(-1, mode)
+    ue.log(f"EDEN_LOAD_START count={len(ordered)}")
+    assets = []
+    levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
+    with (OUT / "load.log").open("w", encoding="utf-8", buffering=1) as report:
+        report.write("WallSeconds ReadCalls ReadBytes Package\n")
+        for path in ordered:
+            if path == mode:
+                ue.SystemLibrary.execute_console_command(
+                    world,
+                    f'Trace.File "{(OUT / "Loading.utrace").as_posix()}" cpu,frame,bookmark,loadtime,file',
+                )
+            t, calls, size = io_sample()
+            if path == LEVEL:
+                assert levels.load_level(path), path
+                assert editor.get_editor_world().get_outermost().get_name() == path
+            else:
+                asset = ue.load_asset(path)
+                assert asset, path
+                assets.append(asset)
+            now, operations, end = io_sample()
+            report.write(f"{now - t:.6f} {operations - calls} {end - size} {path}\n")
+    if trace_mode:
+        ue.SystemLibrary.execute_console_command(editor.get_editor_world(), "Trace.Stop")
+    settings = editor.get_editor_world().get_world_settings()
+    override = settings.get_editor_property("default_game_mode")
+    ue.log(f"EDEN_OVERRIDE {override}")
+    if not trace_mode:
+        assert not override, override
+        assert not ue.find_object(None, mode + ".BP_GameMode_C"), "打开星庭时已载入 GameMode"
+    ue.log(f"EDEN_LOAD_OK count={len(ordered)}")
+
+
+def tick(delta):
+    ue.unregister_slate_post_tick_callback(handle)
+    try:
+        profile()
+    except Exception:
+        ue.log_error(traceback.format_exc())
+    finally:
+        ue.SystemLibrary.quit_editor()
+
+
+if __name__ == "__main__":
+    handle = ue.register_slate_post_tick_callback(tick)

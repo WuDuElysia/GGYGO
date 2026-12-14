@@ -715,14 +715,15 @@ def place_meadow(garden):
 def build():
     verify()
     need(not AS.does_asset_exist(MAP), '已有星庭地图，拒绝覆盖')
-    mode = need(ue.load_class(None, '/Game/BP/GamePlay/BP_GameMode.BP_GameMode_C'), '项目 GameMode')
+    from eden_level_mode import inherit_project_mode
+
     progress = progress_collection()
     stair = step_blueprint()
     gate = gate_blueprint(progress)
     meshes = make_meshes(progress)
     ecology = make_graph(SOURCE, meshes)
     world = need(ue.EditorLoadingAndSavingUtils.new_blank_map(False), '无法建立空地图')
-    world.get_world_settings().set_editor_property('default_game_mode', mode)
+    inherit_project_mode(world)
     garden = Garden(world, meshes)
     garden.layout(stair, gate)
     leaves.place(garden, import_one, save)

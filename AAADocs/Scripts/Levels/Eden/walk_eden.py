@@ -384,6 +384,11 @@ class Walk:
             if t < 20:
                 return
             assert abs(p.x - FIRST_X) < 200 and abs(p.z - FIRST_Z - 90) < 90, p
+            from eden_level_mode import GAME_MODE
+
+            mode = GS.get_game_mode(world)
+            assert mode and mode.get_class().get_path_name() == GAME_MODE, mode
+            ue.log('EDEN_GAME_MODE ' + mode.get_class().get_path_name())
             inspect_moon(world, ctx[3])
             self.mark(ctx, 'Ascent')
         pitch = 2 if p.x < -9000 else (17 if p.x > 4300 else 9)

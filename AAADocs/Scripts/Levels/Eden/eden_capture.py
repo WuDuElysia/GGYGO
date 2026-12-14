@@ -16,6 +16,7 @@ SHOTS = {
     "Bough": ((9850, -430, 460), (23, 6), 58),
     "Shore": ((5830, 4520, 145), (-4, 63), 75),
 }
+DUEL_SHOT = ((6450, -1175, 205), (-5, 66), 63)
 FRAMES = 180
 BASELINE = {"Base": tuple(SHOTS), "NoLumen": tuple(SHOTS), "Distance": ("Arena",), "Still": ("Arena",)}
 MODES = {
@@ -23,6 +24,19 @@ MODES = {
     "Revisit": tuple(reversed(SHOTS)),
     "FullWind": ("Arena",),
     "Still": ("Arena",),
+}
+
+
+# 只对树冠这一段记录线程时间线。前后两次使用相同机位、渲染与画质，保留采集自身的影响。
+TIMING_MODES = {"Reference": ("Arena", "Bough"), "Threads": ("Bough",), "After": ("Bough", "Shore")}
+
+
+# 独立 PIE 用来辨别无限制提交、减少 RHI 重叠与固定上限的影响，不写用户显示设置。
+PACING_MODES = {
+    "Open": ("Arena", "Bough", "Shore"),
+    "RHI": ("Shore", "Bough", "Arena"),
+    "Capped": ("Arena", "Bough", "Shore"),
+    "Reopen": ("Shore", "Bough", "Arena"),
 }
 
 
@@ -91,7 +105,8 @@ def read_capture(path, shot):
 
 def summarize(folder):
     log = (folder / "editor.log").read_text(encoding="utf-8-sig", errors="replace")
-    for marker in ("EDEN_MEASURE_OK", "EDEN_WALK_OK"):
+    duel = folder.name.startswith(("Duel_", "DuelStill_"))
+    for marker in ("EDEN_GAME_MODE ", "EDEN_DUEL_OK") if duel else ("EDEN_MEASURE_OK", "EDEN_WALK_OK"):
         if marker not in log:
             raise ValueError(f"本轮缺少 {marker}")
     root = folder.parent / "Session/Saved/Profiling/CSV"
@@ -101,6 +116,18 @@ def summarize(folder):
         modes = DIAGNOSTICS
     if folder.name.startswith("Shadows_"):
         modes = SHADOW_MODES
+    if folder.name.startswith("Pacing_"):
+        modes = PACING_MODES
+    if folder.name.startswith("Timing_"):
+        modes = TIMING_MODES
+        if not (folder / "Bough.utrace").stat().st_size:
+            raise ValueError("缺少树冠线程记录")
+    if duel:
+        if "LogUtils: Error:" in log or "LogPython: Error:" in log:
+            raise ValueError("实战检查发生错误，请核对游戏和编辑器世界")
+        modes = {key: ("Cross",) for key in ("Ready", "Fight")}
+        if "EDEN_IMPACT " not in log:
+            raise ValueError("未取得命中时刻")
     for mode, names in modes.items():
         for name in names:
             tag = mode + "_" + name
@@ -108,7 +135,9 @@ def summarize(folder):
                 png.seek(16)
                 if struct.unpack(">II", png.read(8)) != (1920, 1080):
                     raise ValueError(f"{tag} 画幅异常")
-            metrics = read_capture(root / (folder.name + "_" + tag + ".csv"), SHADOW_SHOTS[name])
+            metrics = read_capture(
+                root / (folder.name + "_" + tag + ".csv"), DUEL_SHOT if duel else SHADOW_SHOTS[name]
+            )
             result.append(tag + " " + " ".join(f"{v:.2f}" for v in metrics))
     return "\n".join(result) + "\n"
 
