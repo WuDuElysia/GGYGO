@@ -52,7 +52,7 @@ CHANNEL = {
     'Heartwood': ['Bark'],
     'BlushingCrown': ['Blossom'],
     'HangingStars': ['Fire'],
-    'Wisteria': ['PetalStars'],
+    'Wisteria': ['Blossom'],
     'Rosettes': ['Rosette'],
     'WildGrass': ['Reeds'],
     'Starlilies': ['PetalStars'],
@@ -90,11 +90,11 @@ GAIN = {
     'Iridescence': 1.61,
     'Underglow': 1.52,
     'Cloudbank': 1.0,
-    'Bark': 0.142,
+    'Bark': 0.106,
     'Reeds': 0.145,
     'Rosette': 0.145,
     'Rock': 0.115,
-    'Blossom': 0.313,
+    'Blossom': 0.247,
 }
 
 
@@ -220,7 +220,7 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
         return need(AS.load_asset(path), path)
     if key == 'Turf':
         ground = soil.load_textures(import_one, save)
-    if key in (*relief.SCANS, 'Silkgrass', 'Rosette'):
+    if key in (*relief.SCANS, 'Silkgrass', 'Rosette', 'Blossom'):
         textures = relief.textures_for(key, import_one, save)
     if exists:
         mat = need(AS.load_asset(path), path)
@@ -331,7 +331,7 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
             terms['CoordWS'] = (expr(ue.MaterialExpressionWorldPosition, -870, 450), '')
             terms['Seconds'] = (expr(ue.MaterialExpressionTime, -870, 640), '')
             code += 'float3 p=CoordWS*.01;\n'
-        if key in ('Silkgrass', 'Rosette'):
+        if key in ('Silkgrass', 'Rosette', 'Blossom'):
             terms['Etch'] = (relief.connect_leaf(key, mat, textures, expr, link, apply), '')
         if key == 'Silkgrass':
             code += 'float3 pigment=col;\n' + breeze.COLOUR
@@ -428,8 +428,8 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
         link(src, shader, k, pin)
     if lit:
         apply(shader, MP.MP_BASE_COLOR)
-        if key not in ('Silkgrass', 'Rosette'):
-            roughness = {'Water': .18, 'Orchard': .32, 'Blossom': .59, 'Reeds': .66}.get(key, .81)
+        if key not in ('Silkgrass', 'Rosette', 'Blossom'):
+            roughness = {'Water': .18, 'Orchard': .32, 'Reeds': .66}.get(key, .81)
             apply(constant(roughness, 310), MP.MP_ROUGHNESS)
         if key == 'Water':
             apply(constant(0.05, 510), MP.MP_METALLIC)

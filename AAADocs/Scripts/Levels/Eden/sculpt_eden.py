@@ -29,6 +29,7 @@ from eden_route import (
 ROOT = Path(__file__).resolve().parents[4] / 'Saved/Codex/Eden'
 OUT = ROOT / 'FBX'
 from eden_highland import prism_engraving, ridges, short_meadow, waterlily
+from eden_arbor import buttress, crown_leaf, map_tree, sculpt_wood
 from eden_botany import bake_venation, leaf_uv
 from eden_meadow import moonfield, soil_regions
 from eden_reflections import PONDS, bake_ponds
@@ -460,6 +461,7 @@ class Part:
                 rgba[:, 1] = 1 - rgba[:, 1]
                 mesh.uv_layers.new(name='Eden' + str(j), do_init=False).data.foreach_set('uv', rgba.ravel())
         leaf_uv(self.name, mesh, indices)
+        map_tree(self, mesh, indices)
         if self.mat in [
             'Firmament',
             'Fire',
@@ -731,65 +733,19 @@ random.setstate(before_dust)
 bark = Part('SM_Heartwood', 'Bark')
 flowers = Part('SM_BlushingCrown', 'Blossom')
 filigree = Part('SM_HangingStars', 'Fire')
+# 沿用 FBX 已有槽名以支持原位重导入。UE 的单槽映射给垂藤指定树冠材质。
 willow = Part('SM_Wisteria', 'PetalStars')
+bark.rings = []
+flowers.leaf_count = 0
+willow.leaf_count = 0
 fruit = Part('SM_Apples', 'Orchard')
 foot = V((63, 1, 0))
 wood = (0.174, 0.079, 0.035)
 
 
-def bark_branch(pts, width, factor):
-    # 平行运输局部截面。沟槽与主枝一起转向，保留宽阔的树瘤和细的次级裂隙。
-    root = width[0]
-    sides, subdivision = (256, 11) if root > 4 else ((96, 5) if root > 1 else (36, 3))
-    paths = []
-
-    def smooth_point(seq, i, u):
-        a, b, c, d = seq[max(0, i - 1)], seq[i], seq[i + 1], seq[min(i + 2, len(seq) - 1)]
-        return b + ((c - a) + (2 * a - 5 * b + 4 * c - d) * u + (-a + 3 * b - 3 * c + d) * u * u) * (0.5 * u)
-
-    for i in range(len(pts) - 1):
-        for j in range(subdivision):
-            t = j / subdivision
-            paths.append((smooth_point(pts, i, t), smooth_point(width, i, t)))
-    paths.append((pts[-1], width[-1]))
-    u = None
-    seed = pts[0].x * 0.31 + pts[-1].y
-    for j, (center, r) in enumerate(paths):
-        k = j / subdivision
-        axis = (paths[min(j + 1, len(paths) - 1)][0] - paths[max(0, j - 1)][0]).normalized()
-        if u is None:
-            u = axis.orthogonal().normalized()
-        v = axis.cross(u).normalized()
-        u = v.cross(axis).normalized()
-        for i in range(sides):
-            a = TAU * i / sides
-            phase = a + 0.067 * k + 0.065 * sin(k * 0.9 + 3 * a) + 0.026 * cos(k * 0.35 - 6 * a)
-            p = phase * 13 + seed + 0.58 * sin(phase * 5 + seed - k * 0.89)
-            groove = (0.5 + 0.5 * cos(p)) ** 5
-            crease = (0.5 + 0.5 * sin(phase * 31 + 1.85 * sin(k + 3 * a))) ** 6
-            channel = (
-                1
-                + 0.102 * sin(5 * phase + seed)
-                + 0.042 * cos(8 * a - k * 0.54)
-                - 0.056 * groove
-                - 0.033 * crease
-                + 0.0075 * sin(47 * phase + 1.8 * sin(2.1 * k + 3 * a))
-            )
-            axis_r = (u * cos(a) + v * sin(a)) * r * channel
-            light = (
-                0.82 + 0.27 * sin(6 * phase + 0.32 * k) + 0.09 * cos(23 * phase) - 0.33 * groove - 0.18 * crease
-            )
-            c = blend((0.074, 0.022, 0.012), (0.29, 0.153, 0.068), clamp(light * 0.82))
-            vertex = bark.pt(center + axis_r, tint(c, factor * (0.8 + 0.39 * j / len(paths))))
-            if j:
-                nxt = vertex + 1 if i + 1 < sides else vertex - sides + 1
-                bark.face(vertex - sides, nxt - sides, nxt, vertex)
-    bark.face(*range(vertex - sides + 1, vertex + 1))
-
-
 def branch(pts, width, factor=1):
     if width[0] > 0.25:
-        bark_branch(pts, width, factor)
+        sculpt_wood(bark, pts, width, factor)
     else:
         bark.tube(pts, width, tint(wood, factor), 9, rib=0.052)
     # 维持树冠与小径各组的种子序列。
@@ -852,7 +808,7 @@ def vine(p, length):
         c = blend((0.014, 0.056, 0.024), (0.11, 0.36, 0.088), t)
         for k in range(3):
             d = radial(j * 2 + k * 2, R(0.06, 0.38) * (1.14 - t), -R(0.16, 0.45))
-            willow.leaf(base, d, radial(j * 2 + k * 2 + pi / 2, R(0.055, 0.16) * (1.2 - 0.7 * t)), c)
+            crown_leaf(willow, base, d, radial(j * 2 + k * 2 + pi / 2, R(0.055, 0.16) * (1.2 - 0.7 * t)), c, .026)
     if U() < 0.78:
         filigree.ell(s[-1] + Z * 0.64, (0.013, 0.013, 0.025), (0.97, 0.85, 0.41), 5, 3)
     if int(s[-1].x * 15) % 4 != 0:
@@ -888,7 +844,7 @@ def crown(p, r):
                 col = tint(blend(low, top, tone), R(0.66, 1.35))
                 blade = radial(turn, length * R(0.77, 1.19), length * (vertical * 0.56 + R(-0.72, 0.21)))
                 width = radial(turn + pi / 2, length * R(0.22, 0.41), length * R(-0.17, 0.18))
-                flowers.leaf(q, blade, width, col, length * 0.14)
+                crown_leaf(flowers, q, blade, width, col, length * .135)
         if k % 3 == 0:
             bark.tube([p, pos], [r * 0.041, r * 0.014], wood, 5)
         if k > 6 and U() < 0.35:
@@ -899,18 +855,8 @@ for j in range(18):
     a = TAU * j / 18 + R(-0.07, 0.07)
     dist = R(6, 9.7)
     curve = R(-0.6, 0.6)
-    points = [
-        foot
-        + radial(a + t * curve + 0.1 * sin(7 * t), 0.8 + dist * t, 5.8 * (1 - t) ** 5 + 0.76 * (1 - t) - 0.28 * t)
-        for t in [k / 11 for k in range(12)]
-    ]
-    branch(
-        points,
-        [2.29 * (1 - i / 11) ** 1.45 * min(1.0, 0.075 + 0.35 * i) + 0.025 for i in range(12)],
-        R(0.8, 1.22),
-    )
-    sub = [points[6] + radial(a + 1.04, t * dist * 0.44, -t * 0.66) for t in (0, 0.3, 0.52, 0.67, 1)]
-    branch(sub, [0.48, 0.32, 0.24, 0.12, 0.024])
+    buttress(bark, foot, j, a, dist, curve, R(0.8, 1.22))
+
 trunk = [
     foot + V(t)
     for t in [

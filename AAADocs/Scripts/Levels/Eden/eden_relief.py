@@ -17,6 +17,8 @@ CHANNELS = {
 def textures_for(key, import_one, save):
     if key in SCANS:
         sources = {f'T_Eden{SCANS[key]}_{slot}': spec[0] for slot, spec in CHANNELS.items()}
+        if key == 'Bark':
+            sources.update(T_EdenCambium=TC.TC_MASKS, T_EdenCambium_N=TC.TC_NORMALMAP)
     else:
         sources = {'T_EdenVenation': TC.TC_MASKS, 'T_EdenVenation_N': TC.TC_NORMALMAP}
     return load_texture_set(import_one, save, sources)
@@ -70,13 +72,47 @@ SurfaceNormal = normalize(n+(bump-dot(n,bump)*n)*Relief*fade);
 SurfaceRoughness = lerp(.82,clamp(data.g+.21*(.84-data.r),.44,.96),fade);
 """
 
+# UV0 的 U 绕树枝整周平铺，V 为弧长。烘焙的大裂隙与细密的柳皮分别控制，以屏幕导数选取 mip。
 BARK = """
-float moss = 1.-smoothstep(.1,3.65,p.z+sin(p.x*2.7+p.y*2.1)+1.3*(cavity-.71));
-float fibre = clamp(luma/.039,.13,2.5);
-col *= lerp(.91, .12+.84*fibre, .65+.35*fade);
-col *= .63+.41*cavity;
-col = lerp(col, col*float3(.43,1.14,.65)+float3(.01,.022,.005)*fibre,moss*.89);
-return col*Tone;
+float3 p = WorldPos*.01;
+float d = length(Eye-WorldPos)*.01;
+float3 col = max(0.,float3(C0.x,C0.y,C1.x));
+float2 uv = Chart * float2(1.,4.4/max(.5,TileMeters));
+float2 layer = uv + float2(.027*sin(6.283185*uv.y),.019*sin(12.56637*uv.x));
+float2 detail = float2(layer.x*2.,layer.y*3.76);
+float2 dx=ddx(layer), dy=ddy(layer);
+float2 sx=ddx(detail), sy=ddy(detail);
+float3 n=normalize(Parameters.TangentToWorld[2]);
+float fade=1.-smoothstep(NearMeters*.51,NearMeters,d);
+float micro=1.-smoothstep(7.,26.,d);
+float3 plates=Texture2DSample(Shell,ShellSampler,layer).rgb;
+float3 albedo=Texture2DSample(Colour,ColourSampler,detail).rgb;
+float2 slope=0.;
+float2 occlusion=float2(1.,.82);
+[branch] if (fade > 0.) {
+    slope=Texture2DSampleGrad(ShellNormal,ShellNormalSampler,layer,dx,dy).rg*2.-1.;
+    occlusion=Texture2DSampleGrad(Packed,PackedSampler,detail,sx,sy).rg;
+    [branch] if (micro > 0.) {
+        slope += (Texture2DSampleGrad(ReliefMap,ReliefMapSampler,detail,sx,sy).rg*2.-1.)*.64*micro;
+    }
+}
+float fibre=clamp(dot(albedo,float3(.28,.62,.10))/.039,.19,2.02);
+float3 side=mul(float3(slope,0.),Parameters.TangentToWorld);
+float cavity=lerp(1.,plates.r*(.49+.51*occlusion.r),fade);
+float warmth=saturate(plates.g+.12*sin(p.z*.55+p.x*.47));
+float3 timber=lerp(float3(.46,.46,.63),float3(1.38,1.22,.97),warmth);
+float root=saturate(1.-smoothstep(.3,4.65,p.z+.73*sin(p.x+p.y)+.63*cos(p.y*1.5)));
+float moss=smoothstep(.42,.85,plates.b*.67+.34*root+.19*n.z+.095*fibre)*root;
+float lichen=smoothstep(.78,.96,plates.b+.09*fibre+.085*n.z)*(.24+.53*root);
+float3 wood=col*timber*lerp(.75,1.19,smoothstep(.22,1.56,fibre));
+wood *= lerp(.88, .38+.67*plates.r, .63+.37*fade);
+wood *= .53+.57*cavity;
+wood = lerp(wood,float3(.031,.074,.024)*(.42+.65*fibre)*(.76+.3*n.z),moss*.92);
+wood = lerp(wood,float3(.19,.25,.12)*(.48+.42*fibre),lichen*.62);
+SurfaceNormal = normalize(n+side*fade*Relief);
+SurfaceRoughness = lerp(.84,clamp(occlusion.g+.18*(1.-plates.r)-.06*plates.g+.10*moss,.52,.94),fade);
+Cavity = max(.14,cavity);
+return wood*Tone;
 """
 
 ROCK = """
@@ -129,15 +165,24 @@ def connect_scan(key, mat, textures, gain, expr, link, apply):
         nodes[pin] = expr(ue.MaterialExpressionTextureObjectParameter, -1020, -680+i*300,
                           parameter_name=name, texture=textures[name], sampler_type=CHANNELS[suffix][1],
                           group='01 扫描纹理')
+    if bark:
+        nodes['Chart'] = expr(ue.MaterialExpressionTextureCoordinate, -1670, -495, coordinate_index=0)
+        for i, (pin, name, kind) in enumerate((
+            ('Shell', 'T_EdenCambium', ST.SAMPLERTYPE_MASKS),
+            ('ShellNormal', 'T_EdenCambium_N', ST.SAMPLERTYPE_NORMAL),
+        )):
+            nodes[pin] = expr(ue.MaterialExpressionTextureObjectParameter, -1350, 70+i*310,
+                              parameter_name=name, texture=textures[name], sampler_type=kind,
+                              group='03 树皮纵裂烘焙')
     for i, (name, default, limit) in enumerate((
-        ('TileMeters', 2.72 if bark else 1.56, 6.), ('Relief', .98 if bark else 1.16, 2.),
-        ('Tone', .91 if bark else .98, 2.), ('NearMeters', 37. if bark else 23., 80.),
+        ('TileMeters', 4.4 if bark else 1.56, 6.), ('Relief', 1.08 if bark else 1.16, 2.),
+        ('Tone', 1.06 if bark else .98, 2.), ('NearMeters', 52. if bark else 23., 80.),
     )):
         nodes[name] = expr(ue.MaterialExpressionScalarParameter, -945, 258+175*i,
                            parameter_name=name, group='02 尺度与层次', default_value=default,
                            slider_min=.1, slider_max=limit)
     label = '树干 · 柳皮沟壑' if bark else '踏石与岸石 · 晶粒和苔痕'
-    shader = connect_surface(nodes, label, PROJECTION+(BARK if bark else ROCK), expr, link, apply, True)
+    shader = connect_surface(nodes, label, BARK if bark else PROJECTION+ROCK, expr, link, apply, True)
     apply(expr(ue.MaterialExpressionConstant, -185, 230, r=.18), MP.MP_SPECULAR)
     bounce = expr(ue.MaterialExpressionMultiply, -185, 385, const_b=gain)
     link(shader, bounce, 'A')
@@ -150,7 +195,7 @@ def connect_scan(key, mat, textures, gain, expr, link, apply):
 # 叶面法线的 XY 沿模型 UV0 切线转回世界空间。远景回到原受光方式，避免细密草甸闪点。
 LEAF = """
 float2 gradientX=ddx(Chart), gradientY=ddy(Chart);
-float falloff = 1.-smoothstep(2.6,11.,length(WorldPos-Eye)*.01);
+float falloff = 1.-smoothstep($FADE_METERS,length(WorldPos-Eye)*.01);
 float3 ink = float3(0.,.5,0.);
 float2 slope = 0.;
 [branch] if (falloff > 0.) {
@@ -160,7 +205,7 @@ float2 slope = 0.;
 float3 n = Parameters.TangentToWorld[2];
 float3 tangentDelta = mul(float3(slope,0.),Parameters.TangentToWorld);
 float3 baseline = $BASE;
-SurfaceNormal = normalize(baseline+falloff*tangentDelta*1.14);
+SurfaceNormal = normalize(baseline+falloff*tangentDelta*$NORMAL_GAIN);
 SurfaceRoughness = lerp($ROUGH,clamp(.79-.21*ink.y-.12*ink.x,.44,.83),falloff);
 return (ink-float3(0.,.5,0.))*falloff;
 """
@@ -181,4 +226,6 @@ def connect_leaf(key, mat, textures, expr, link, apply):
                           parameter_name=name, texture=textures[name], sampler_type=sampler, group='叶面细节')
     grass = key == 'Silkgrass'
     code = LEAF.replace('$BASE', 'float3(0.,0.,1.)' if grass else 'n').replace('$ROUGH', '.81' if grass else '.66')
+    distance, strength = ('11.,44.', '.81') if key == 'Blossom' else ('2.6,11.', '1.14')
+    code = code.replace('$FADE_METERS', distance).replace('$NORMAL_GAIN', strength)
     return connect_surface(nodes, '叶脉、卷边和烘焙法线', code, expr, link, apply, False)

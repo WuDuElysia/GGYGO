@@ -153,7 +153,13 @@ float clear=smoothstep(.28,.83,lightness+.34*dapple+.22*crown);
 float transmission=back*clear*(.26+crown*.34+rim*.4);
 col+=float3(.53,.59,.098)*transmission;
 col+=float3(.69,.84,.39)*contour*(.12+.62*clear)*(.42+.58*crown);
-col+=float3(.019,.038,.046)*(.44+.56*dapple);
+// 叠叶暗处偏青，受光薄边偏暖，近处的主脉和侧脉来自叶片烘焙。
+float canopyLight=saturate(.38*dapple+.42*crown+.24*topBand);
+col *= lerp(float3(.61,.84,1.05),float3(1.27,1.08,.69),canopyLight);
+col *= 1.+.83*Etch.g-.16*Etch.r;
+col += float3(.129,.202,.044)*Etch.r*(.46+.61*canopyLight);
+col += float3(.219,.245,.077)*Etch.b*(.25+.63*canopyLight);
+col += float3(.019,.038,.046)*(.44+.56*dapple);
 """
 )
 

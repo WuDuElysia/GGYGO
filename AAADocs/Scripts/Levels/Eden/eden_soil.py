@@ -43,6 +43,8 @@ def load_texture_set(import_one, save, sources):
         fresh = not AS.does_asset_exist(path)
         tex = import_one(name, False, defer_save=True)
         size = 4096 if name.startswith('T_EdenLoam_') else 2048
+        if name == 'T_EdenCambium':
+            size = 1024
         # 冷载异步编译期间，渲染用的资源可能仍是占位纹理。这里核对当前平台实际构建的最高级。
         built = tex.blueprint_get_built_texture_size()
         need(built.x == size and built.y == size,
