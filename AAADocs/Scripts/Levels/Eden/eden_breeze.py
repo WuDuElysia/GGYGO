@@ -107,7 +107,13 @@ float3 jade = lerp(float3(.034,.122,.104),float3(.191,.49,.239),saturate(pigment
 float3 dew = lerp(float3(.265,.713,.494),float3(.882,.857,.39),saturate(.27*ribbon+.72*pigment.r+.24*wave));
 float3 leaf = lerp(jade,dew,tip*(.49+.25*ribbon+.26*wave));
 leaf *= .56+.44*tip+.23*ribbon;
-return lerp(leaf, pigment*float3(1.5,1.39,1.13),petal);
+leaf *= 1.+.9*Etch.g-.13*Etch.r;
+leaf += float3(.115,.159,.054)*Etch.r+float3(.085,.088,.042)*Etch.b;
+float3 silk=pigment*float3(1.5,1.39,1.13);
+silk *= 1.+Etch.g*float3(.66,.78,.94);
+silk *= 1.-Etch.r*float3(.08,.37,.61);
+silk += Etch.b*float3(.34,.43,.55);
+return lerp(leaf, silk, petal);
 """
 
 

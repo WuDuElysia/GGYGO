@@ -13,6 +13,7 @@ sys.path.insert(0, str(HERE))
 import eden_surfaces as surfaces
 import eden_soil as soil
 import eden_breeze as breeze
+import eden_relief as relief
 from eden_blueprints import AS, ROOT, gate_blueprint, need, step_blueprint
 from eden_pcg import FLORA, FLORA_LODS, make_flora_lods, make_graph, place_ecology
 from eden_route import (
@@ -52,7 +53,7 @@ CHANNEL = {
     'BlushingCrown': ['Blossom'],
     'HangingStars': ['Fire'],
     'Wisteria': ['PetalStars'],
-    'Rosettes': ['Reeds'],
+    'Rosettes': ['Rosette'],
     'WildGrass': ['Reeds'],
     'Starlilies': ['PetalStars'],
     'Fireflies': ['Fire'],
@@ -91,6 +92,7 @@ GAIN = {
     'Cloudbank': 1.0,
     'Bark': 0.142,
     'Reeds': 0.145,
+    'Rosette': 0.145,
     'Rock': 0.115,
     'Blossom': 0.313,
 }
@@ -218,6 +220,8 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
         return need(AS.load_asset(path), path)
     if key == 'Turf':
         ground = soil.load_textures(import_one, save)
+    if key in (*relief.SCANS, 'Silkgrass', 'Rosette'):
+        textures = relief.textures_for(key, import_one, save)
     if exists:
         mat = need(AS.load_asset(path), path)
         mat.modify()
@@ -229,7 +233,7 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
     if key in FLORA.values():
         ED.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES, True)
     mat.set_editor_property('two_sided', key != 'Cloudbank')
-    lit = key in ('Rock', 'Reeds', 'Turf', 'Moonflower', 'Silkgrass', 'Water', 'Blossom', 'Bark', 'Orchard', 'Conifer')
+    lit = key in ('Rock', 'Reeds', 'Rosette', 'Turf', 'Moonflower', 'Silkgrass', 'Water', 'Blossom', 'Bark', 'Orchard', 'Conifer')
     if not lit:
         mat.set_editor_property('shading_model', ue.MaterialShadingModel.MSM_UNLIT)
     if key in ('Glass', 'Radiance', 'Underglow', 'Shaft'):
@@ -254,6 +258,10 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
 
     if key == 'Turf':
         soil.connect_soil(mat, ground, expr, link, apply)
+        save(mat)
+        return mat
+    if key in relief.SCANS:
+        relief.connect_scan(key, mat, textures, GAIN[key], expr, link, apply)
         save(mat)
         return mat
 
@@ -306,11 +314,10 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
         if key in (
             'Moonflower',
             'Silkgrass',
+            'Rosette',
             'Reeds',
             'Blossom',
             'Conifer',
-            'Rock',
-            'Bark',
             'Water',
             'Fire',
             'PetalStars',
@@ -324,37 +331,20 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
             terms['CoordWS'] = (expr(ue.MaterialExpressionWorldPosition, -870, 450), '')
             terms['Seconds'] = (expr(ue.MaterialExpressionTime, -870, 640), '')
             code += 'float3 p=CoordWS*.01;\n'
+        if key in ('Silkgrass', 'Rosette'):
+            terms['Etch'] = (relief.connect_leaf(key, mat, textures, expr, link, apply), '')
         if key == 'Silkgrass':
             code += 'float3 pigment=col;\n' + breeze.COLOUR
         elif key == 'Moonflower':
             code += surfaces.MOONFLOWER
-        elif key in ('Reeds', 'Blossom'):
+        elif key in ('Reeds', 'Blossom', 'Rosette'):
             terms['LeafNormal'] = (expr(ue.MaterialExpressionPixelNormalWS, -860, 880), '')
             terms['LeafView'] = (expr(ue.MaterialExpressionCameraVectorWS, -860, 1070), '')
             code += surfaces.CANOPY if key == 'Blossom' else surfaces.STEMS
+            if key == 'Rosette':
+                code += surfaces.ROSETTE
         elif key == 'Conifer':
             code += 'col=lerp(col*float3(.56,.73,1.),float3(.064,.113,.189),.36)+float3(.008,.014,.026);'
-        elif key == 'Rock':
-            code += '''float2 uv=p.xy+float2(.57,-.69)*p.z;
-float2 grid=uv*5.;
-float noiseSum=0.;
-float power=.49;
-[unroll] for(int i=0;i<5;i++) {
-    float2 f=frac(grid);
-    f=f*f*(3.-2.*f);
-    float s=dot(floor(grid),float2(1.,53.));
-    float4 r=frac(sin(s+float4(0.,1.,53.,54.))*3654.357);
-    noiseSum+=power*lerp(lerp(r.x,r.y,f.x),lerp(r.z,r.w,f.x),f.y);
-    power*=.53;
-    grid=2.08*mul(float2x2(.8,.6,-.6,.8),grid);
-}
-float stripe=dot(p,float3(2.6,-2.1,18.))+noiseSum*4.;
-float vein=1.-smoothstep(.015,.151+fwidth(stripe)*.24,abs(sin(stripe)));
-float moss=smoothstep(.49,.76,noiseSum+.12*sin(uv.x*2.+uv.y)-.05);
-col*=.32+.98*noiseSum+.18*sin(stripe*.78);
-col+=float3(.052,.050,.044)*vein*(1.-smoothstep(.34,1.3,fwidth(stripe)));
-col=lerp(col,float3(.048,.101,.039)*(.53+noiseSum),.76*moss);
-'''
         elif key == 'Water':
             shore = import_one('T_EdenShore', False)
             terms['Shore'] = (expr(ue.MaterialExpressionTextureObject, -1090, 1350, texture=shore), '')
@@ -382,8 +372,6 @@ col=lerp(col,float3(.048,.101,.039)*(.53+noiseSum),.76*moss);
             code += surfaces.WATER
         elif key == 'Mist':
             code += surfaces.RIDGE
-        elif key == 'Bark':
-            code += surfaces.BARK
         elif key == 'Cloudbank':
             terms['CloudNormal'] = (expr(ue.MaterialExpressionPixelNormalWS, -860, 1090), '')
             terms['Route'] = (
@@ -440,21 +428,15 @@ col=lerp(col,float3(.048,.101,.039)*(.53+noiseSum),.76*moss);
         link(src, shader, k, pin)
     if lit:
         apply(shader, MP.MP_BASE_COLOR)
-        apply(
-            constant(
-                {'Water': 0.18, 'Orchard': 0.32, 'Blossom': 0.59, 'Bark': 0.72, 'Reeds': 0.66}.get(key, 0.81), 310
-            ),
-            MP.MP_ROUGHNESS,
-        )
+        if key not in ('Silkgrass', 'Rosette'):
+            roughness = {'Water': .18, 'Orchard': .32, 'Blossom': .59, 'Reeds': .66}.get(key, .81)
+            apply(constant(roughness, 310), MP.MP_ROUGHNESS)
         if key == 'Water':
             apply(constant(0.05, 510), MP.MP_METALLIC)
     if key == 'Silkgrass':
         breeze.bend_grass(expr, link, apply)
         mat.set_editor_property('max_world_position_offset_displacement', 60.)
         apply(constant(.08, 645), MP.MP_SPECULAR)
-        mat.set_editor_property('tangent_space_normal', False)
-        up = expr(ue.MaterialExpressionConstant3Vector, -190, 810, constant=ue.LinearColor(.0, .0, 1., 1.))
-        apply(up, MP.MP_NORMAL)
     # 升降只影响边缘显示网格。脚下六阶保持原位，碰撞不随材质变化。
     if key in ('Glass', 'Iridescence', 'Marble', 'Underglow'):
         center = expr(ue.MaterialExpressionActorPositionWS, -1110, -450)

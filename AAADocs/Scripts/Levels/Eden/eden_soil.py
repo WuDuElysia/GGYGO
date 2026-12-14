@@ -14,10 +14,10 @@ ST = ue.MaterialSamplerType
 
 # 名称、材质实例分组、每次平铺的米数、从世界 XY 到贴图 UV 的旋转。
 LAYERS = (
-    ('Loam', '01 林地泥土', 4.6, (.96, .28)),
-    ('Shingle', '02 湿泥碎石', 2.16, (.6, -.8)),
-    ('Petals', '03 落瓣细土', 2.68, (.8, .6)),
-    ('Sod', '04 低草', 2.93, (.28, -.96)),
+    ('Loam', '01 林地泥土', 2.18, (.96, .28)),
+    ('Shingle', '02 湿泥碎石', 1.48, (.6, -.8)),
+    ('Petals', '03 落瓣细土', 1.86, (.8, .6)),
+    ('Sod', '04 低草', 1.87, (.28, -.96)),
 )
 CHANNELS = {
     'BC': (TC.TC_DEFAULT, ST.SAMPLERTYPE_COLOR),
@@ -32,6 +32,11 @@ def load_textures(import_one, save):
     for layer, _, _, _ in LAYERS:
         for suffix, (compression, _) in CHANNELS.items():
             sources[f'T_Eden{layer}_{suffix}'] = compression
+    return load_texture_set(import_one, save, sources)
+
+
+def load_texture_set(import_one, save, sources):
+    """保持纹理流送与引擎的 mip 链。已有贴图若关闭分级则明确指出冲突。"""
     result = {}
     for name, compression in sources.items():
         path = ROOT + '/Textures/' + name
@@ -48,6 +53,9 @@ def load_textures(import_one, save):
             save(tex)
         need(tex.get_editor_property('compression_settings') == compression
              and tex.get_editor_property('srgb') == srgb, path + ' 压缩格式或色彩空间不符')
+        need(not tex.get_editor_property('never_stream')
+             and tex.get_editor_property('mip_gen_settings') != ue.TextureMipGenSettings.TMGS_NO_MIPMAPS,
+             path + ' 未启用纹理分级或流送')
         result[name] = tex
     return result
 
@@ -89,7 +97,8 @@ colour = lerp(colour, gravel * float3(.94,1.21,1.29), silt*.64);
 // 各层切线方向先转回草地的统一轴，再叠加斜率。远景由纹理 mip 和像素覆盖共同衰减。
 float2 slope = $NORMALS;
 float footprint = max(length(ddx(p)),length(ddy(p)));
-float fade = 1.-smoothstep(.026,.21,footprint);
+float nearField = 1.-smoothstep(3.5,18.,length(Eye-WorldPos)*.01);
+float fade = (1.-smoothstep(.026,.21,footprint))*(.48+.64*nearField);
 SurfaceNormal = normalize(float3(slope*Relief*fade*(1.-.58*glade),1.));
 float ao = dot(float4(LoamARH.r,ShingleARH.r,PetalsARH.r,SodARH.r),w);
 Cavity = lerp(1.,ao,.91);
@@ -132,7 +141,7 @@ def connect_soil(material, textures, expr, link, apply):
 
     # 给每一组参数保留独立的编辑空间，三张图共享同一个 UV 输出。
     world = expr(ue.MaterialExpressionWorldPosition, -2480, 0)
-    fields = {'WorldPos': (world, '')}
+    fields = {'WorldPos': (world, ''), 'Eye': (expr(ue.MaterialExpressionCameraPositionWS, -2480, 220), '')}
     zone_uv = custom('整张地表 · 256 米', -1740, -1480, 'return (Pos.xy*.01+float2(64.,128.))/256.;',
                      {'Pos': (world, '')}, CM.CMOT_FLOAT2)
     distribution = sample('T_EdenSoilRegions', '00 地表分区', ST.SAMPLERTYPE_MASKS, zone_uv, -1120, -1500)

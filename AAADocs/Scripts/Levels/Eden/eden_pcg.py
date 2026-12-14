@@ -128,8 +128,8 @@ def place_ecology(garden, graph):
 # 小型 PCG 植物使用按屏占比选择的三档网格。树木保留 Nanite，剔除距离仍由 PCG 各层决定。
 # 各物种记录中、远景切换阈值和相对于近景的目标三角面比例。
 FLORA_LODS = {
-    'Silkgrass': ((0.125, 0.45), (0.047, 0.18)),
-    'StarLily': ((0.087, 0.51), (0.031, 0.22)),
+    'Silkgrass': ((0.162, 0.2), (0.052, 0.077)),
+    'StarLily': ((0.125, 0.168), (0.043, 0.063)),
     'MeadowRush': ((0.092, 0.48), (0.034, 0.16)),
     'RoyalFern': ((0.115, 0.42), (0.040, 0.12)),
     'Cattail': ((0.116, 0.44), (0.036, 0.12)),
@@ -148,7 +148,9 @@ def check_flora_lods(key, mesh):
          key + ' 屏占比错误 ' + str(sizes))
     vertices = [sm.get_number_verts(mesh, i) for i in range(len(sizes))]
     need(vertices[0] > vertices[1] > vertices[2] > 0, key + ' 顶点数 ' + str(vertices))
-    ue.log('EDEN_LOD ' + key + ' vertices=' + str(vertices) + ' sizes=' + str(sizes))
+    triangles = [mesh.get_num_triangles(i) for i in range(len(sizes))]
+    need(triangles[0] > triangles[1] > triangles[2] > 0, key + ' 三角面 ' + str(triangles))
+    ue.log(f'EDEN_LOD {key} vertices={vertices} sizes={sizes} triangles={triangles}')
 
 
 def make_flora_lods(key, mesh):

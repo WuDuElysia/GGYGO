@@ -136,14 +136,17 @@ def silkgrass(part, rng):
             tip = direction(az, r(.23, .91) * h, 0)
             t = rng.random()
             leaf = (.065 + .125*t, .32 + .23*t, .205 - .118*t)
-            l = part.pt(base - aside * .79, color(leaf, .28))
-            b = part.pt(base + aside * .79, color(leaf, .32))
-            knee = base + tip*.29 + UP*(h*.61)
-            mid = part.pt(knee - aside, color(leaf, .86))
-            edge = part.pt(knee + aside, color(leaf, 1.13))
+            # 近看时沿生长方向连续收尖，远处让 LOD 折叠中间截面。
+            for section, (f, span, energy) in enumerate(((0., .53, .29), (.31, .93, .57),
+                                                         (.61, .89, .89), (.84, .51, 1.08))):
+                bend = base + tip*f**2 + UP*h*f
+                offset = aside*span + UP*(f*width*(t-.44))
+                k = part.pt(bend-offset, color(leaf, energy))
+                part.pt(bend+offset, color(leaf, energy*1.21))
+                if section:
+                    part.face(k-2, k-1, k+1, k)
             end = part.pt(base + tip + UP*h, (.27 + t*.26, .66 + t*.14, .32 - t*.135))
-            part.face(l, b, edge, mid)
-            part.face(mid, edge, end)
+            part.face(k, k+1, end)
 
 
 def star_lily(part, rng):
@@ -163,16 +166,40 @@ def star_lily(part, rng):
             phi = i * math.pi / 3 + a
             v = direction(phi, size, size * (opening + .38*math.sin(phi-a)))
             side = direction(phi + math.pi/2, size*.26)
+            # 只用少量横截面保留圆弧轮廓。卷边和细褶随烘焙法线在远处淡出。
             base = part.pt(head, (1.2, .75, .26))
-            l = part.pt(head + v*.57 - side, (1.36, 1.34, .94))
-            mid = part.pt(head + v*.64 - UP*.01, (1.57, 1.56, 1.28))
-            b = part.pt(head + v*.57 + side, (1.04, 1.17, 1.24))
-            end = part.pt(head + v, (1.79, 1.69, 1.34))
-            part.face(base, l, mid)
-            part.face(base, mid, b)
-            part.face(l, end, mid)
-            part.face(mid, end, b)
-        part.ell(head + UP*.009, (.016, .016, .014), (2.5, 1.47, .22), 5, 2)
+            for section, (t, span) in enumerate(((.23, .53), (.54, 1.), (.81, .88), (.958, .46))):
+                center = head + v*t + UP*size*(.29*t*t-.21*t)
+                for sign in (-1, 0, 1):
+                    q = center + side*span*sign + UP*size*(.086*span*abs(sign)+.025*sign*t)
+                    tint = (1.05+.49*t, .84+.71*t, .52+.93*t)
+                    k = part.pt(q, color(tint, 1.+sign*.069))
+                    if sign != -1:
+                        if section == 0:
+                            part.face(base, k-1, k)
+                        else:
+                            part.face(k-4, k-1, k, k-3)
+            tip = part.pt(head + v + UP*size*.10, (1.68, 1.64, 1.5))
+            part.face(tip-3, tip, tip-2)
+            part.face(tip-2, tip, tip-1)
+        # 花心压低。六枚细蕊错落在蜜标上，分别用一段花丝和一枚有折面的花药保留剪影。
+        part.ell(head + UP*.006, (.009, .009, .0075), (1.5, .60, .055), 8, 3)
+        for i in range(6):
+            phi = i*math.pi/3 + a + .26
+            center = head + direction(phi, .0095, .016+.004*math.sin(3.1*i+a))
+            axis = direction(phi, .0035, .0021)
+            side = direction(phi+math.pi/2, .00185)
+            stem = head + direction(phi, .004, .005)
+            k = part.pt(stem-side*.55, (1.14, .42, .08))
+            part.pt(stem+side*.55, (1.13, .61, .09))
+            part.pt(center+side, (1.75, .68, .072))
+            part.pt(center-side, (1.81, .94, .102))
+            part.face(k, k+1, k+2, k+3)
+            part.pt(center-axis, (1.53, .46, .05))
+            part.pt(center+axis, (2.47, 1.34, .17))
+            part.pt(center+UP*.0024, (2.96, 1.94, .37))
+            for first, second in ((4, 2), (2, 5), (5, 3), (3, 4)):
+                part.face(k+first, k+second, k+6)
 
 
 def meadow_candidates(ground, beach):

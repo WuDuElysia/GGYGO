@@ -18,6 +18,37 @@ GS = ue.GameplayStatics
 INPUT = ue.GGYGOPlayerInputBridgeLibrary
 
 
+def inspect_surfaces():
+    """冷载后核对实际材质槽、纹理依赖和 mip 设置，不导入或保存资产。"""
+    from eden_blueprints import ROOT
+    from eden_relief import CHANNELS, SCANS, TC
+
+    for key, meshes in {
+        'Bark': ['Heartwood'],
+        'Rock': ['Banks', 'Flora/SM_Eden_RiverPebbles'],
+        'Rosette': ['Rosettes'],
+        'Silkgrass': ['Flora/SM_Eden_'+k for k in ('StarLily', 'MeadowRush', 'Silkgrass')],
+    }.items():
+        material = ue.load_asset(ROOT+'/Materials/M_Eden_'+key)
+        for name in meshes:
+            path = ROOT+'/Meshes/'+(name if '/' in name else 'SM_'+name)
+            mesh = ue.load_asset(path)
+            assert mesh and material and mesh.get_material(0) == material, (path, key)
+        expected = {'T_EdenVenation': TC.TC_MASKS, 'T_EdenVenation_N': TC.TC_NORMALMAP}
+        if key in SCANS:
+            expected = {f'T_Eden{SCANS[key]}_{suffix}': spec[0] for suffix, spec in CHANNELS.items()}
+        textures = ue.MaterialEditingLibrary.get_material_used_textures(material)
+        assert {t.get_name() for t in textures} == set(expected), (key, textures)
+        for tex in textures:
+            fmt = expected[tex.get_name()]
+            assert tex.blueprint_get_size_x() == tex.blueprint_get_size_y() == 2048, tex.get_name()
+            assert tex.get_editor_property('compression_settings') == fmt, tex.get_name()
+            assert tex.get_editor_property('srgb') == (fmt == TC.TC_DEFAULT), tex.get_name()
+            assert not tex.get_editor_property('never_stream'), tex.get_name()
+            assert tex.get_editor_property('mip_gen_settings') != ue.TextureMipGenSettings.TMGS_NO_MIPMAPS, tex.get_name()
+        ue.log('EDEN_SURFACE '+key+' '+str(list(expected)))
+
+
 def inspect_ecology(world):
     """逐层确认本场景实际生成的实例。只允许无碰撞的低草和百合进入战斗圈。"""
     from collections import Counter
@@ -202,6 +233,7 @@ class Walk:
                 return
             for command in ('Slate.bAllowThrottling 0', 't.MaxFPS 60', 'Editor.AsyncAssetCompilationFinishAll'):
                 ue.SystemLibrary.execute_console_command(world, command)
+            inspect_surfaces()
             from eden_pcg import FLORA_LODS, check_flora_lods
 
             for key in FLORA_LODS:

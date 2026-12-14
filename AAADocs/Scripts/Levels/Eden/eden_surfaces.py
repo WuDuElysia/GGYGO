@@ -78,16 +78,11 @@ col=lerp(col*(.7+.57*band),vapor,.56-.23*snowMask);
 col+=float3(.012,.025,.046)*exp(-max(0.,p.z)*.145);
 """
 
-BARK = """
-float2 z=p.xy+float2(sin(.77*p.z+p.x*.64),sin(.58*p.z+p.y*.8))*.124;
-float broad=sin(z.x*5.2+sin(z.y*4.7)+.31*p.z)+sin(z.y*6.15-.44*p.z);
-float knots=sin(3.*broad+p.z*1.87+sin(2.*p.x));
-float fine=.5+.5*cos(z.y*23.+37.*z.x+1.6*broad+knots);
-float splits=smoothstep(.7,.989,fine);
-float moss=1.-smoothstep(.19,3.84,p.z+1.17*broad);
-col*=.68+.12*broad+.10*knots-.29*splits;
-col=lerp(col,col*float3(.49,1.22,.71)+float3(.011,.025,.006),moss);
+ROSETTE = """
+col *= max(.25,1.+.89*Etch.g-.16*Etch.r);
+col += float3(.116,.194,.057)*Etch.r+float3(.15,.18,.066)*Etch.b;
 """
+
 CLOUDS = """
 float2 uv=p.xy*.34;
 float turbulence=0.;

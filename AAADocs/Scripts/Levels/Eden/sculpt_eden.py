@@ -29,6 +29,7 @@ from eden_route import (
 ROOT = Path(__file__).resolve().parents[4] / 'Saved/Codex/Eden'
 OUT = ROOT / 'FBX'
 from eden_highland import prism_engraving, ridges, short_meadow, waterlily
+from eden_botany import bake_venation, leaf_uv
 from eden_meadow import moonfield, soil_regions
 from eden_reflections import PONDS, bake_ponds
 
@@ -458,6 +459,7 @@ class Part:
                 rgba = colors[indices][:, pair].copy()
                 rgba[:, 1] = 1 - rgba[:, 1]
                 mesh.uv_layers.new(name='Eden' + str(j), do_init=False).data.foreach_set('uv', rgba.ravel())
+        leaf_uv(self.name, mesh, indices)
         if self.mat in [
             'Firmament',
             'Fire',
@@ -1283,6 +1285,7 @@ def export_meshes():
 if '--export' in sys.argv:
     export_meshes()
     bake_ponds(ponds, OUT)
+    bake_venation(OUT)
 
 from eden_flora import make_flora
 
