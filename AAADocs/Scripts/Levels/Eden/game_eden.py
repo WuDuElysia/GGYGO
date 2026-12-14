@@ -1,0 +1,108 @@
+"""@file game_eden.py
+@brief 独立 -game 的星庭镜位复测。只切本进程的取景相机，正式玩家留在出生点。
+"""
+
+import os
+import sys
+import time
+import traceback
+from pathlib import Path
+
+import unreal as ue
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from eden_capture import FRAMES, GAME_MODES, GAME_SHOTS
+from eden_route import FIRST_X
+
+OUT = Path(os.environ["GGYGO_EDEN_OUTPUT"])
+GS = ue.GameplayStatics
+
+
+def spawn_view(world, shot):
+    """-game 没有编辑器子系统。只在游戏世界创建相机，不写关卡。"""
+    position, (pitch, yaw), fov = shot
+    transform = ue.Transform(location=list(position), rotation=ue.Rotator(pitch=pitch, yaw=yaw, roll=0))
+    lib = ue.get_default_object(GS)
+    actor = lib.call_method(
+        "BeginDeferredActorSpawnFromClass",
+        args=(world, ue.CameraActor.static_class(), transform, ue.SpawnActorCollisionHandlingMethod.ALWAYS_SPAWN, None),
+    )
+    lib.call_method("FinishSpawningActor", args=(actor, transform))
+    camera = actor.get_component_by_class(ue.CameraComponent)
+    camera.set_constraint_aspect_ratio(False)
+    camera.set_field_of_view(fov)
+    return actor
+
+
+def survey():
+    if "-game" not in ue.SystemLibrary.get_command_line().lower().split():
+        raise RuntimeError("本入口只用于独立游戏进程")
+    world, = [w for w in ue.ObjectIterator(ue.World) if w.get_path_name() == "/Game/Map/Eden/L_Eden.L_Eden"]
+    mode = GS.get_game_mode(world).get_class().get_path_name()
+    assert mode == "/Game/BP/GamePlay/BP_GameMode.BP_GameMode_C", mode
+    pc = GS.get_player_controller(world, 0)
+    view = GS.get_player_camera_manager(world, 0)
+    ue.log(f"EDEN_GAME_MODE {mode}")
+
+    def command(text):
+        ue.SystemLibrary.execute_console_command(world, text, pc)
+
+    # 只在无 Cook 的测试入口收齐异步资源。单列等待成本，不混入首轮镜位读数。
+    start = time.monotonic()
+    command("Editor.AsyncAssetCompilationFinishAll")
+    ue.log(f"EDEN_GAME_READY wait={time.monotonic()-start:.3f}s world={GS.get_time_seconds(world):.3f}s")
+    for name, value in (("t.MaxFPS", 0), ("r.VSync", 0), ("r.DynamicRes.OperationMode", 0), ("r.ScreenPercentage", 100)):
+        command(f"{name} {value}")
+        actual = ue.SystemLibrary.get_console_variable_int_value(name)
+        assert actual == value, (name, actual)
+    for _ in range(100):
+        yield
+    pawn = pc.get_controlled_pawn()
+    assert pawn.get_class().get_name() == "BP_PC_Pyrios_C", pawn
+    assert abs(pawn.get_actor_location().x - FIRST_X) < 200, pawn.get_actor_location()
+    command(f'Shot -nosuffix filename="{(OUT / "Start.png").as_posix()}"')
+    cameras = {name: spawn_view(world, shot) for name, shot in GAME_SHOTS.items()}
+    for _ in range(40):
+        yield
+    for mode, names in GAME_MODES.items():
+        for name in names:
+            tag = f"{mode}_{name}"
+            pc.set_view_target_with_blend(cameras[name], 0.0)
+            start = GS.get_time_seconds(world)
+            while GS.get_time_seconds(world) - start < 2:
+                yield
+            position, _, fov = GAME_SHOTS[name]
+            assert (view.get_camera_location() - ue.Vector(*position)).length() < 1, tag
+            assert abs(view.get_fov_angle() - fov) < 0.01, tag
+            ue.log(f"EDEN_GAME_VIEW {tag} fov={fov} pawn={pawn.get_actor_location()}")
+            command(f'Shot -nosuffix filename="{(OUT / (tag + ".png")).as_posix()}"')
+            for _ in range(30):
+                yield
+            command(f"CsvProfile startfile={OUT.name}_{tag}.csv")
+            command(f"CsvProfile frames={FRAMES}")
+            for _ in range(FRAMES + 35):
+                yield
+            assert pc.get_controlled_pawn() == pawn and abs(pawn.get_actor_location().x - FIRST_X) < 200, tag
+    pc.set_view_target_with_blend(pawn, 0.0)
+    ue.log("EDEN_GAME_VIEWS_OK")
+
+
+def tick(_delta):
+    try:
+        if time.monotonic() - started > 200:
+            raise RuntimeError("独立游戏取景超时")
+        next(itinerary)
+        return True
+    except StopIteration:
+        pass
+    except Exception:
+        ue.log_error(traceback.format_exc())
+    ue.EditorPythonScripting.set_keep_python_script_alive(False)
+    return False
+
+
+if __name__ == "__main__":
+    started = time.monotonic()
+    itinerary = survey()
+    handle = ue.register_ticker_callback(tick)
+    ue.EditorPythonScripting.set_keep_python_script_alive(True)

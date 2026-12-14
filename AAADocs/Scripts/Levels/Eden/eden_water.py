@@ -70,24 +70,46 @@ float crest = .5+.5*cos(edge*.94+2.6*t+.6*sway);
 float foam = (1.-smoothstep(1.,5.2,edge))+.39*pow(crest,6.)*(1.-smoothstep(3.,18.,edge));
 foam *= smoothstep(-.62,1.,sway+.42*cos(p.y*13.1+p.x*8.4-t));
 foam *= EdgeGain*(1.-smoothstep(7.,19.,rangeM));
-// 按三个池心投影，使用烘焙的岸石和树冠遮住天空。
-float idx = p.y>0.?1.:(p.x>89.?2.:0.);
-float4 pool = idx==1.?float4(68.,72.,54.,21.):(idx==2.?float4(119.,-60.,32.,15.):float4(32.,-68.,50.,20.));
-float2 radius = pool.zw*1.34;
-float2 a = (xy-pool.xy)/radius;
-float2 d = ray.xy/radius;
-float prod = dot(a,d);
-float dist = (-prod+sqrt(max(.0,prod*prod-dot(d,d)*(dot(a,a)-1.)))) / max(1e-7,dot(d,d));
-float3 localDir = normalize(float3(xy-pool.xy+ray.xy*dist,max(.04,ray.z*dist)));
-float2 probeUV = float2(.5+atan2(localDir.y,localDir.x)/6.283185,(idx+clamp(asin(saturate(localDir.z))*.63662,.008,.984))*.25);
-float4 shore = Texture2DSampleLevel(Shore,ShoreSampler,probeUV,1.1);
+// T_EdenShore 各行在离地 6.5 厘米的池心烘焙。按池心到古树的距离投影，避免树冠跟着近岸漂移。
+struct PondProjection
+{
+    float2 Project(float3 pt, float3 direction, float2 center, float row)
+    {
+        float3 offset = pt-float3(center,.065);
+        float2 tree = float2(126.,2.)-center;
+        float b = dot(offset,direction);
+        float hit = sqrt(max(0.,b*b+dot(tree,tree)-dot(offset,offset)))-b;
+        float3 local = normalize(offset+direction*hit);
+        float azimuth = .5+atan2(local.y,local.x)/6.283185;
+        float height = clamp(asin(saturate(local.z))*.63662,.008,.984);
+        return float2(azimuth,(row+height)*.25);
+    }
+};
+PondProjection probe;
+float2 center = p.y>0. ? float2(68.,72.) : (p.x>89. ? float2(119.,-60.) : float2(32.,-68.));
+float row = p.y>0. ? 1. : (p.x>89. ? 2. : 0.);
+float2 probeUV = probe.Project(p,ray,center,row);
+float4 shore = Texture2DSampleLevel(Shore,ShoreSampler,probeUV,.65);
+// 南侧两片池网格在 87 至 90 米间相交，两行分别采样后过渡，禁止在图集行之间插值。
+[branch] if (p.y<0. && abs(p.x-89.)<5.)
+{
+    float2 otherCenter = p.x>89. ? float2(32.,-68.) : float2(119.,-60.);
+    float2 neighborUV = probe.Project(p,ray,otherCenter,2.-row);
+    float4 neighbor = Texture2DSampleLevel(Shore,ShoreSampler,neighborUV,.65);
+    float mixValue = smoothstep(84.,94.,p.x);
+    shore = lerp(shore,neighbor,p.x>89. ? 1.-mixValue : mixValue);
+}
 float2 uv = float2(.5+atan2(ray.y,ray.x)/6.283185,.5-asin(clamp(ray.z,-1.,1.))/3.1415927);
 float3 sky = Texture2DSampleLevel(SkyMap,SkyMapSampler,uv,1.65).rgb;
 sky += Texture2DSampleLevel(Stars,StarsSampler,uv,1.45).rgb*1.37;
 float3 lunar = normalize(float3(.8219,-.4927,.286));
 float halo = pow(saturate(dot(ray,lunar)),152.);
 float3 haze = float3(.062,.091,.216)*(1.-smoothstep(.0,.42,ray.z));
-float3 reflection = lerp(sky*float3(.96,.91,1.1)+haze+halo*float3(.26,.31,.42),shore.rgb*float3(.4,.59,.75),shore.a);
+// 按烘焙图本身的色差区分暖色木纹、冷绿树冠与中性的远山，保留掠射角的轮廓。
+float leaf = smoothstep(.01,.104,shore.g-shore.r);
+float bark = smoothstep(.004,.05,shore.r-shore.g);
+float3 bankLight = shore.rgb*(float3(.42,.54,.7)+leaf*float3(.12,.93,.31)+bark*float3(1.92,.81,.19));
+float3 reflection = lerp(sky*float3(.96,.91,1.1)+haze+halo*float3(.26,.31,.42),bankLight,shore.a);
 float3 tint = lerp(float3(.001,.019,.061),float3(.003,.156,.136),Shallows);
 // 浪尖只有一小片朝向天光时才闪亮，细波经过像素滤波后自然退去。
 float skySide = saturate(.48*ray.x-.47*ray.y+.5);

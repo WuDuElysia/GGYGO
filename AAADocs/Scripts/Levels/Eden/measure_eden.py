@@ -16,12 +16,17 @@ from eden_capture import (
     DIAGNOSTICS,
     FRAMES,
     MODES,
+    GAME_MODES,
+    GAME_SHOTS,
+    ROUTE_SECTIONS,
     SHOTS,
     SHADOW_MODES,
     SHADOW_SHOTS,
     POND_SHOTS,
     POND_MODES,
     PACING_MODES,
+    QUEUE_MODES,
+    QUEUE_TESTS,
     TIMING_MODES,
 )
 from eden_pcg import WIND_MESHES, WIND_STOP_CM
@@ -129,13 +134,17 @@ class Measure(Walk):
         ue.log("EDEN_MEASURE_START " + str(actual))
 
     def camera_views(self):
-        if OUT.name.startswith("Pond_"):
+        if OUT.name.startswith(("Pond_", "Route_")):
             from eden_blueprints import ROOT
             from eden_water import inspect_water
 
             mat = ue.load_asset(f"{ROOT}/Meshes/SM_Springs").get_material(0)
             assert mat == ue.load_asset(f"{ROOT}/Materials/M_Eden_Water")
             inspect_water(mat)
+            if OUT.name.startswith("Route_"):
+                self.sections = set()
+                self.moving = None
+                return dict(GAME_SHOTS, Passage=((8900, -7550, 370), (-17, 83), 78))
             self.pond_motion = "-EdenPondMotion" in ue.SystemLibrary.get_command_line().split()
             if self.pond_motion:
                 return dict(POND_SHOTS, Lily=((6160, 5395, 116), (-29, -47), 68))
@@ -144,6 +153,29 @@ class Measure(Walk):
             inspect_landmarks()
             return DETAIL_SHOTS
         return SHADOW_SHOTS if self.shadow_test else SHOTS
+
+    def sample(self, world, location):
+        step = super().sample(world, location)
+        if not OUT.name.startswith("Route_"):
+            return step
+        if self.moving and self.stage != self.moving:
+            raise RuntimeError(f"{self.moving} 采集时意外进入 {self.stage}")
+        if self.stage not in ROUTE_SECTIONS or self.stage in self.sections:
+            return step
+        axis, start, end = ROUTE_SECTIONS[self.stage]
+        position = getattr(location, axis.lower())
+        if not self.moving and position >= start:
+            assert not self.shots and self.held == "W", self.stage
+            self.moving = self.stage
+            ue.log(f"EDEN_SECTION {self.stage} begin {location}")
+            command(world, f"CsvProfile startfile={OUT.name}_Move_{self.stage}.csv")
+            command(world, "CsvProfile START")
+        elif self.moving and position >= end:
+            command(world, "CsvProfile STOP")
+            ue.log(f"EDEN_SECTION {self.stage} end {location}")
+            self.sections.add(self.stage)
+            self.moving = None
+        return step
 
     def review_arena(self, ctx):
         self.stage = "Measure"
@@ -218,6 +250,16 @@ class Measure(Walk):
             modes = DETAIL_MODES
         if OUT.name.startswith("Pond_"):
             modes = POND_MODES
+        if OUT.name.startswith("Route_"):
+            modes = GAME_MODES
+        queue_test = OUT.name.startswith("Queue_")
+        if queue_test:
+            modes = QUEUE_MODES
+            original = {
+                key: ue.SystemLibrary.get_console_variable_int_value(key)
+                for options in QUEUE_TESTS.values() for key in options
+            }
+            ue.log("EDEN_QUEUE_INITIAL " + str(original))
         pacing = OUT.name.startswith("Pacing_")
         if pacing:
             modes = PACING_MODES
@@ -236,6 +278,12 @@ class Measure(Walk):
                 assert not capture.get_editor_property("render_in_main_renderer")
                 ue.log(f"EDEN_CAPTURE {capture.get_name()} {capture.get_editor_property('capture_source')}")
         for mode, names in modes.items():
+            if queue_test:
+                settings = original | QUEUE_TESTS[mode.removesuffix("Back")]
+                for key, value in settings.items():
+                    if ue.SystemLibrary.get_console_variable_int_value(key) != value:
+                        setting(world, key, value)
+                ue.log(f"EDEN_QUEUE {mode} {settings}")
             if pacing:
                 setting(world, "r.GTSyncType", 1 if mode == "RHI" else sync)
                 setting(world, "t.MaxFPS", 60 if mode == "Capped" else 0)
@@ -322,6 +370,19 @@ class Measure(Walk):
         for component in grass:
             component.set_evaluate_world_position_offset(True)
             component.set_world_position_offset_disable_distance(WIND_STOP_CM)
+        if OUT.name.startswith("Route_"):
+            # 南池交界补一次读回。位于全部计时段以外，沿池心线观察两侧水色与倒影。
+            name = "Passage"
+            (actor,) = GS.get_all_actors_of_class_with_tag(world, ue.CameraActor, "EdenView_" + name)
+            pc.set_view_target_with_blend(actor, 0.0)
+            for _ in range(120):
+                yield
+            assert (view.get_camera_location() - ue.Vector(*self.views[name][0])).length() < 1
+            self.shots[name] = ue.GGYGOViewportReadbackLibrary.begin_game_viewport_readback_to_file(
+                world, str(OUT / (name + ".png")), 0
+            )
+            while self.shots:
+                yield
         ue.log("EDEN_MEASURE_OK")
         if OUT.name.startswith("Pond_") and self.pond_motion:
             yield from self.record_water(world, pc)
