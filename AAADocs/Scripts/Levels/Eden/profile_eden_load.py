@@ -95,6 +95,9 @@ def measure_layers(registry, options):
     surfaces = {ROOT + "Textures/" + name for name in TEXTURES}
     surfaces.add(ROOT + "Materials/M_Eden_Turf")
     assert surfaces <= garden - base, f"地表未随庭园独立加载 {sorted(surfaces - (garden - base))}"
+    pond = {ROOT + entry for entry in ("PCG/PCG_Eden_Garden", "Materials/M_Eden_Water",
+                                       "Textures/T_EdenTreeline", "Textures/T_EdenPondShade")}
+    assert pond <= garden-base, f"林带或池水未随庭园加载 {sorted(pond - (garden-base))}"
     project = Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_content_dir()))
     with (OUT / "layers.log").open("w", encoding="utf-8") as report:
         for group, names in (("Main", base - garden), ("Shared", base & garden), ("Garden", garden - base)):

@@ -199,6 +199,37 @@ float leaf = smoothstep(.01,.104,shore.g-shore.r);
 float bark = smoothstep(.004,.05,shore.r-shore.g);
 float3 bankLight = shore.rgb*(float3(.42,.54,.7)+leaf*float3(.12,.93,.31)+bark*float3(1.92,.81,.19));
 float3 reflection = lerp(sky*float3(.96,.91,1.1)+haze+halo*float3(.26,.31,.42),bankLight,shore.a);
+// 四排树影来自庭园 PCG 的实际树位。反射射线和同心圆柱求交，行走时近岸与远岸有不同视差。
+// 视线离开林带高度后不再读取。覆盖率和颜色以预乘形式由远至近合成。
+float2 baseXY = p.xy-float2(62.,0.);
+float invLength = rsqrt(max(.0001,dot(ray.xy,ray.xy)));
+float2 viewXY = ray.xy*invLength;
+float rise = max(.0,ray.z)*invLength;
+float parallel = dot(viewXY,baseXY);
+float lateral2 = dot(baseXY,baseXY)-parallel*parallel;
+// 林带在古树外侧。保留近处树冠和暖色树干对远山与针叶林的遮挡。
+float canopy = 1.-saturate(leaf+bark)*shore.a;
+[branch] if (TreeGain > 0. && canopy > .01 && rise*max(.0,99.-length(baseXY)) < 22.)
+{
+    [unroll] for (int band = 3; band >= 0; --band)
+    {
+        float radius = 99.+(band+.5)*8.25;
+        float run = sqrt(max(.0,radius*radius-lateral2))-parallel;
+        float z = p.z+rise*run;
+        [branch] if (run>0. && z<21.6 && lateral2 < radius*radius)
+        {
+            float2 column = baseXY+viewXY*run;
+            float2 atlas = float2(.5+atan2(column.y,column.x)*.15915494,(band+(23.-z)/26.)*.25);
+            float3 fir = Texture2DSampleLevel(Trees,TreesSampler,atlas,.56+saturate(run*.008)).rgb;
+            float3 shade = float3(.006,.018,.028)*fir.g+float3(.009,.024,.046)*fir.r
+                         + float3(.019,.069,.079)*fir.b;
+            float distant = smoothstep(41.,186.,run);
+            shade += float3(.042,.058,.111)*distant*fir.g;
+            float blend = canopy*TreeGain*(1.-.21*distant)*smoothstep(.1,2.,run);
+            reflection += (shade-reflection*fir.g)*blend;
+        }
+    }
+}
 float3 tint = lerp(float3(.001,.019,.061),float3(.003,.156,.136),Shallows);
 // 浪尖只有一小片朝向天光时才闪亮，细波经过像素滤波后自然退去。
 float skySide = saturate(.48*ray.x-.47*ray.y+.5);
@@ -208,12 +239,13 @@ float silver = stroke*stroke*(.14+.86*skySide)*smoothstep(.0,.45,layer);
 float3 gleam = float3(.48,.87,1.)*silver;
 float3 bank = float3(.29,.59,.57)*foam;
 float3 crestLight = float3(.34,.82,.96)*Ripple.z*smoothstep(0.,.095,layer);
-float3 transmitted = tint*layer + reflection*(.08+.83*fresnel)*MirrorGain;
+// 掠射角以环境光为主，降低这部分额外水色，保留俯看时的池底透射和焦散。
+float3 transmitted = tint*layer*(1.-.79*fresnel) + reflection*(.08+.83*fresnel)*MirrorGain;
 return crestLight + bank + (gleam+transmitted)*lerp(1.,float3(.24,.34,.42),Cover);
 """
 
 
-def connect_water(mat, volume, sky, stars, shore, pad_shade, expr, link, apply):
+def connect_water(mat, volume, sky, stars, shore, pad_shade, trees, expr, link, apply):
     """池底透光交给 UE 水体通道，材质实例可分组调整吸收、散射、焦散、风和倒影。"""
     mat.set_editor_properties(dict(
         shading_model=ue.MaterialShadingModel.MSM_SINGLE_LAYER_WATER,
@@ -276,6 +308,9 @@ def connect_water(mat, volume, sky, stars, shore, pad_shade, expr, link, apply):
         **common, Wave=wave, Ripple=ripple, Thickness=depth, Shallows=profile, Cover=cover,
         MirrorGain=scalar("MirrorGain", "01 风与反射", 1., 3., 1370),
         EdgeGain=scalar("EdgeGain", "03 浅滩", 1.06, 2., 1570),
+        TreeGain=scalar("TreelineGain", "01 风与反射", .92, 1., 1990),
+        Trees=expr(ue.MaterialExpressionTextureObject, -1850, -2060, texture=trees,
+                   sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_MASKS),
         Shore=expr(ue.MaterialExpressionTextureObject, -1850, -1070, texture=shore),
         SkyMap=expr(ue.MaterialExpressionTextureObject, -1850, -1420, texture=sky),
         Stars=expr(ue.MaterialExpressionTextureObject, -1850, -1770, texture=stars)), -910, -990)
@@ -326,7 +361,7 @@ def inspect_water(mat):
     assert all((scattering, absorption, phase, bed))
     assert bed.get_editor_property("code").replace("\r\n", "\n").strip() == BED.strip()
     textures = {tex.get_name() for tex in ED.get_material_used_textures(mat)}
-    assert textures == {"T_EdenSky", "T_EdenStars", "T_EdenShore", "T_EdenPondShade"}, textures
+    assert textures == {"T_EdenSky", "T_EdenStars", "T_EdenShore", "T_EdenPondShade", "T_EdenTreeline"}, textures
     (cover,) = [x for x in ED.get_inputs_for_material_expression(mat, glow)
                 if isinstance(x, ue.MaterialExpressionCustom) and x in ED.get_inputs_for_material_expression(mat, bed)
                 and "Shade.g" in x.get_editor_property("code")]

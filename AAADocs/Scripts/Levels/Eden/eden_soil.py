@@ -40,8 +40,9 @@ def load_texture_set(import_one, save, sources):
             size = 4096
         # 冷载异步编译期间，渲染用的资源可能仍是占位纹理。这里核对当前平台实际构建的最高级。
         built = tex.blueprint_get_built_texture_size()
-        need(built.x == size and built.y == size,
-             f'{path} 纹理期望 {size}×{size}，实际 {built.x}×{built.y}')
+        width, height = (4096, 512) if name == 'T_EdenTreeline' else (size, size)
+        need(built.x == width and built.y == height,
+             f'{path} 纹理期望 {width}×{height}，实际 {built.x}×{built.y}')
         srgb = compression == TC.TC_DEFAULT
         if fresh:
             tex.set_editor_properties(dict(compression_settings=compression, srgb=srgb))

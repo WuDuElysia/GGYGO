@@ -118,6 +118,9 @@ def survey():
     command(f'Shot -nosuffix filename="{(OUT / "Start.png").as_posix()}"')
     for _ in range(40):
         yield
+    from eden_residency import check_ecology
+
+    reference = None
     for mode, names in GAME_MODES.items():
         for name in names:
             tag = f"{mode}_{name}"
@@ -126,6 +129,8 @@ def survey():
             while GS.get_time_seconds(world) - start < 2:
                 yield
             assert stream.is_level_visible(), f"{tag} 庭园尚未显示，不能作为性能样本"
+            if name == "Shore" or reference is None:
+                _, reference = check_ecology(world, tag, True, True, False, reference, OUT)
             position, _, fov = GAME_SHOTS[name]
             assert (view.get_camera_location() - ue.Vector(*position)).length() < 1, tag
             assert abs(view.get_fov_angle() - fov) < 0.01, tag

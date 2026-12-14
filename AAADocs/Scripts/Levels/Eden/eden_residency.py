@@ -8,7 +8,10 @@ from datetime import datetime, timezone
 import unreal as ue
 from eden_capture import GAME_SHOTS
 from eden_route import FIRST_X
-from eden_level_mode import GARDEN
+from eden_level_mode import GARDEN, LEVEL
+from eden_planting import LAYERS
+
+PLANTS = {name for layer in LAYERS.values() for name in layer[-1]}
 
 GS = ue.GameplayStatics
 PROBES = ("Heartwood", "BlushingCrown", "CrownBower", "Moonfield", "WildGrass", "Rosettes", "Springs")
@@ -66,6 +69,69 @@ def check_floor(world, tag, show, loaded):
         assert not soil and count == 0, tag
 
 
+def population_ready(world):
+    """显示边界只计生成完成时间，逐株比较留在计时结束后。"""
+    for volume in GS.get_all_actors_of_class(world, ue.PCGVolume):
+        found = set()
+        for group in volume.get_components_by_class(ue.InstancedStaticMeshComponent):
+            mesh = group.get_editor_property("static_mesh")
+            if mesh and group.get_instance_count() > 0:
+                found.add(mesh.get_name().removeprefix("SM_Eden_"))
+        return found == PLANTS
+    return False
+
+
+def ecology(world):
+    """只枚举当前世界已注册的群落。保留与水面烘焙相关的变换值，不跨关卡存 UObject。"""
+    volumes = GS.get_all_actors_of_class(world, ue.PCGVolume)
+    if not volumes:
+        return "", {}, []
+    volume, = volumes
+    counts = {}
+    points = []
+    for group in volume.get_components_by_class(ue.InstancedStaticMeshComponent):
+        mesh = group.get_editor_property("static_mesh")
+        if not mesh:
+            continue
+        key = mesh.get_name().removeprefix("SM_Eden_")
+        count = group.get_instance_count()
+        assert group.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION, key
+        counts[key] = counts.get(key, 0) + count
+        if key in ("WaterLily", "LilyPad", "SilverFir", "BlueSpruce"):
+            for index in range(count):
+                item = group.get_instance_transform(index, world_space=True)
+                p, q, s = item.translation, item.rotation, item.scale3d
+                points.append(f"{key},{p.x:.3f},{p.y:.3f},{p.z:.3f},{q.z:.6f},{q.w:.6f},{s.x:.6f}")
+    return volume.get_outermost().get_name(), counts, sorted(points)
+
+
+def check_ecology(world, tag, show, inside, main, reference, out):
+    """两种关卡布局沿同一路线测试。重入须恢复全部物种，林带和浮叶的世界变换必须相同。"""
+    layer, counts, points = ecology(world)
+    if tag == "Start":
+        main = bool(layer)
+    graph = ue.find_object(None, "/Game/Map/Eden/PCG/PCG_Eden_Garden.PCG_Eden_Garden")
+    meshes = [key for key in sorted(PLANTS)
+              if ue.find_object(None, f"/Game/Map/Eden/Meshes/Flora/SM_Eden_{key}.SM_Eden_{key}")]
+    ue.log(f"EDEN_ECOLOGY {tag} layer={layer} graph={bool(graph)} resident={len(meshes)} "
+           f"instances={sum(counts.values())} counts={counts}")
+    if main or show:
+        assert layer == (LEVEL if main else GARDEN), (tag, layer)
+        assert graph and set(meshes) == PLANTS and set(counts) == PLANTS and min(counts.values()) > 0, tag
+        if reference is None:
+            (out / "pond_instances.csv").write_text(
+                "Plant,X,Y,Z,Qz,Qw,Scale\n" + "\n".join(points) + "\n", encoding="utf8")
+            reference = counts, points
+        assert (counts, points) == reference, f"{tag} 植被数量或水岸变换发生变化"
+    else:
+        assert not layer and not counts, tag
+        if inside:
+            assert graph, tag
+        elif tag in ("Start", "Collected"):
+            assert not graph and not meshes, (tag, meshes)
+    return main, reference
+
+
 def visit(world, pc, spawn_view, command, out):
     """相机沿着阶梯进入加载区，在白光前等待检查。镜头切回阶梯模拟离开，不更改游戏出口。"""
     pawn = pc.get_controlled_pawn()
@@ -76,6 +142,7 @@ def visit(world, pc, spawn_view, command, out):
     shots = dict(Start=((-20350, 0, 9240), (7, 0), 77), Approach=((-18400, 0, 9950), (7, 0), 77),
                  Reveal=((-16500, 0, 10750), (7, 0), 77), Arena=GAME_SHOTS["Arena"], Shore=GAME_SHOTS["Shore"])
     cameras = {name: spawn_view(world, shot) for name, shot in shots.items()}
+    main, reference = None, None
     ue.log("EDEN_RESIDENCY_BEGIN")
     for tag, name in (("Start", "Start"), ("Climb", "Approach"), ("Reveal", "Reveal"), ("Garden", "Arena"),
                       ("Pond", "Shore"), ("Reverse", "Approach"), ("Leave", "Start"),
@@ -84,7 +151,7 @@ def visit(world, pc, spawn_view, command, out):
         visible = name not in ("Start", "Approach")
         pc.set_view_target_with_blend(cameras[name], 0.)
         start = last = time.perf_counter()
-        ready = None
+        ready = plants_ready = None
         frames = []
         while True:
             yield
@@ -94,6 +161,8 @@ def visit(world, pc, spawn_view, command, out):
             correct = stream.is_level_loaded() == inside and stream.is_level_visible() == visible
             if ready is None and correct:
                 ready = now - start
+            if visible and correct and plants_ready is None and population_ready(world):
+                plants_ready = now - start
             if now-start > 20:
                 raise RuntimeError("庭园加载或退出超时 " + tag)
             if correct and ready is not None and now-start >= max(3., ready+.7):
@@ -102,8 +171,12 @@ def visit(world, pc, spawn_view, command, out):
         assert (pos - ue.Vector(*shots[name][0])).length() < 1, (tag, pos)
         ue.log(f"EDEN_VISIT {tag} ready={ready:.3f}s ticks={len(frames)} longest={max(frames):.2f}ms "
                f"over50={sum(v > 50 for v in frames)} position={pos}")
+        if visible:
+            assert plants_ready is not None, f"{tag} 庭园显示后实例未生成"
+            ue.log(f"EDEN_PLANTS_VISIBLE {tag} ready={plants_ready:.3f}s lag={plants_ready-ready:.3f}s")
         loaded, actors = record(world, tag, now-start)
         check_floor(world, tag, visible, inside)
+        main, reference = check_ecology(world, tag, visible, inside, main, reference, out)
         assert actors == (len(PROBES) - 1 + 111 if visible else 0), (tag, actors)
         if inside or tag == "Start":
             assert loaded == (len(PROBES) if inside else 0), (tag, loaded)
@@ -114,6 +187,7 @@ def visit(world, pc, spawn_view, command, out):
                 yield
             assert record(world, "Collected", time.perf_counter()-start) == (0, 0)
             check_floor(world, 'Collected', False, False)
+            check_ecology(world, "Collected", False, False, main, reference, out)
         command(f'Shot -nosuffix filename="{(out / (tag + ".png")).as_posix()}"')
         for _ in range(12):
             yield

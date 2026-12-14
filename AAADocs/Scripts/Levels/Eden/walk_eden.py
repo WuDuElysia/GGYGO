@@ -485,6 +485,10 @@ class Walk:
         elif self.stage == 'Climb' and step >= 78:
             self.mark(ctx, 'Summit')
         elif self.stage == 'Summit' and 90 <= step < COUNT:
+            from eden_residency import population_ready
+
+            assert population_ready(world), '抵达光门前庭园植被仍未生成'
+            ue.log(f'EDEN_GATE_PLANTS step={step} game={t:.3f}')
             self.mark(ctx, 'Gate')
         elif self.stage in ('Summit', 'Gate') and p.x > -9000:
             self.hold(ctx, None)

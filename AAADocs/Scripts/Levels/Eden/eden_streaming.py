@@ -86,9 +86,9 @@ def inspect(world, stream):
         check_volume(matches[0], low, usage)
         need(matches[0].get_outermost().get_name() == LEVEL, "流送区域必须在主关卡")
     need(all(a.get_outermost().get_name() == GARDEN for a in targets(world)), "庭园景物仍在主关卡")
-    for cls in (ue.PlayerStart, ue.PCGVolume, ue.TriggerBox):
+    for cls in (ue.PlayerStart, ue.TriggerBox):
         for actor in GS.get_all_actors_of_class(world, cls):
-            need(actor.get_outermost().get_name() == LEVEL, "出生、生态或光门移出了主关卡")
+            need(actor.get_outermost().get_name() == LEVEL, "出生或光门移出了主关卡")
 
 
 def floor_parts(world):
@@ -162,12 +162,55 @@ def move_floor(world, stream):
     return True
 
 
+def plant_source(world):
+    """场地碰撞与触发器留在主图。只认星庭这一只按需生成的布景体积。"""
+    from eden_pcg import GRAPH
+    volumes = list(GS.get_all_actors_of_class(world, ue.PCGVolume))
+    need(len(volumes) == 1, "星庭应只含一个生态体积")
+    actor = volumes[0]
+    pcg = need(actor.get_component_by_class(ue.PCGComponent), "未找到星庭 PCG 组件")
+    graph = need(pcg.get_graph(), "未绑定庭园图")
+    need(graph.get_outermost().get_name() == GRAPH, "生态图已更换")
+    need(pcg.get_editor_property("generation_trigger") == ue.PCGComponentGenerationTrigger.GENERATE_ON_LOAD,
+         "生态图不再按加载生成")
+    for group in actor.get_components_by_class(ue.InstancedStaticMeshComponent):
+        need(group.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION, "生态图包含碰撞实例")
+    return actor, (actor.get_actor_transform(), pcg.get_editor_property("seed"))
+
+
+def move_plants(world, stream):
+    actor, (placement, seed) = plant_source(world)
+    package = actor.get_outermost().get_name()
+    if package == GARDEN:
+        return False
+    need(package == LEVEL, "植被体积不属于星庭主关卡")
+    levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
+    tools = ue.EditorLevelUtils
+    need(tools.move_actors_to_level([actor], stream, True, True) == 1, "移入 PCG 体积失败")
+    moved, (current, new_seed) = plant_source(world)
+    need(moved.get_outermost().get_name() == GARDEN, "生态图仍在主关卡")
+    need((placement.translation-current.translation).length() < .01 and
+         (placement.scale3d-current.scale3d).length() < .0001 and
+         placement.rotation == current.rotation and seed == new_seed, "生态体积变换或随机种子已改变")
+    inspect(world, stream)
+    floor_parts(world)
+    tools.make_level_current(stream)
+    need(levels.get_current_level().get_outermost().get_name() == GARDEN, "必须在庭园中保存植被")
+    need(levels.save_current_level(), "保存庭园植被失败")
+    need(levels.set_current_level_by_name("L_Eden"), "无法切回星庭主关卡")
+    need(levels.get_current_level().get_outermost().get_name() == LEVEL, "主关卡不匹配")
+    need(levels.save_current_level(), "保存主图失败")
+    ue.log(f"EDEN_PLANT_LAYER {package} -> {GARDEN} seed={seed}")
+    return True
+
+
 def migrate(world):
     levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
     stream = GS.get_streaming_level(world, GARDEN)
     if stream:
         inspect(world, stream)
-        return move_floor(world, stream)
+        changed = move_floor(world, stream)
+        return move_plants(world, stream) or changed
     need(not ue.EditorAssetLibrary.does_asset_exist(GARDEN), "子关卡已存在但未接入主关卡，拒绝覆盖")
     batch = targets(world)
     need(all(a.get_outermost().get_name() == LEVEL for a in batch), "存在其它关卡的同名景物")
@@ -185,6 +228,7 @@ def migrate(world):
     need(levels.get_current_level().get_outermost().get_name() == LEVEL, "当前并非星庭主关卡")
     need(levels.save_current_level(), "保存星庭主关卡失败")
     move_floor(world, stream)
+    move_plants(world, stream)
     return True
 
 
