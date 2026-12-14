@@ -178,13 +178,14 @@ async function boot(){
   const mesh=program(`
     layout(location=0) in vec3 point;layout(location=1) in vec3 rgb;
     layout(location=2) in vec4 specimen;
+    layout(location=3) in vec3 leafScale;
     uniform mat3 basis;uniform vec2 lens;uniform vec3 eye,offset;uniform float clock;uniform int kind;
     out vec3 paint,world;out float distanceToEye;
     void main(){
       world=point/(kind==11?64.:128.)+offset;
-      if(kind==16){
+      if(kind==16 || kind==17){
         float a=specimen.w;
-        world*=.98+.21*cos(5.*a);
+        world*=kind==17?leafScale:vec3(.98+.21*cos(5.*a));
         world.xy=mat2(cos(a),sin(a),-sin(a),cos(a))*world.xy;
         world+=specimen.xyz;
       }
@@ -259,6 +260,28 @@ async function boot(){
   const sea=ranges.find(r=>r[0]==='CloudSea'),dust=ranges.find(r=>r[0]==='DawnDust');
   const pillars=ranges.filter(r=>r[0]==='Pillar');
   const beams=ranges.find(r=>r[0]==='Sunshaft');
+  const crown=ranges.find(r=>r[0]==='CrownBower');
+  const clusters=new Float32Array(@@CROWNS@@.flat());
+  const crownBuffer=gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,crownBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER,clusters,gl.STATIC_DRAW);
+  function drawCrown(){
+    if(!crown)return;
+    gl.bindBuffer(gl.ARRAY_BUFFER,crownBuffer);
+    gl.enableVertexAttribArray(2);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(2,4,gl.FLOAT,false,28,0);
+    gl.vertexAttribPointer(3,3,gl.FLOAT,false,28,16);
+    gl.vertexAttribDivisor(2,1);
+    gl.vertexAttribDivisor(3,1);
+    gl.uniform1i(mesh.u.kind,17);
+    gl.uniform3f(mesh.u.offset,0,0,0);
+    gl.drawArraysInstanced(gl.TRIANGLES,crown[2],crown[3],clusters.length/7);
+    for(const slot of [2,3]){
+      gl.disableVertexAttribArray(slot);
+      gl.vertexAttribDivisor(slot,0);
+    }
+  }
   const flora = @@PLANTS@@;
   const plots = ranges.filter(r => Object.hasOwn(flora, r[0]));
   for (const [name, data] of Object.entries(flora)) flora[name]=new Float32Array(raw(data).buffer);
@@ -286,7 +309,7 @@ async function boot(){
     gl.disableVertexAttribArray(2);
     gl.vertexAttribDivisor(2,0);
   }
-  const garden=ranges.filter(r=>!plots.includes(r)&&!parts.includes(r)&&!gate.includes(r)&&!pillars.includes(r)&&r!==sea&&r!==dust&&r!==beams);
+  const garden=ranges.filter(r=>r!==crown&&!plots.includes(r)&&!parts.includes(r)&&!gate.includes(r)&&!pillars.includes(r)&&r!==sea&&r!==dust&&r!==beams);
   const types={Heartwood:15,Apples:14,SolarGate:7,Sunshaft:8,CloudSea:9,DawnDust:10,Spires:11,Springs:3,Fireflies:4,HangingStars:4,Ripples:4,WildGrass:5,Wisteria:5,Meadow:6};
   function draw([name,slot,start,count],ox=0,oy=0,oz=0){
     gl.uniform3f(mesh.u.offset,ox,oy,oz);
@@ -332,6 +355,7 @@ async function boot(){
       by('range').textContent='当前可见　第 '+(low+1)+' — '+(low+route.visible)+' 级';
     }else{
       for(const r of garden)draw(r);
+      drawCrown();
       drawGardenDetail(eye);
       gl.enable(gl.BLEND);gl.depthMask(false);draw(beams);gl.depthMask(true);gl.disable(gl.BLEND);
       by('where').textContent=overhead?'伊甸全景':x>97?'垂花古树':'星泉草地';

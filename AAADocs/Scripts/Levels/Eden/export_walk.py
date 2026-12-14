@@ -137,6 +137,8 @@ def walk():
     # 仅离线预览复用候选点，UE 的姿态、剔除与花种权重由图求值。
     variants = {
         'Grass': ['MeadowRush'],
+        'Sward': ['Silkgrass'],
+        'Lilies': ['StarLily'],
         'Fern': ['RoyalFern'],
         'Bloom': ['StarBell', 'SunCup'],
         'Stone': ['RiverPebbles'],
@@ -144,7 +146,14 @@ def walk():
         'Fir': ['SilverFir', 'BlueSpruce'],
     }
     flora = {'Eden_' + mesh: [] for names in variants.values() for mesh in names}
-    assert len({r[0] for r in ranges}) == 20 + len(flora)
+    parts = {r[0] for r in ranges}
+    expected = set(flora) | {
+        'PrismStep', 'Pillar', 'SolarGate', 'CloudSea', 'DawnDust',
+        'Heartwood', 'BlushingCrown', 'CrownBower', 'CrownBranches',
+        'Wisteria', 'HangingStars', 'Apples', 'Sunshaft', 'Meadow', 'Springs',
+        'Ripples', 'Banks', 'Rosettes', 'WildGrass', 'Starlilies', 'Fireflies', 'Spires', 'Moonfield',
+    }
+    assert parts == expected, parts ^ expected
     with (root / 'FBX/EdenPlanting.csv').open(encoding='utf8', newline='') as f:
         for row in csv.DictReader(f):
             if float(row['Density']) < 0.32:
@@ -165,7 +174,13 @@ def walk():
         x=FIRST_X / 100,
         z=FIRST_Z / 100,
     )
+    # 共用一份叶簇顶点，按源场景里每个实例的实际变换绘制。Blender 的 Y 轴与关卡相反。
+    crowns = [
+        [o.location.x, -o.location.y, o.location.z, -o.rotation_euler.z, *o.scale]
+        for o in scene.objects if o.name.startswith('SM_CrownBower')
+    ]
     values = {
+        'CROWNS': json.dumps(crowns),
         'PLANTS': json.dumps(samples),
         'SKY': encode((root / 'FBX/T_EdenSky.png').read_bytes()),
         'STARS': encode((root / 'FBX/T_EdenStars.png').read_bytes()),

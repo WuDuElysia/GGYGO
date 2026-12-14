@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[4] / 'Saved/Codex/Eden'
 OUT = ROOT / 'FBX'
 from eden_highland import prism_engraving, ridges, short_meadow, waterlily
 from eden_arbor import buttress, crown_leaf, export_cage, grow_canopy, map_tree, sculpt_wood
+from eden_crown import preview_bowers, sculpt_bower, sculpt_branches
 from eden_botany import bake_venation, leaf_uv
 from eden_meadow import moonfield, soil_regions
 from eden_reflections import PONDS, bake_ponds
@@ -938,6 +939,9 @@ for part in [bark, flowers, willow, filigree, fruit]:
     if part is bark and ('--export' in sys.argv or '--bake-tree' in sys.argv):
         export_cage(part, ROOT / 'Eden_Heartwood_Cage.npz')
     part.finish(part in (bark, flowers, fruit))
+bower = sculpt_bower(Part('SM_CrownBower', 'Blossom'))
+sculpt_branches(Part('SM_CrownBranches', 'Blossom'), limb_ends, foot)
+
 # 星芒穿过树冠，薄片两侧和顶部淡出。
 shafts = Part('SM_Sunshaft', 'Shaft')
 for i in range(47):
@@ -1211,6 +1215,8 @@ def export_meshes():
             'SM_Spires',
             'SM_CloudSea',
             'SM_Heartwood',
+            'SM_CrownBower',
+            'SM_CrownBranches',
             'SM_WildGrass',
             'SM_Moonfield',
             'SM_Rosettes',
@@ -1235,6 +1241,8 @@ def export_meshes():
 
 if '--export' in sys.argv:
     export_meshes()
+preview_bowers(bower)
+if '--export' in sys.argv:
     bake_ponds(ponds, OUT)
     bake_venation(OUT)
 
@@ -1334,7 +1342,8 @@ def camera(name, loc, aim, fov):
 
 camera('Bluebells', (3, -0.32, 0.65), (6, -2.8, 0.34), 63)
 camera('Waterline', (54, 46, 1.35), (65, 53, 1.6), 75)
-scene.camera = camera('Garden', (-2, -0.5, 1.65), (120, 0, 25), 77)
+camera('Garden', (-2, -0.5, 1.65), (120, 0, 25), 77)
+scene.camera = camera('Crown', (-53, -20, 29), (126, 2, 51), 72)
 camera('Reflection', (20, -46, 2.16), (103, 8, 18), 92)
 hero = min(fruit_centers, key=lambda p: p.x + 0.16 * p.z)
 apple_at = V((126 + (hero.x - 63) * 1.74, 2 + (hero.y - 1) * 1.74, hero.z * 1.74))

@@ -15,6 +15,7 @@ import eden_soil as soil
 import eden_breeze as breeze
 import eden_relief as relief
 from eden_blueprints import AS, ROOT, gate_blueprint, need, step_blueprint
+from eden_crown import bowers
 from eden_pcg import FLORA, FLORA_LODS, make_flora_lods, make_graph, place_ecology
 from eden_route import (
     COUNT,
@@ -51,6 +52,8 @@ CHANNEL = {
     'Banks': ['Rock'],
     'Heartwood': ['Bark'],
     'BlushingCrown': ['Blossom'],
+    'CrownBower': ['Blossom'],
+    'CrownBranches': ['Blossom'],
     'HangingStars': ['Fire'],
     'Wisteria': ['Blossom'],
     'Rosettes': ['Rosette'],
@@ -64,6 +67,8 @@ CHANNEL.update({key: [tag] for key, tag in FLORA.items()})
 NANITE = {
     'Heartwood',
     'BlushingCrown',
+    'CrownBower',
+    'CrownBranches',
     'Rosettes',
     'Spires',
     'Banks',
@@ -631,6 +636,16 @@ class Garden:
             math.degrees(pitch),
         )
 
+    def place_crown(self):
+        """大枝沿原来的枝尖续接。共用叶簇，各自保留独立的三维变换和剔除边界。"""
+        self.place('CrownBranches', '神树外枝', (0, 0, 0), 'Tree')
+        for index, (x, y, z, yaw, sx, sy, sz) in enumerate(bowers()):
+            actor = self.place(
+                'CrownBower', '层冠_%03d' % (index+1), ((126+x)*100, (2+y)*100, z*100), 'Tree/Canopy'
+            )
+            actor.set_actor_rotation(ue.Rotator(yaw=math.degrees(yaw)), False)
+            actor.set_actor_scale3d(ue.Vector(sx, sy, sz))
+
     def layout(self, steps, exit_gate):
         for k, name, group in [
             ('Sky', '极光与星幕', 'Sky'),
@@ -652,6 +667,7 @@ class Garden:
             ('Wisteria', '垂花与花瓣', 'Tree'),
         ]:
             self.place(k, name, (0, 0, 0), group)
+        self.place_crown()
         for i in range(VISIBLE):
             self.place('PrismStep', '玻璃踏面_%02d' % (i + 1), position(i), 'Stairs', steps)
         self.place('CloudSea', '暖霞与云海', (-16900, 0, 9000), 'Stairs')

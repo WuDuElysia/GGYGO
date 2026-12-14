@@ -25,7 +25,7 @@ def inspect_surfaces():
 
     for key, meshes in {
         'Bark': ['Heartwood'],
-        'Blossom': ['BlushingCrown', 'Wisteria'],
+        'Blossom': ['BlushingCrown', 'Wisteria', 'CrownBranches', 'CrownBower'],
         'Rock': ['Banks', 'Flora/SM_Eden_RiverPebbles'],
         'Rosette': ['Rosettes'],
         'Silkgrass': ['Flora/SM_Eden_'+k for k in ('StarLily', 'MeadowRush', 'Silkgrass')],
@@ -51,6 +51,39 @@ def inspect_surfaces():
             assert not tex.get_editor_property('never_stream'), tex.get_name()
             assert tex.get_editor_property('mip_gen_settings') != ue.TextureMipGenSettings.TMGS_NO_MIPMAPS, tex.get_name()
         ue.log('EDEN_SURFACE '+key+' '+str(list(expected)))
+
+
+def inspect_crown(world):
+    """以独立世界的真实 Actor 为准，逐簇核实与高模摆放相同的变换和无碰撞设置。"""
+    from math import degrees
+    from eden_crown import bowers
+
+    crowns = {}
+    branches = 0
+    for actor in GS.get_all_actors_of_class(world, ue.StaticMeshActor):
+        component = actor.static_mesh_component
+        mesh = component.get_editor_property('static_mesh')
+        if not mesh or mesh.get_name() not in ('SM_CrownBower', 'SM_CrownBranches'):
+            continue
+        assert component.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION
+        assert component.get_material(0).get_name() == 'M_Eden_Blossom'
+        if mesh.get_name() == 'SM_CrownBranches':
+            branches += 1
+        else:
+            label = actor.get_actor_label()
+            assert label not in crowns, label
+            crowns[label] = actor
+
+    layout = list(bowers())
+    assert branches == 1 and len(crowns) == len(layout), (branches, len(crowns))
+    for index, (x,y,z,a,sx,sy,sz) in enumerate(layout):
+        actor = crowns['层冠_%03d' % (index+1)]
+        delta = actor.get_actor_location() - ue.Vector(100*(126+x),100*(2+y),100*z)
+        assert max(abs(delta.x), abs(delta.y), abs(delta.z)) < .1, (index, delta)
+        scale = actor.get_actor_scale3d()
+        assert max(abs(scale.x-sx), abs(scale.y-sy), abs(scale.z-sz)) < .001
+        assert abs((actor.get_actor_rotation().yaw-degrees(a)+180)%360-180) < .001
+    ue.log('EDEN_CROWN_LAYOUT count=%d' % len(crowns))
 
 
 def inspect_ecology(world):
@@ -238,6 +271,7 @@ class Walk:
             for command in ('Slate.bAllowThrottling 0', 't.MaxFPS 60', 'Editor.AsyncAssetCompilationFinishAll'):
                 ue.SystemLibrary.execute_console_command(world, command)
             inspect_surfaces()
+            inspect_crown(world)
             from eden_pcg import FLORA_LODS, check_flora_lods
 
             for key in FLORA_LODS:

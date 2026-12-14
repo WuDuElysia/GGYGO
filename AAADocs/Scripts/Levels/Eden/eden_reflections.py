@@ -26,11 +26,43 @@ def write_texture(path, rgba):
     )
 
 
+def bower_intersections(graph, origin, rays, rows):
+    """叶簇共享局部空间加速树。按包围球只将可能相交的实例传给每条反射射线。"""
+    obj = bpy.context.scene.objects['SM_CrownBower']
+    tree = BVHTree.FromObject(obj, graph)
+    mesh = obj.data
+    colors = np.empty((len(mesh.vertices),4), 'f')
+    mesh.color_attributes['EdenTint'].data.foreach_get('color', colors.ravel())
+    base = colors[[p.vertices[0] for p in mesh.polygons], :3]
+    width = len(rays)
+    vectors = np.asarray(rays)
+    elev = (np.arange(rows)+.5)*pi/(2*rows)
+    level = np.cos(elev)[:,None]
+    vertical = np.sin(elev)[:,None]
+    candidates = [[] for _ in range(rows*width)]
+    center = sum((Vector(corner) for corner in obj.bound_box), Vector())/8
+    radius = (center-Vector(obj.bound_box[0])).length
+    for item in bpy.context.scene.objects:
+        if item.data != mesh:
+            continue
+        matrix = item.matrix_world
+        delta = matrix@center-origin
+        margin = (radius*max(item.scale))**2
+        projected = level*(vectors[:,0]*delta.x+vectors[:,1]*delta.y)+vertical*delta.z
+        inverse = matrix.inverted()
+        transform = inverse.to_3x3()
+        basis = (inverse@origin, transform, transform.transposed())
+        possible = projected >= np.sqrt(delta.length_squared-margin) if delta.length_squared>margin else np.ones_like(projected)
+        for index in np.flatnonzero(possible):
+            candidates[index].append(basis)
+    return tree, base, candidates
+
+
 def bake_ponds(ponds, destination):
     """用原场景的古树、岸石、灌木和山体求交。Blender 的 Y 轴与关卡坐标相反。"""
     graph = bpy.context.evaluated_depsgraph_get()
     geometry = []
-    for name in ('Heartwood', 'BlushingCrown', 'Spires', 'Banks', 'Rosettes', 'Apples'):
+    for name in ('Heartwood', 'BlushingCrown', 'CrownBranches', 'Spires', 'Banks', 'Rosettes', 'Apples'):
         obj = bpy.context.scene.objects['SM_' + name]
         mesh = obj.data
         rgb = np.empty((len(mesh.vertices), 4), 'f')
@@ -47,6 +79,7 @@ def bake_ponds(ponds, destination):
     moonlight = Vector((0.84, 0.426, 0.32)).normalized()
     for i, (x, y, _, _) in enumerate(ponds):
         origin = Vector((x, -y, 0.065))
+        bvh, leaves, candidates = bower_intersections(graph, origin, rays, rows)
         for j in range(rows):
             elevation = (j + 0.5) * pi / (rows * 2)
             level = cos(elevation)
@@ -60,6 +93,14 @@ def bake_ponds(ponds, destination):
                     if face is not None:
                         nearest = distance
                         value = colors[face] * (0.32 + max(0, normal.dot(moonlight)) * 0.97)
+                for local_origin, transform, normal_basis in candidates[j*width+k]:
+                    local_ray = transform@ray
+                    units = local_ray.length
+                    _, normal, face, distance = bvh.ray_cast(local_origin, local_ray, nearest*units)
+                    if face is not None:
+                        nearest = distance/units
+                        normal = (normal_basis@normal).normalized()
+                        value = leaves[face] * (.32+.97*max(0, normal.dot(moonlight)))
                 if value is not None:
                     pixel = pixels[i * rows + j, k]
                     pixel[:3] = value + np.array([0.065, 0.099, 0.186]) * min(1.0, nearest * 0.012)
