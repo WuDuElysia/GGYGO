@@ -17,6 +17,9 @@ from eden_capture import (
     ENVIRONMENT_MODES,
     ENVIRONMENT_SHOTS,
     FIELD_SHOTS,
+    FOREST_SHOTS,
+    FOREST_MODES,
+    FIR_RANGES,
     REED_RANGES,
     LILY_RANGES,
     DETAIL_MODES,
@@ -132,6 +135,61 @@ def mark_plants(world, lilies):
     command(world, "Editor.AsyncAssetCompilationFinishAll")
 
 
+FIR_SAMPLES = {
+    # 实例编号、世界位置、缩放、树冠中段高度。与正式机位共用同一片 PCG 林带。
+    "BlueSpruce": (82, (6451.05,10052.48,51.55), 1.18891, 382.),
+    "SilverFir": (310, (4460.,9813.38,-31.84), 1.36605, 535.),
+}
+
+
+def mark_firs(world):
+    """只在两株指定树木的树心附近替换自发光，其它林木不标色。"""
+    from eden_conifers import MATERIAL
+
+    ed = ue.MaterialEditingLibrary
+    mat = ue.load_asset(MATERIAL)
+    data = ed.create_material_expression(mat, ue.MaterialExpressionTextureCoordinate, -1060, 770)
+    data.set_editor_property("coordinate_index", 1)
+    pos = ed.create_material_expression(mat, ue.MaterialExpressionWorldPosition, -1060, 940)
+    mark = ed.create_material_expression(mat, ue.MaterialExpressionCustom, -360, 765)
+    inputs = []
+    for name in ("Data", "World"):
+        slot = ue.CustomInput()
+        slot.set_editor_property("input_name", name)
+        inputs.append(slot)
+    radius = " || ".join(f"distance(World.xy,float2({p[0]},{p[1]}))<215."
+                         for _, p, _, _ in FIR_SAMPLES.values())
+    code = f"if(!({radius})) return float3(0.,0.,0.);\n" + """
+    return Data.y<1.5?float3(3.,0.,0.):Data.y<3.5?float3(0.,3.,0.):
+           Data.y<5.5?float3(3.,0.,1.9):float3(0.,.07,4.);"""
+    mark.set_editor_properties(dict(code=code, inputs=inputs, output_type=ue.CustomMaterialOutputType.CMOT_FLOAT3))
+    assert ed.connect_material_expressions(data, "", mark, "Data")
+    assert ed.connect_material_expressions(pos, "", mark, "World")
+    assert ed.connect_material_property(mark, "", ue.MaterialProperty.MP_EMISSIVE_COLOR)
+    assert not ed.recompile_material(mat)
+    command(world, "Editor.AsyncAssetCompilationFinishAll")
+
+
+def fir_distances(world, views):
+    volume, = GS.get_all_actors_of_class(world, ue.PCGVolume)
+    for key, (index, origin, scale, height) in FIR_SAMPLES.items():
+        trees, = [c for c in volume.get_components_by_class(ue.InstancedStaticMeshComponent)
+                  if c.get_editor_property("static_mesh")
+                  and c.get_editor_property("static_mesh").get_name() == "SM_Eden_"+key]
+        assert trees.get_editor_property("use_gpu_lod_selection")
+        item = trees.get_instance_transform(index, world_space=True)
+        assert (item.translation-ue.Vector(*origin)).length()<.05 and abs(item.scale3d.z-scale)<.0001
+        target = item.translation + ue.Vector(0.,0.,height*scale)
+        ue.log(f"EDEN_FIR_TARGET {key} id={index} scale={scale} center={target}")
+        for name, meters in FIR_RANGES.items():
+            if not name.startswith(key):
+                continue
+            pos = target - ue.Vector(0.,100.*meters,0.)
+            views[name] = ((pos.x,pos.y,pos.z), (0.,90.), 65.)
+            cam, = GS.get_all_actors_of_class_with_tag(world, ue.CameraActor, "EdenView_" + name)
+            cam.set_actor_location_and_rotation(pos, ue.Rotator(pitch=0., yaw=90., roll=0.), False, True)
+
+
 def reed_distances(world, views):
     """从正式池岸选一丛与其它植株分离的香蒲。同一真实实例由近至远取样。"""
     volume, = GS.get_all_actors_of_class(world, ue.PCGVolume)
@@ -223,6 +281,9 @@ class Measure(Walk):
         ue.log("EDEN_MEASURE_START " + str(actual))
 
     def camera_views(self):
+        if OUT.name.startswith("FirView_"):
+            mark_firs(self.editor.get_editor_world())
+            return {k: ((6380, 5080, 144), (0., 90.), 65.) for k in FIR_RANGES}
         if OUT.name.startswith(("ReedView_", "LilyView_")):
             lilies = OUT.name.startswith("LilyView_")
             mark_plants(self.editor.get_editor_world(), lilies)
@@ -248,7 +309,7 @@ class Measure(Walk):
             assert not ed.recompile_material(field)
             command(self.editor.get_editor_world(), "Editor.AsyncAssetCompilationFinishAll")
             return FIELD_SHOTS
-        if OUT.name.startswith(("Pond_", "Route_")):
+        if OUT.name.startswith(("Pond_", "Route_", "Forest_")):
             from eden_blueprints import ROOT
             from eden_water import inspect_water
 
@@ -264,6 +325,10 @@ class Measure(Walk):
                 if self.canopy_motion:
                     route["Roots"] = CROWN_SHOTS["Roots"]
                 return route
+            if OUT.name.startswith("Forest_"):
+                if self.pond_motion:
+                    return dict(FOREST_SHOTS, Lily=POND_SHOTS["Lily"], Mirror=POND_SHOTS["Mirror"])
+                return FOREST_SHOTS
             return POND_SHOTS
         if OUT.name.startswith("Detail_"):
             inspect_landmarks()
@@ -310,6 +375,8 @@ class Measure(Walk):
         """性能采样结束后再连续读回。限制到 24 fps，逐帧记录游戏时间，禁止把读回耗时混进 CSV。"""
         setting(world, "t.MaxFPS", 24)
         views = ("Lily", "Lagoon", "Mirror")
+        if OUT.name.startswith("Forest_"):
+            views = ("Lily", "Shore", "Mirror", "Ridge")
         if OUT.name.startswith("Route_"):
             views = ("Shore", "Shallows", "Mirror", "Lagoon")
         for name in views:
@@ -395,7 +462,26 @@ class Measure(Walk):
                     )
                 )
             )
-        if OUT.name.startswith(("FieldView_", "ReedView_", "LilyView_")):
+        if OUT.name.startswith("Forest_"):
+            volume, = GS.get_all_actors_of_class(world, ue.PCGVolume)
+            rows = []
+            for c in volume.get_components_by_class(ue.InstancedStaticMeshComponent):
+                mesh = c.get_editor_property("static_mesh")
+                if not mesh or mesh.get_name() not in ("SM_Eden_SilverFir", "SM_Eden_BlueSpruce"):
+                    continue
+                key = mesh.get_name().removeprefix("SM_Eden_")
+                ue.log(f"EDEN_FOREST {key} instances={c.get_instance_count()} "
+                       f"gpu={c.get_editor_property('use_gpu_lod_selection')} "
+                       f"cull={c.get_editor_property('instance_end_cull_distance')}")
+                for i in range(c.get_instance_count()):
+                    item = c.get_instance_transform(i, world_space=True)
+                    v = item.translation
+                    rows.append(f"{key},{i},{v.x:.2f},{v.y:.2f},{v.z:.2f},{item.scale3d.z:.5f},{item.rotation.z:.6f}")
+            assert len(rows) == 1058, len(rows)
+            (OUT/"trees.csv").write_text("Kind,Id,X,Y,Z,Scale,Qz\n"+"\n".join(sorted(rows))+"\n", encoding="utf8")
+        if OUT.name.startswith(("FieldView_", "ReedView_", "LilyView_", "FirView_")):
+            if OUT.name.startswith("FirView_"):
+                fir_distances(world, self.views)
             if OUT.name.startswith("LilyView_"):
                 lily_distances(world, self.views)
             if OUT.name.startswith("ReedView_"):
@@ -441,6 +527,8 @@ class Measure(Walk):
 
             environment = Environment(world, grass)
             modes = CROWN_MODES if OUT.name.startswith("CrownCost_") else ENVIRONMENT_MODES
+        if OUT.name.startswith("Forest_"):
+            modes = FOREST_MODES
         if OUT.name.startswith("Detail_"):
             modes = DETAIL_MODES
         if OUT.name.startswith("Pond_"):
@@ -586,7 +674,7 @@ class Measure(Walk):
             while self.shots:
                 yield
         ue.log("EDEN_MEASURE_OK")
-        if OUT.name.startswith(("Pond_", "Route_")) and self.pond_motion:
+        if OUT.name.startswith(("Pond_", "Route_", "Forest_")) and self.pond_motion:
             yield from self.record_water(world, pc)
         if OUT.name.startswith("Route_") and self.canopy_motion:
             yield from self.record_canopy(world, pc)

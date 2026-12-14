@@ -47,6 +47,20 @@ def apply():
     need(not editor.get_game_world(), "不能在 PIE 中制作")
     dirty = {p.get_name() for p in ue.EditorLoadingAndSavingUtils.get_dirty_content_packages()}
     need(not any(p.startswith(ROOT + "/") for p in dirty), "星庭已有未保存内容")
+    if OUT.name.startswith(("Firs_", "FirShade_")):
+        from build_eden import SOURCE, import_one
+        from eden_conifers import ATLAS, KEYS, make_tree
+
+        if OUT.name.startswith("Firs_"):
+            tex = import_one(ATLAS, False, update_texture=True, defer_save=True)
+            tex.set_editor_properties(dict(compression_settings=ue.TextureCompressionSettings.TC_MASKS, srgb=False))
+            save(tex)
+        material = make_material("Conifer", None, None, None, rebuild=True)
+        for key in KEYS:
+            make_tree(key, SOURCE / "Conifers", import_one, material, save, update=OUT.name.startswith("Firs_"))
+        # 导入时已经逐档读回渲染数据，下一次独立检查用正式关卡冷读。
+        ue.log("EDEN_FIRS_OK")
+        return
     if OUT.name.startswith(("WaterPlants_", "LilyShade_")):
         from build_eden import SOURCE, import_one
         from eden_waterplants import make_waterplants

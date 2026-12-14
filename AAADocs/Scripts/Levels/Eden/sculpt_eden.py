@@ -1362,4 +1362,6 @@ bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / 'Eden_High.blend'), compress=Tru
 if '--export' in sys.argv:
     import bake_eden_waterlilies
     bake_eden_waterlilies.build(OUT / 'WaterPlants')
+    import bake_eden_conifers
+    bake_eden_conifers.build(OUT / 'Conifers')
 print('EDEN_MODEL_READY', flush=True)

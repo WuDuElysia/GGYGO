@@ -415,11 +415,14 @@ class Walk:
             from eden_waterplants import POND_MESHES, inspect as inspect_aquatic
 
             inspect_reeds(ue.load_asset(MESH))
+            import eden_conifers
             for key in FLORA_LODS:
                 if key == 'Cattail':
                     continue
                 mesh = ue.load_asset('/Game/Map/Eden/Meshes/Flora/SM_Eden_' + key)
-                if key in POND_MESHES:
+                if key in eden_conifers.KEYS:
+                    eden_conifers.inspect(key, mesh)
+                elif key in POND_MESHES:
                     inspect_aquatic(key, mesh)
                 else:
                     check_flora_lods(key, mesh)

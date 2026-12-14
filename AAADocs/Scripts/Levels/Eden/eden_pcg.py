@@ -130,9 +130,11 @@ def place_ecology(garden, graph):
     need(component.get_graph() == graph, 'PCG 组件未引用庭院生态图')
 
 
-# 小型 PCG 植物使用按屏占比选择的三档网格。树木保留 Nanite，剔除距离仍由 PCG 各层决定。
+# 小型植物三档、林带四档，神树继续使用 Nanite，剔除距离由 PCG 各层决定。
 # 各物种记录中、远景切换阈值和相对于近景的目标三角面比例。
 FLORA_LODS = {
+    'SilverFir': ((.90, None), (.55, None), (.32, None)),
+    'BlueSpruce': ((.90, None), (.55, None), (.32, None)),
     'Silkgrass': ((0.300, 0.2), (0.158, 0.077)),
     'StarLily': ((0.238, 0.168), (0.127, 0.063)),
     'MeadowRush': ((0.207, 0.48), (0.116, 0.16)),
@@ -172,7 +174,7 @@ def check_flora_lods(key, mesh, *, allow_previous=False):
 def make_flora_lods(key, mesh):
     """仅为尚无额外 LOD 的植被原型创建降面层级，已有层级只读检查。"""
     sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
-    need(key != 'Cattail' and key not in POND_MESHES, key + ' 应导入独立制作的层级')
+    need(all(ratio for _, ratio in FLORA_LODS[key]), key + ' 应导入独立制作的层级')
     if sm.get_lod_count(mesh) == 1:
         entries = []
         for size, ratio in ((1.0, 1.0), *FLORA_LODS[key]):

@@ -345,7 +345,7 @@ def make_flora(part_class, scene, beach, directory, export):
                 else:
                     author(part, rng)
                 obj = part.finish(kind == 'Stone')
-            if export and name != 'Cattail':
+            if export and kind != 'Fir' and name != 'Cattail':
                 bpy.ops.object.select_all(action='DESELECT')
                 obj.select_set(True)
                 bpy.context.view_layer.objects.active = obj

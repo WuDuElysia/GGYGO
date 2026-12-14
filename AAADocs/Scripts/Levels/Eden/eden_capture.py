@@ -18,6 +18,8 @@ SHOTS = {
     "Bough": ((9850, -430, 460), (23, 6), 58),
     "Shore": ((5830, 4520, 145), (-4, 63), 75),
 }
+FIR_RANGES = {f"{k}{m:03}": m for k in ("BlueSpruce","SilverFir")
+              for m in (6, 10, 14, 18, 22, 26, 32, 39, 47, 58, 72, 89, 110, 140)}
 REED_RANGES = {f"Reed{m:02}": m for m in (2, 4, 6, 8, 11, 15, 19, 24, 31, 42, 58, 76)}
 LILY_RANGES = {f"{key}{m:02}": m for key in ("WaterLily", "LilyPad") for m in (2, 4, 5, 6, 8, 11, 14, 17, 20, 24, 30, 40)}
 FIELD_SHOTS = dict(Arena=SHOTS["Arena"], Shore=SHOTS["Shore"], High=((6200, 0, 1540), (-27, 0), 77))
@@ -31,6 +33,17 @@ DETAIL_SHOTS = {
     "Shore": SHOTS["Shore"],
 }
 DETAIL_MODES = {"Level": tuple(DETAIL_SHOTS), "Revisit": tuple(reversed(DETAIL_SHOTS))}
+# 北池外沿两株实际 PCG 候选点，近看枝条，隔水看轮廓，战斗区和山口保留原机位。
+FOREST_SHOTS = {
+    "Arena": SHOTS["Arena"],
+    "Ridge": DETAIL_SHOTS["Ridge"],
+    "Shore": SHOTS["Shore"],
+    "Bank": ((6460, 7950, 198), (9, 90), 68),
+    "Fir": ((6450, 9620, 235), (19, 90), 66),
+    "Spray": ((4250, 9545, 185), (13, 52), 61),
+    "Spur": ((4600, 530, 686), (1, 147), 55),
+}
+FOREST_MODES = {"Level": tuple(FOREST_SHOTS), "Revisit": tuple(reversed(FOREST_SHOTS))}
 # 湖岸与水下细节、倒映神树和远眺的同机位对照。保留场中镜位检查水渲染对主战区的影响。
 POND_SHOTS = {
     "Arena": SHOTS["Arena"],
@@ -209,14 +222,14 @@ def format_metrics(tag, metrics):
     return tag + " " + " ".join(f"{v:.2f}" if isinstance(v, float) else str(v) for v in metrics)
 
 
-def plant_coverage(folder, ranges, marker, box, label):
+def plant_coverage(folder, ranges, marker, box, label, *, proxy=False):
     """固定同一株的中心取样框，随透视缩小。只比较色标占比，不以像素数反推实例数。"""
     from PIL import Image
 
     log = (folder / "editor.log").read_text(encoding="utf-8-sig", errors="replace")
     if not all(entry in log for entry in (marker, "EDEN_FIELD_VIEW_OK", "EDEN_WALK_OK")):
         raise ValueError(label+" 缺少定位、标色或试走结果")
-    report = [label+" 斜距_m 近档红 中档绿 远档品红 优势色档"]
+    report = [label+" 斜距_m 近档红 中档绿 远档品红 "+("投影蓝 " if proxy else "")+"优势色档"]
     observed = []
     for name, distance in ranges.items():
         with Image.open(folder / f"Field_{name}.png") as frame:
@@ -224,7 +237,7 @@ def plant_coverage(folder, ranges, marker, box, label):
                 raise ValueError(label+" 画面尺寸与标定不符")
             dx, dy = (round(side/distance) for side in box)
             sample = frame.crop((960-dx, 540-dy, 960+dx, 540+dy)).convert("RGB")
-        counts = [0, 0, 0]
+        counts = [0] * (4 if proxy else 3)
         for r, g, b in sample.getdata():
             if r > 150 and r-g > 60 and r-b > 55:
                 counts[0] += 1
@@ -232,12 +245,15 @@ def plant_coverage(folder, ranges, marker, box, label):
                 counts[1] += 1
             elif r > 150 and r-g > 60 and b-g > 40:
                 counts[2] += 1
+            elif proxy and b>170 and b-r>95 and b-g>62:
+                counts[3] += 1
         dominant = counts.index(max(counts)) if max(counts) >= max(10, .90*sum(counts)) else None
         if dominant is not None and (not observed or observed[-1] != dominant):
             observed.append(dominant)
-        report.append(f"{distance} {counts[0]} {counts[1]} {counts[2]} {dominant if dominant is not None else '不确定'}")
-    if observed != [0, 1, 2]:
-        raise ValueError("未按距离观察到三档独立色标\n" + "\n".join(report))
+        pixels = " ".join(map(str, counts))
+        report.append(f"{distance} {pixels} {dominant if dominant is not None else '不确定'}")
+    if observed != ([0,1,2,3] if proxy else [0,1,2]):
+        raise ValueError("未按距离观察到全部独立色标\n" + "\n".join(report))
     return "\n".join(report) + "\n"
 
 
@@ -431,6 +447,8 @@ def summarize(folder):
         modes, views = GAME_MODES, GAME_SHOTS
     if folder.name.startswith("Pond_"):
         modes, views = POND_MODES, POND_SHOTS
+    if folder.name.startswith("Forest_"):
+        modes, views = FOREST_MODES, FOREST_SHOTS
     if folder.name.startswith("Detail_"):
         modes = DETAIL_MODES
         views = DETAIL_SHOTS
@@ -490,8 +508,12 @@ def summarize(folder):
 
 if __name__ == "__main__":
     folder = Path(sys.argv[1]).resolve()
-    if folder.name.startswith(("FieldView_", "ReedView_", "LilyView_")):
-        if folder.name.startswith("LilyView_"):
+    if folder.name.startswith(("FieldView_", "ReedView_", "LilyView_", "FirView_")):
+        if folder.name.startswith("FirView_"):
+            report = "".join(plant_coverage(folder, {k: v for k, v in FIR_RANGES.items() if k.startswith(key)},
+                                            "EDEN_FIR_TARGET "+key, (750, 1800), key, proxy=True)
+                             for key in ("BlueSpruce","SilverFir"))
+        elif folder.name.startswith("LilyView_"):
             report = "".join(plant_coverage(folder, {k: v for k, v in LILY_RANGES.items() if k.startswith(key)},
                                             "EDEN_LILY_TARGET "+key, (307, 205), key)
                              for key in ("WaterLily", "LilyPad"))

@@ -16,6 +16,7 @@ import eden_water as water
 import eden_breeze as breeze
 import eden_reeds as reeds
 import eden_waterplants as pond_flora
+import eden_conifers as conifers
 import eden_leaf_fall as leaves
 import eden_relief as relief
 from eden_blueprints import AS, ROOT, gate_blueprint, need, step_blueprint
@@ -67,7 +68,7 @@ CHANNEL = {
     'Spires': ['Mist'],
 }
 CHANNEL.update({key: [tag] for key, tag in FLORA.items()})
-# 密集的枝叶网格使用 Nanite，冠层限定 WPO 距离。玻璃、云、池面和小草仍走普通静态网格。
+# 神树使用 Nanite，冠层限定 WPO 距离。林带、草丛和水生植物按屏占比切换手工层级。
 NANITE = {
     'Heartwood',
     'BlushingCrown',
@@ -79,11 +80,8 @@ NANITE = {
     'Apples',
     'Meadow',
     'Moonfield',
-    'SilverFir',
-    'BlueSpruce',
 }
 GAIN = {
-    'Conifer': 0.31,
     'Fire': 5.1,
     'PetalStars': 1.79,
     'Glass': 0.77,
@@ -110,7 +108,7 @@ def save(obj):
     need(AS.save_loaded_asset(obj, True), '保存失败 ' + obj.get_path_name())
 
 
-def import_one(name, mesh, *, update_mesh=False, defer_save=False):
+def import_one(name, mesh, *, update_mesh=False, update_texture=False, defer_save=False):
     key = name.removeprefix('SM_')
     if key in FLORA:
         name = 'SM_Eden_' + key
@@ -120,12 +118,14 @@ def import_one(name, mesh, *, update_mesh=False, defer_save=False):
     if AS.does_asset_exist(path):
         item = AS.load_asset(path)
         need(isinstance(item, kind), path + ' 已被其他类型占用')
-        if not (mesh and update_mesh):
+        if not (update_mesh if mesh else update_texture):
             return item
     extension = '.fbx' if mesh else '.jpg' if name.endswith('_BC') else '.png'
     directory = SOURCE / 'Cattail' if key == 'Cattail' or name.startswith('T_EdenCattail_') else SOURCE
     if mesh and key in pond_flora.POND_MESHES | pond_flora.LAND.keys():
         directory = SOURCE / 'WaterPlants'
+    if key in conifers.KEYS or name == conifers.ATLAS:
+        directory = SOURCE / 'Conifers'
     f = directory / (name + extension)
     need(f.is_file(), str(f))
     task = ue.AssetImportTask()
@@ -133,7 +133,7 @@ def import_one(name, mesh, *, update_mesh=False, defer_save=False):
         dict(
             automated=True,
             save=False,
-            replace_existing=update_mesh,
+            replace_existing=update_mesh if mesh else update_texture,
             replace_existing_settings=update_mesh,
             destination_path=dest,
             destination_name=name,
@@ -285,6 +285,10 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
     def constant(v, y):
         return expr(ue.MaterialExpressionConstant, -190, y, r=float(v))
 
+    if key == 'Conifer':
+        conifers.shade(mat, import_one, save, expr, link, apply)
+        save(mat)
+        return mat
     if key in pond_flora.MATERIALS:
         pond_flora.shade(key, mat, import_one, expr, link, apply)
         save(mat)
@@ -363,7 +367,6 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
             'Rosette',
             'Reeds',
             'Blossom',
-            'Conifer',
             'Fire',
             'PetalStars',
             'Cloudbank',
@@ -395,8 +398,6 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
             code += surfaces.CANOPY if key == 'Blossom' else surfaces.STEMS
             if key == 'Rosette':
                 code += surfaces.ROSETTE
-        elif key == 'Conifer':
-            code += 'col=lerp(col*float3(.56,.73,1.),float3(.064,.113,.189),.36)+float3(.008,.014,.026);'
         elif key == 'Mist':
             for index, (pin, channel) in enumerate((('Cliff', 'BC'), ('Fracture', 'N'))):
                 tex = cliff['T_EdenGneiss_' + channel]
@@ -585,6 +586,9 @@ def make_meshes(progress):
     field = make_material('Silkgrass_Field', sky, stars, progress)
     meshes = {}
     for key, slots in CHANNEL.items():
+        if key in conifers.KEYS:
+            meshes[key] = conifers.make_tree(key, SOURCE / 'Conifers', import_one, palette['Conifer'], save)
+            continue
         if key in pond_flora.POND_MESHES:
             meshes[key] = pond_flora.make_plant(key, SOURCE, import_one, make_material, save)
             continue
