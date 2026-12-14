@@ -11,6 +11,8 @@ import unreal as ue
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eden_capture import (
+    DETAIL_MODES,
+    DETAIL_SHOTS,
     DIAGNOSTICS,
     FRAMES,
     MODES,
@@ -63,6 +65,30 @@ def diagnose(world, body, grass, mode):
             component.set_visibility(True)
 
 
+def inspect_landmarks():
+    """独立重载后，从正式网格的材质输出反查实际着色代码。"""
+    from eden_blueprints import ROOT
+    from eden_relief import BARK
+    from eden_surfaces import RIDGE
+
+    ed = ue.MaterialEditingLibrary
+    mp = ue.MaterialProperty
+    for mesh, key, prop, source in (
+        ("Heartwood", "Bark", mp.MP_BASE_COLOR, BARK),
+        ("Spires", "Mist", mp.MP_EMISSIVE_COLOR, RIDGE),
+    ):
+        mat = ue.load_asset(f"{ROOT}/Meshes/SM_{mesh}").get_material(0)
+        assert mat == ue.load_asset(f"{ROOT}/Materials/M_Eden_{key}"), mesh
+        node = ed.get_material_property_input_node(mat, prop)
+        if key == "Mist":
+            assert {t.get_name() for t in ed.get_material_used_textures(mat)} == {"T_EdenGneiss_BC", "T_EdenGneiss_N"}
+            assert isinstance(node, ue.MaterialExpressionMultiply), node
+            (node,) = [pin for pin in ed.get_inputs_for_material_expression(mat, node) if pin]
+        assert isinstance(node, ue.MaterialExpressionCustom), node
+        assert source.strip() in node.get_editor_property("code").replace("\r\n", "\n"), key
+        ue.log(f"EDEN_LANDMARK {mesh} {mat.get_path_name()} {prop}")
+
+
 class Measure(Walk):
     def begin_play(self, world):
         # EditorRequestBeginPlay 固定使用活动面板，会忽略浮窗尺寸。显式请求独立的游戏视口。
@@ -101,6 +127,9 @@ class Measure(Walk):
         ue.log("EDEN_MEASURE_START " + str(actual))
 
     def camera_views(self):
+        if OUT.name.startswith("Detail_"):
+            inspect_landmarks()
+            return DETAIL_SHOTS
         return SHADOW_SHOTS if self.shadow_test else SHOTS
 
     def review_arena(self, ctx):
@@ -149,6 +178,8 @@ class Measure(Walk):
                 for k in ("r.AmbientOcclusionLevels", "r.DistanceFieldAO")
             }
         modes = DIAGNOSTICS if diagnostics else MODES
+        if OUT.name.startswith("Detail_"):
+            modes = DETAIL_MODES
         pacing = OUT.name.startswith("Pacing_")
         if pacing:
             modes = PACING_MODES
@@ -230,6 +261,11 @@ class Measure(Walk):
                     command(world, "InvestigateTexture T_EdenVenation")
                 if name == "Bough":
                     command(world, "InvestigateTexture T_EdenVenation")
+                if OUT.name.startswith("Detail_") and name in ("Arena", "Bough", "Bark"):
+                    command(world, "InvestigateTexture T_EdenHeartwood")
+                    command(world, "InvestigateTexture T_EdenWillow")
+                if OUT.name.startswith("Detail_") and name in ("Ridge", "Shore"):
+                    command(world, "InvestigateTexture T_EdenGneiss")
                 for _ in range(30):
                     yield
                 # 读回和内存查询在测量区间外。每个镜头单独写 UE 内置 CSV，避免将 Slate Tick 算作 GPU 耗时。

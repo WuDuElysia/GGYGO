@@ -1,7 +1,7 @@
 # @file run_eden.ps1
 # @brief 星庭离线样件、UE 5.9 副本制作或独立单人试走，永不接管已打开的编辑器。
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Diagnose','Shadows','Timing','Pacing','Duel','DuelStill','Lighting','Ground','Load','Inherit')][string]$Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Detail','Diagnose','Shadows','Timing','Pacing','Duel','DuelStill','Lighting','Ground','Landmarks','Load','Inherit')][string]$Mode,
     [string]$Engine='F:/UE5.9/UE_5.9',
     [string]$Blender='F:/SteamLibrary/steamapps/common/Blender/blender.exe'
 )
@@ -21,7 +21,7 @@ if ($Mode -eq 'Study') {
 $project=Join-Path $root 'GGYGO.uproject'
 if ((Get-Content -Raw -LiteralPath $project | ConvertFrom-Json).EngineAssociation -ne '5.9') { throw '仅限 5.9 工程' }
 $duel=$Mode -in @('Duel','DuelStill')
-$measure=$duel -or $Mode -in @('Measure','Diagnose','Shadows','Timing','Pacing')
+$measure=$duel -or $Mode -in @('Measure','Detail','Diagnose','Shadows','Timing','Pacing')
 $map=Join-Path $root 'Content/Map/Eden/L_Eden.umap'
 if ($Mode -eq 'Build' -and (Test-Path -LiteralPath $map)) { throw '星庭地图已经存在，拒绝覆盖' }
 if (($measure -or $Mode -in @('Walk','Lighting','Load','Inherit')) -and !(Test-Path -LiteralPath $map)) { throw '星庭尚未制作' }
@@ -49,10 +49,10 @@ if ($Mode -eq 'Build') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/profile_eden_load.py"'))
     $success='EDEN_LOAD_OK'
-} elseif ($Mode -eq 'Ground') {
+} elseif ($Mode -in @('Ground','Landmarks')) {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/apply_eden_meadow.py"'))
-    $success='EDEN_GROUND_OK'
+    $success=if($Mode -eq 'Landmarks'){'EDEN_LANDMARKS_OK'}else{'EDEN_GROUND_OK'}
 } elseif ($Mode -eq 'Inherit') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('/Game/Map/Eden/L_Eden','-ResX=1280','-ResY=720',

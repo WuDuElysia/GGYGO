@@ -74,56 +74,64 @@ SurfaceNormal = normalize(n+(bump-dot(n,bump)*n)*Relief*fade);
 SurfaceRoughness = lerp(.82,clamp(data.g+.21*(.84-data.r),.44,.96),fade);
 """
 
-# 图集按实际枝干展开，UV0 只采一次专属高模。UV2 记录沿生长方向的小尺度纤维。
+# 图集固定树瘤和愈合痕，UV2 顺树干展开。板根拐角处按每米的 UV 变化量
+# 收掉拉伸的纹理，让世界空间细纹补上。所有导数都在距离分支前求取。
 BARK = """
 float3 p = WorldPos*.01;
 float d = length(Eye-WorldPos)*.01;
-float3 col = max(0.,float3(C0.x,C0.y,C0.y*.52+.006));
+float3 col = max(0.,float3(C0.x,C0.y,C0.y*.55+.008));
 float3 n = normalize(Parameters.TangentToWorld[2]);
-float fade = 1.-smoothstep(NearMeters*.5,NearMeters,d);
-float micro = 1.-smoothstep(6.,26.,d);
+float reliefFade = 1.-smoothstep(.58*NearMeters,NearMeters,d);
+float grainFade = 1.-smoothstep(.34*NearMeters,.72*NearMeters,d);
+float detailFade = 1.-smoothstep(7.,21.,d);
 float2 dx=ddx(Chart), dy=ddy(Chart);
-
 float3 age=Texture2DSample(Shell,ShellSampler,Chart).rgb;
-float2 drift = float2(sin(dot(p,float3(.55,.91,.37))),sin(dot(p,float3(-.67,.81,.15))));
-float2 detail = C1*float2(2.12,2.37)*(4.4/max(.5,TileMeters))+.19*drift;
-float2 sx=ddx(detail), sy=ddy(detail);
-float2 cambiumUV=Chart*float2(35.,19.)+.16*drift;
-float2 cx=ddx(cambiumUV), cy=ddy(cambiumUV);
+float2 warp = sin(float2(dot(p,float3(.52,.71,.21)),dot(p,float3(-.46,.31,.27))));
+float tileScale=4.4/max(.5,TileMeters);
+float2 fibre = (C1*float2(1.,.71)+.062*warp)*tileScale;
+float2 fx=ddx(fibre), fy=ddy(fibre);
+float3 px=ddx(p), py=ddy(p);
+float density = abs(fx.x*fy.y-fx.y*fy.x)/max(1.e-10,length(cross(px,py))*tileScale*tileScale);
+float valid = smoothstep(.003,.024,density)*(1.-smoothstep(.26,.63,density));
+float2 crossgrain = float2(dot(p.xy,float2(.82,-.49))+.096*p.z,-p.z*.73+.15*p.x)+.19*warp.yx;
+float2 cx=ddx(crossgrain), cy=ddy(crossgrain);
 float2 slope=0.;
 float2 arm=float2(1.,.86);
-float fibre=1.;
-float vessel=.0;
-[branch] if (fade>0.) {
-    slope = Texture2DSampleGrad(ShellNormal,ShellNormalSampler,Chart,dx,dy).rg*2.-1.;
-    [branch] if (micro>0.) {
-        float3 willow = Texture2DSampleGrad(Colour,ColourSampler,detail,sx*.71,sy*.71).rgb;
-        float woody = dot(Texture2DSampleGrad(Colour,ColourSampler,cambiumUV,cx,cy).rgb,
-                          float3(.28,.62,.10));
-        vessel = (smoothstep(.013,.063,woody)-.48)*micro;
-        fibre = lerp(1.,clamp(dot(willow,float3(.28,.62,.10))/.039,.2,2.12),micro);
-        arm = lerp(arm,Texture2DSampleGrad(Packed,PackedSampler,detail,sx,sy).rg,micro);
-        slope += (Texture2DSampleGrad(ReliefMap,ReliefMapSampler,detail,sx,sy).rg*2.-1.)*.57*micro;
+float bark=0.;
+float grain=0.;
+float3 luma=float3(.28,.62,.10);
+[branch] if (reliefFade>0.) {
+    slope = Texture2DSampleGrad(ShellNormal,ShellNormalSampler,Chart,dx*.81,dy*.81).rg*2.-1.;
+    float3 layer = Texture2DSampleGrad(Colour,ColourSampler,fibre,fx,fy).rgb;
+    bark = clamp((dot(layer,luma)-.038)*18.,-.65,.85)*valid*reliefFade;
+    [branch] if (grainFade>0.) {
+        float2 mask=Texture2DSampleGrad(Packed,PackedSampler,fibre,fx,fy).rg;
+        arm=lerp(arm,mask,valid*grainFade);
+        float2 fine = Texture2DSampleGrad(ReliefMap,ReliefMapSampler,fibre,fx,fy).rg*2.-1.;
+        slope += fine*float2(.64,-.48)*valid*grainFade;
+    }
+    [branch] if (detailFade>0.) {
+        float3 fine = Texture2DSampleGrad(Colour,ColourSampler,crossgrain,cx,cy).rgb;
+        grain = clamp((dot(fine,luma)-.039)*14.,-.45,.63)*detailFade*(1.-.53*valid);
     }
 }
 float3 side=mul(float3(slope,0.),Parameters.TangentToWorld);
-float groove=1.-smoothstep(.12,.69,age.r);
-float cavity=lerp(1.,age.r*(.61+.39*arm.r),fade);
-float sun=age.g*.84+.10*age.r+.07*drift.x;
-float ridge=smoothstep(.20,.82,sun);
-float3 timber=lerp(float3(.49,.57,.72),float3(1.05,1.26,1.40),ridge);
-float3 wood=col*timber*(.53+.47*fibre)*(.59+.46*cavity);
-wood*=lerp(.94,.61+.46*age.r,fade)*(1.-.26*groove)*(1.+.56*vessel);
-float heart=smoothstep(.76,.98,sun)*smoothstep(.71,.96,age.r);
-wood+=float3(.046,.041,.019)*heart;
-float foot=1.-smoothstep(.0,5.8,p.z+.66*drift.y+.82*drift.x);
-float damp=saturate(.59*foot+.25*n.z+.21*age.b+.18*(1.-age.r));
-float moss=smoothstep(.43,.82,damp+.36*(age.b-.55))*foot;
-float speckle=smoothstep(.74,.97,age.b+.063*drift.y+.024*fibre)*(.22+.39*foot);
-wood=lerp(wood,float3(.041,.071,.023)*(.62+.29*fibre+.23*n.z)*(.56+.55*age.g),moss*.92);
-wood=lerp(wood,float3(.183,.204,.115)*(.58+.39*fibre)*(.36+.69*cavity),speckle);
-SurfaceNormal=normalize(n+side*fade*Relief);
-SurfaceRoughness=lerp(.84,clamp(arm.g+.15*(1.-age.r)-.07*age.g+.08*moss,.51,.94),fade);
+float groove=1.-smoothstep(.13,.71,age.r);
+float cavity=lerp(1.,age.r*(.54+.46*arm.r),reliefFade);
+float ridge=smoothstep(.20,.86,.81*age.g+.14*age.r+.065*warp.x+.22*bark);
+float3 timber=lerp(float3(.42,.56,.78),float3(.98,1.20,1.49),ridge);
+float3 wood=col*timber*(.55+.43*cavity)*(.95+.79*bark+.68*grain);
+wood*=lerp(.93,.58+.45*age.r,reliefFade)*(1.-.27*groove);
+float edge=smoothstep(.72,.98,age.g+.18*bark)*smoothstep(.70,.96,age.r);
+wood+=float3(.028,.027,.015)*edge;
+float foot=1.-smoothstep(.4,7.1,p.z+.88*warp.y+.98*warp.x);
+float moisture=.59*foot+.26*n.z+.46*age.b+.18*groove-.24*bark+.24*grain;
+float moss=smoothstep(.59,1.02,moisture)*foot;
+float speckle=smoothstep(.74,.96,age.b+.07*warp.y+.23*grain+.16*bark)*(.21+.43*foot);
+wood=lerp(wood,float3(.036,.066,.027)*(.87+.48*bark+.37*grain+.23*n.z)*(.53+.51*age.g),moss);
+wood=lerp(wood,float3(.157,.187,.107)*(.86+.55*bark+.37*grain)*(.36+.69*cavity),speckle);
+SurfaceNormal=normalize(n+side*reliefFade*Relief);
+SurfaceRoughness=lerp(.84,clamp(arm.g+.12*(1.-age.r)-.06*age.g+.1*moss,.63,.95),grainFade);
 Cavity=max(.14,cavity);
 return wood*Tone;
 """
@@ -189,7 +197,7 @@ def connect_scan(key, mat, textures, gain, expr, link, apply):
                               group='03 神树独立高模烘焙')
     for i, (name, default, limit) in enumerate((
         ('TileMeters', 4.4 if bark else 1.56, 6.), ('Relief', 1.04 if bark else 1.16, 2.),
-        ('Tone', 1.03 if bark else .98, 2.), ('NearMeters', 52. if bark else 23., 80.),
+        ('Tone', 1.03 if bark else .98, 2.), ('NearMeters', 72. if bark else 23., 80.),
     )):
         nodes[name] = expr(ue.MaterialExpressionScalarParameter, -945, 258+175*i,
                            parameter_name=name, group='02 尺度与层次', default_value=default,

@@ -52,30 +52,36 @@ col+=float3(.82,.97,1.)*sun*(1.-shore.a);
 """
 
 # 距离雾负责山谷的近层空气，岩脊的积雪和坡面随自身法线变化。
+# 三圈山体沿用插值法线和顶点色。把岸石的裂隙放大到山体尺度，沿两侧岩壁投影。
+# 世界空间采样含径向变化，相邻山峰不会因前后重叠而出现相同的积雪边缘。
 RIDGE = """
-float3 n=normalize(cross(ddy(p),ddx(p)));
-float side=saturate(dot(n,normalize(float3(.56,-.72,.5))));
-float snow=smoothstep(19.,46.,p.z)*smoothstep(.38,.93,abs(n.z));
-float caustic=.5+.5*sin(.44*p.z+.13*p.x+.22*p.y+.7*sin(p.y*.83));
-float2 st=float2(p.x+p.y*.47+p.z*.21, p.z*.88+.16*p.y);
-float grit=0.;
-float weight=.52;
-[unroll] for(int j=0;j<4;j++){
-    float2 g=frac(st);
-    g=g*g*(3.-2.*g);
-    float idx=dot(floor(st),float2(1.,37.));
-    float4 rn=frac(sin(idx+float4(0.,1.,37.,38.))*6493.07);
-    grit+=lerp(lerp(rn.x,rn.y,g.x),lerp(rn.z,rn.w,g.x),g.y)*weight;
-    st=mul(float2x2(1.68,1.11,-1.11,1.68),st);
-    weight*=.47;
-}
-float snowMask=smoothstep(23.,47.,p.z+13.*(grit-.5)+2.*caustic);
-col=col*float3(.61,.66,.91)*(.37+.51*side+.13*caustic)*(.49+.68*grit);
-col+=float3(.073,.094,.16)*snow*snowMask*(.32+.68*side);
-float band=smoothstep(.25,.41,side)*.56+smoothstep(.58,.73,side)*.44;
-float3 vapor=lerp(float3(.091,.122,.263),float3(.178,.26,.401),band);
-col=lerp(col*(.7+.57*band),vapor,.56-.23*snowMask);
-col+=float3(.012,.025,.046)*exp(-max(0.,p.z)*.145);
+float2 radial = p.xy-float2(62.,0.);
+float depth = smoothstep(146.,216.,length(radial));
+float3 n = normalize(Parameters.TangentToWorld[2]);
+float3 inward = normalize(float3(-radial,90.));
+n *= dot(n,inward)<0. ? -1. : 1.;
+float blend = smoothstep(.34,.87,abs(inward.x));
+float2 faceX = float2(.015*p.y+.007*p.x-.006*p.z,-.011*p.z+.003*p.y+.004*p.x);
+float2 faceY = float2(.016*p.x-.009*p.y+.004*p.z,-.012*p.z-.004*p.x+.003*p.y);
+float3 pigment = lerp(Texture2DSample(Cliff,CliffSampler,faceY).rgb,
+                      Texture2DSample(Cliff,CliffSampler,faceX).rgb,blend);
+float2 bevel = lerp(Texture2DSample(Fracture,FractureSampler,faceY).rg,
+                    Texture2DSample(Fracture,FractureSampler,faceX).rg,blend)*2.-1.;
+float seam = saturate((.164-dot(pigment,float3(.28,.62,.10)))*8.7);
+float rise = clamp(bevel.x*1.1-bevel.y*2.3,-.55,.55);
+float3 moon = float3(.72,-.48,.50);
+float lit = smoothstep(-.38,.89,dot(n,moon)+rise*.62);
+float shade = saturate(col.b*1.15+.43*lit-.25*seam+.12*rise);
+float3 night = lerp(float3(.016,.025,.071),float3(.063,.082,.160),shade);
+float3 faces = lerp(float3(.040,.051,.126),float3(.123,.166,.266),shade);
+float3 rockColor=lerp(night,faces,depth)*(.90+.26*rise+.21*lit-.14*seam);
+float snowLine = p.z+8.*n.z+11.*rise-15.*seam;
+float cap = smoothstep(24.,46.,snowLine)*smoothstep(.24,.97,n.z+rise+.21*col.b-.26*seam);
+float3 snowColor = lerp(float3(.103,.144,.241),float3(.263,.316,.442),lit);
+rockColor=lerp(rockColor,snowColor,cap*(.45+.47*shade));
+float floorMist = 1.-smoothstep(-1.,22.+depth*11.,p.z+1.6*rise);
+float3 haze = lerp(float3(.092,.128,.227),float3(.189,.211,.333),depth);
+col=lerp(rockColor,haze,.07+.16*depth+.47*floorMist);
 """
 
 ROSETTE = """

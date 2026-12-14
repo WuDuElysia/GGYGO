@@ -16,6 +16,15 @@ SHOTS = {
     "Bough": ((9850, -430, 460), (23, 6), 58),
     "Shore": ((5830, 4520, 145), (-4, 63), 75),
 }
+# 贴近根系观察木纹，再隔着草场看远山。两次经过完全沿用关卡参数。
+DETAIL_SHOTS = {
+    "Arena": SHOTS["Arena"],
+    "Bough": SHOTS["Bough"],
+    "Bark": ((11470, -450, 330), (21, 30), 66),
+    "Ridge": ((6600, -800, 700), (7, -44), 48),
+    "Shore": SHOTS["Shore"],
+}
+DETAIL_MODES = {"Level": tuple(DETAIL_SHOTS), "Revisit": tuple(reversed(DETAIL_SHOTS))}
 DUEL_SHOT = ((6450, -1175, 205), (-5, 66), 63)
 FRAMES = 180
 BASELINE = {"Base": tuple(SHOTS), "NoLumen": tuple(SHOTS), "Distance": ("Arena",), "Still": ("Arena",)}
@@ -112,6 +121,10 @@ def summarize(folder):
     root = folder.parent / "Session/Saved/Profiling/CSV"
     result = ["Shot FrameMedian_ms FrameP95_ms FrameMax_ms GameMedian_ms GPUMedian_ms ProcessPeak_MB"]
     modes = MODES if "EDEN_MOON " in log else BASELINE
+    views = SHADOW_SHOTS
+    if folder.name.startswith("Detail_"):
+        modes = DETAIL_MODES
+        views = DETAIL_SHOTS
     if folder.name.startswith("Diagnose_"):
         modes = DIAGNOSTICS
     if folder.name.startswith("Shadows_"):
@@ -136,7 +149,7 @@ def summarize(folder):
                 if struct.unpack(">II", png.read(8)) != (1920, 1080):
                     raise ValueError(f"{tag} 画幅异常")
             metrics = read_capture(
-                root / (folder.name + "_" + tag + ".csv"), DUEL_SHOT if duel else SHADOW_SHOTS[name]
+                root / (folder.name + "_" + tag + ".csv"), DUEL_SHOT if duel else views[name]
             )
             result.append(tag + " " + " ".join(f"{v:.2f}" for v in metrics))
     return "\n".join(result) + "\n"

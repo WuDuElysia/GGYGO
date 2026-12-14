@@ -230,6 +230,10 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
         key = 'Blossom'
     if key == 'Turf':
         ground = soil.load_textures(import_one, save)
+    if key == 'Mist':
+        cliff = soil.load_texture_set(import_one, save, {
+            f'T_EdenGneiss_{channel}': relief.CHANNELS[channel][0] for channel in ('BC', 'N')
+        })
     if key in (*relief.SCANS, 'Silkgrass', 'Rosette', 'Blossom'):
         textures = relief.textures_for(key, import_one, save)
     if exists:
@@ -381,6 +385,20 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
             terms['Ripples'] = (ripples, '')
             code += surfaces.WATER
         elif key == 'Mist':
+            for index, (pin, channel) in enumerate((('Cliff', 'BC'), ('Fracture', 'N'))):
+                tex = cliff['T_EdenGneiss_' + channel]
+                terms[pin] = (
+                    expr(
+                        ue.MaterialExpressionTextureObjectParameter,
+                        -1230,
+                        850 + index * 300,
+                        parameter_name=tex.get_name(),
+                        texture=tex,
+                        sampler_type=relief.CHANNELS[channel][1],
+                        group='山脊与积雪',
+                    ),
+                    '',
+                )
             code += surfaces.RIDGE
         elif key == 'Cloudbank':
             terms['CloudNormal'] = (expr(ue.MaterialExpressionPixelNormalWS, -860, 1090), '')
