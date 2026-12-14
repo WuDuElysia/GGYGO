@@ -13,6 +13,7 @@ sys.path.insert(0, str(HERE))
 import eden_surfaces as surfaces
 import eden_soil as soil
 import eden_breeze as breeze
+import eden_leaf_fall as leaves
 import eden_relief as relief
 from eden_blueprints import AS, ROOT, gate_blueprint, need, step_blueprint
 from eden_crown import bowers
@@ -52,8 +53,8 @@ CHANNEL = {
     'Banks': ['Rock'],
     'Heartwood': ['Bark'],
     'BlushingCrown': ['Blossom'],
-    'CrownBower': ['Blossom'],
-    'CrownBranches': ['Blossom'],
+    'CrownBower': ['HighCanopy'],
+    'CrownBranches': ['HighCanopy'],
     'HangingStars': ['Fire'],
     'Wisteria': ['Blossom'],
     'Rosettes': ['Rosette'],
@@ -63,7 +64,7 @@ CHANNEL = {
     'Spires': ['Mist'],
 }
 CHANNEL.update({key: [tag] for key, tag in FLORA.items()})
-# 无透明度、无变形的密集网格交给 Nanite，玻璃、云、池面和风动小草仍走普通静态网格。
+# 密集的枝叶网格使用 Nanite，冠层限定 WPO 距离。玻璃、云、池面和小草仍走普通静态网格。
 NANITE = {
     'Heartwood',
     'BlushingCrown',
@@ -223,6 +224,10 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
     exists = AS.does_asset_exist(path)
     if exists and not rebuild:
         return need(AS.load_asset(path), path)
+    # 高处共用叶簇沿用相同的叶色、法线与叶脉。利用折面本身形成剪影，避免逐像素裁切。
+    high_canopy = key == 'HighCanopy'
+    if high_canopy:
+        key = 'Blossom'
     if key == 'Turf':
         ground = soil.load_textures(import_one, save)
     if key in (*relief.SCANS, 'Silkgrass', 'Rosette', 'Blossom'):
@@ -433,6 +438,8 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
         link(src, shader, k, pin)
     if lit:
         apply(shader, MP.MP_BASE_COLOR)
+        if key == 'Blossom' and not high_canopy:
+            leaves.canopy(mat, textures[leaves.ATLAS], shader, expr, link, apply)
         if key not in ('Silkgrass', 'Rosette', 'Blossom'):
             roughness = {'Water': .18, 'Orchard': .32, 'Reeds': .66}.get(key, .81)
             apply(constant(roughness, 310), MP.MP_ROUGHNESS)
@@ -581,6 +588,7 @@ class Garden:
         c = a.get_component_by_class(ue.StaticMeshComponent)
         c.set_mobility(ue.ComponentMobility.MOVABLE if bp else ue.ComponentMobility.STATIC)
         c.set_static_mesh(self.meshes[key])
+        leaves.apply_distances(c, key)
         if key in ('Pillar', 'PrismStep'):
             c.set_editor_property('bounds_scale', 2.3)
         c.set_collision_profile_name('BlockAll' if key == 'Meadow' else 'NoCollision')
@@ -717,6 +725,7 @@ def build():
     world.get_world_settings().set_editor_property('default_game_mode', mode)
     garden = Garden(world, meshes)
     garden.layout(stair, gate)
+    leaves.place(garden, import_one, save)
     place_ecology(garden, ecology)
     place_meadow(garden)
     need(len(ue.GameplayStatics.get_all_actors_of_class(world, stair)) == VISIBLE, '踏板数量与要求不符')

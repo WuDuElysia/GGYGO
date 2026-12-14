@@ -21,6 +21,8 @@ def textures_for(key, import_one, save):
             sources.update(T_EdenHeartwood_Age=TC.TC_MASKS, T_EdenHeartwood_N=TC.TC_NORMALMAP)
     else:
         sources = {'T_EdenVenation': TC.TC_MASKS, 'T_EdenVenation_N': TC.TC_NORMALMAP}
+        if key == 'Blossom':
+            sources['T_EdenLamina'] = TC.TC_MASKS
     return load_texture_set(import_one, save, sources)
 
 

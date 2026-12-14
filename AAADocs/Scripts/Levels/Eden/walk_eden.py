@@ -25,7 +25,8 @@ def inspect_surfaces():
 
     for key, meshes in {
         'Bark': ['Heartwood'],
-        'Blossom': ['BlushingCrown', 'Wisteria', 'CrownBranches', 'CrownBower'],
+        'Blossom': ['BlushingCrown', 'Wisteria'],
+        'HighCanopy': ['CrownBranches', 'CrownBower'],
         'Rock': ['Banks', 'Flora/SM_Eden_RiverPebbles'],
         'Rosette': ['Rosettes'],
         'Silkgrass': ['Flora/SM_Eden_'+k for k in ('StarLily', 'MeadowRush', 'Silkgrass')],
@@ -36,6 +37,10 @@ def inspect_surfaces():
             mesh = ue.load_asset(path)
             assert mesh and material and mesh.get_material(0) == material, (path, key)
         expected = {'T_EdenVenation': TC.TC_MASKS, 'T_EdenVenation_N': TC.TC_NORMALMAP}
+        if key == 'Blossom':
+            expected['T_EdenLamina'] = TC.TC_MASKS
+        if key == 'HighCanopy':
+            assert material.get_editor_property('blend_mode') == ue.BlendMode.BLEND_OPAQUE
         if key in SCANS:
             expected = {f'T_Eden{SCANS[key]}_{suffix}': spec[0] for suffix, spec in CHANNELS.items()}
         if key == 'Bark':
@@ -66,7 +71,7 @@ def inspect_crown(world):
         if not mesh or mesh.get_name() not in ('SM_CrownBower', 'SM_CrownBranches'):
             continue
         assert component.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION
-        assert component.get_material(0).get_name() == 'M_Eden_Blossom'
+        assert component.get_material(0).get_name() == 'M_Eden_HighCanopy'
         if mesh.get_name() == 'SM_CrownBranches':
             branches += 1
         else:
@@ -84,6 +89,47 @@ def inspect_crown(world):
         assert max(abs(scale.x-sx), abs(scale.y-sy), abs(scale.z-sz)) < .001
         assert abs((actor.get_actor_rotation().yaw-degrees(a)+180)%360-180) < .001
     ue.log('EDEN_CROWN_LAYOUT count=%d' % len(crowns))
+
+
+def inspect_leaf_fall(world):
+    """冷读关卡里的实际发射器、网格和叶材质，不创建替身。"""
+    import json
+
+    from eden_leaf_fall import ATLAS, CENTER, EMITTER, LEAF_DISTANCE, LIBRARY, ROOT, SYSTEM, checked
+
+    system = ue.load_asset(SYSTEM)
+    actors = [a for a in GS.get_all_actors_of_class(world, ue.NiagaraActor)
+              if a.niagara_component.get_asset() == system]
+    assert system and len(actors) == 1, (system, actors)
+    assert (actors[0].get_actor_location() - ue.Vector(*CENTER)).length() < .1
+    data = json.loads(checked(LIBRARY.authoring_get_emitter_data(system, EMITTER)).property_values)
+    draw = json.loads(checked(LIBRARY.authoring_get_renderer_data(system, EMITTER, 0)).property_values)
+    ue.log('EDEN_LEAF_READ ' + str((data['SimTarget'], data['bLocalSpace'], draw['SubImageSize'],
+                                  draw['MaxCameraDistance'], draw['Meshes'][0]['mesh'])))
+    assert data['SimTarget'] == 'GPUComputeSim' and not data['bLocalSpace']
+    assert draw['SubImageSize'] == {'x': 2., 'y': 2.}
+    assert draw['bEnableCameraDistanceCulling'] and draw['MaxCameraDistance'] == 11000.
+    mesh = ue.load_asset(ROOT + '/Meshes/SM_EdenLeaf')
+    assert draw['Meshes'][0]['mesh']['refPath'] == mesh.get_path_name()
+    for key in ('Blossom', 'LeafFall'):
+        mat = ue.load_asset(ROOT + '/Materials/M_Eden_' + key)
+        assert mat.get_editor_property('blend_mode') == ue.BlendMode.BLEND_MASKED
+        assert mat.get_editor_property('shading_model') == ue.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE
+        assert mat.get_editor_property('two_sided')
+        assert ATLAS in {t.get_name() for t in ue.MaterialEditingLibrary.get_material_used_textures(mat)}
+    assert draw['OverrideMaterials'][0]['explicitMat']['refPath'] == mat.get_path_name() == mesh.get_material(0).get_path_name()
+    counts = dict.fromkeys(LEAF_DISTANCE, 0)
+    for actor in GS.get_all_actors_of_class(world, ue.StaticMeshActor):
+        component = actor.static_mesh_component
+        item = component.get_editor_property('static_mesh')
+        key = item.get_name().removeprefix('SM_') if item else ''
+        if key in LEAF_DISTANCE:
+            counts[key] += 1
+            assert component.get_editor_property('world_position_offset_disable_distance') == LEAF_DISTANCE[key]
+            if key != 'Wisteria':
+                assert component.get_editor_property('nanite_pixel_programmable_distance') == LEAF_DISTANCE[key]
+    assert counts == {'BlushingCrown': 1, 'Wisteria': 1}, counts
+    ue.log('EDEN_LEAF_LOD ' + str(counts))
 
 
 def inspect_ecology(world):
@@ -272,6 +318,7 @@ class Walk:
                 ue.SystemLibrary.execute_console_command(world, command)
             inspect_surfaces()
             inspect_crown(world)
+            inspect_leaf_fall(world)
             from eden_pcg import FLORA_LODS, check_flora_lods
 
             for key in FLORA_LODS:
@@ -377,4 +424,5 @@ class Walk:
             self.finish()
 
 
-eden_walk = Walk()
+if __name__ == '__main__':
+    eden_walk = Walk()

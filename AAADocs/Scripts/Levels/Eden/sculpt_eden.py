@@ -931,8 +931,7 @@ for i in range(920):
     p = foot + radial(U() * TAU, R(4, 24), R(0.52, 18))
     if i % 3 == 0:
         filigree.ell(p, (0.032, 0.032, 0.047), (0.98, 0.75, 0.41), 4, 2)
-    else:
-        willow.tri(p, radial(i, 0.22, -0.12), radial(i + pi / 2, 0.071, 0.056), (0.27, 0.76, 0.39))
+    # 空中单叶由 Niagara 负责。保留以上采样顺序，不移动已有星灯。
 # 原点保持在世界坐标，导出后五层能按同一变换装配。
 for part in [bark, flowers, willow, filigree, fruit]:
     part.v = [(126 + (x - 63) * 1.74, -2 + (y + 1) * 1.74, z * 1.74) for x, y, z in part.v]
@@ -1245,6 +1244,8 @@ preview_bowers(bower)
 if '--export' in sys.argv:
     bake_ponds(ponds, OUT)
     bake_venation(OUT)
+    import bake_eden_leaf_fall
+    bake_eden_leaf_fall.bake(OUT)
 
 from eden_flora import make_flora
 
