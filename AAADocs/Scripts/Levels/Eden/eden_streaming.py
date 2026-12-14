@@ -14,7 +14,7 @@ from eden_level_mode import GARDEN, LEVEL
 
 GS = ue.GameplayStatics
 PROPS = {
-    "Springs", "Ripples", "WildGrass", "Moonfield", "Starlilies", "Rosettes", "Banks", "Fireflies",
+    "Springs", "WildGrass", "Moonfield", "Starlilies", "Rosettes", "Banks", "Fireflies",
     "Heartwood", "Apples", "Sunshaft", "BlushingCrown", "HangingStars", "Wisteria", "CrownBranches", "CrownBower",
 }
 # 以相机所在位置分两次进入。隔开异步读包与组件登记，末级、传送落点和庭园都在内区。
@@ -204,13 +204,41 @@ def move_plants(world, stream):
     return True
 
 
+def remove_fixed_glints(world, stream):
+    """旧碎光与单层水重复。只移除原制作脚本放在庭园的无碰撞装饰，保留网格资源。"""
+    matches = []
+    for actor in GS.get_all_actors_of_class(world, ue.StaticMeshActor):
+        comp = actor.static_mesh_component
+        mesh = comp.get_editor_property("static_mesh")
+        if mesh and mesh.get_path_name() == ROOT + "/Meshes/SM_Ripples.SM_Ripples":
+            matches.append(actor)
+    if not matches:
+        return False
+    need(len(matches) == 1, "碎光已另作布置，需保留")
+    actor, = matches
+    comp = actor.static_mesh_component
+    need(actor.get_outermost().get_name() == GARDEN and actor.get_actor_label() == "碎光"
+         and comp.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION
+         and not comp.get_editor_property("override_materials")
+         and not actor.get_attached_actors(), "旧水面装饰已修改，需保留")
+    levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
+    ue.EditorLevelUtils.make_level_current(stream)
+    need(levels.get_current_level().get_outermost().get_name() == GARDEN, "非庭园子关卡")
+    need(ue.get_editor_subsystem(ue.EditorActorSubsystem).destroy_actor(actor), "无法移除原碎光")
+    inspect(world, stream)
+    need(levels.save_current_level(), "保存庭园水面失败")
+    ue.log("EDEN_FIXED_GLINTS_REMOVED")
+    return True
+
+
 def migrate(world):
     levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
     stream = GS.get_streaming_level(world, GARDEN)
     if stream:
         inspect(world, stream)
         changed = move_floor(world, stream)
-        return move_plants(world, stream) or changed
+        changed = move_plants(world, stream) or changed
+        return remove_fixed_glints(world, stream) or changed
     need(not ue.EditorAssetLibrary.does_asset_exist(GARDEN), "子关卡已存在但未接入主关卡，拒绝覆盖")
     batch = targets(world)
     need(all(a.get_outermost().get_name() == LEVEL for a in batch), "存在其它关卡的同名景物")

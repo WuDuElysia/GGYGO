@@ -53,7 +53,6 @@ CHANNEL = {
     'Meadow': ['Turf'],
     'Moonfield': ['Moonflower', 'Rock'],
     'Springs': ['Water'],
-    'Ripples': ['PetalStars'],
     'Banks': ['Rock'],
     'Heartwood': ['Bark'],
     'BlushingCrown': ['Blossom'],
@@ -238,7 +237,7 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
         key = 'Silkgrass'
     if key == 'Water':
         cover = soil.load_texture_set(import_one, save, {
-            'T_EdenPondShade': soil.TC.TC_MASKS, 'T_EdenTreeline': soil.TC.TC_MASKS,
+            'T_EdenPondShade': soil.TC.TC_GRAYSCALE, 'T_EdenTreeline': soil.TC.TC_MASKS,
         })
     if key == 'Turf':
         ground = soil.load_textures(import_one, save)
@@ -651,7 +650,6 @@ class Garden:
             'Spires',
             'Fireflies',
             'HangingStars',
-            'Ripples',
             'WildGrass',
             'Moonfield',
             'PrismStep',
@@ -714,7 +712,6 @@ class Garden:
             ('Spires', '山谷与针叶林', 'Sky'),
             ('Meadow', '草地与浅池地形', 'Meadow'),
             ('Springs', '三处水面', 'Meadow'),
-            ('Ripples', '碎光', 'Meadow'),
             ('WildGrass', '野草', 'Meadow'),
             ('Moonfield', '月白星花与贴地折叶', 'Meadow'),
             ('Starlilies', '野花与睡莲', 'Meadow'),

@@ -237,11 +237,25 @@ float slope = dot(Wave.xy,float2(.746,-.666));
 float stroke = smoothstep(.018,.047,slope)*smoothstep(-.3,1.37,sway);
 float silver = stroke*stroke*(.14+.86*skySide)*smoothstep(.0,.45,layer);
 float3 gleam = float3(.48,.87,1.)*silver;
+// 近处植物压住水面，距离来自实机落位图。风与来波把边缘亮弧打散，离开岸边渐隐。
+float3 rim = 0.;
+[branch] if (Footprints.r > .035 && rangeM < 13. && RimGain > .0)
+{
+    float gap = (.75-Footprints.r)*.72;
+    float phase = 1.6*sway+.7*curl.y+dot(xy,float2(4.6,2.9))-1.3*t;
+    float drift = .008*curl.x+.005*sin(phase)+dot(Wave.xy,float2(.25,.18));
+    float edge = gap - drift;
+    float crest = 1.-smoothstep(.001,.016,abs(edge-.029));
+    float echo = 1.-smoothstep(.001,.025,abs(edge-.105-.018*cos(phase)));
+    float lit = smoothstep(.14,1.06,cos(phase)+.4*curl.x-.34*curl.y);
+    float fade = (1.-smoothstep(4.5,13.,rangeM))*smoothstep(.3,5.5,contact);
+    rim = float3(.095,.225,.24)*RimGain*fade*(.04+.96*lit)*(.68*crest+.21*echo*lit);
+}
 float3 bank = float3(.29,.59,.57)*foam;
 float3 crestLight = float3(.34,.82,.96)*Ripple.z*smoothstep(0.,.095,layer);
 // 掠射角以环境光为主，降低这部分额外水色，保留俯看时的池底透射和焦散。
 float3 transmitted = tint*layer*(1.-.79*fresnel) + reflection*(.08+.83*fresnel)*MirrorGain;
-return crestLight + bank + (gleam+transmitted)*lerp(1.,float3(.24,.34,.42),Cover);
+return crestLight + bank + rim + (gleam+transmitted)*lerp(1.,float3(.24,.34,.42),Cover);
 """
 
 
@@ -299,13 +313,14 @@ def connect_water(mat, volume, sky, stars, shore, pad_shade, trees, expr, link, 
     # 同一份线性遮光值驱动倒影和水下透光。先于最短的浮叶剔除距离消隐。
     coords = custom("南北池分区", UV, dict(Pos=common["Pos"]), -2240, -2390, CM.CMOT_FLOAT2)
     mask = expr(ue.MaterialExpressionTextureSample, -1800, -2400, texture=pad_shade,
-                sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_MASKS)
+                sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
     link(coords, mask, "UVs")
-    cover = custom("浮叶下方的柔和遮光",
-                   "return Shade.g*(1.-smoothstep(1350.,3050.,length(Eye-Pos)));",
+    cover = custom("浮叶与香蒲下方的柔和遮光",
+                   "return smoothstep(.5,.8611,Shade.r)*(1.-smoothstep(1350.,3050.,length(Eye-Pos)));",
                    dict(Shade=mask, Eye=common["Eye"], Pos=common["Pos"]), -1400, -2340, CM.CMOT_FLOAT1)
     glow = custom("夜空倒影与接触水线", SURFACE, dict(
         **common, Wave=wave, Ripple=ripple, Thickness=depth, Shallows=profile, Cover=cover,
+        Footprints=mask, RimGain=scalar("PlantRimGain", "03 浅滩", 1., 2., 2170),
         MirrorGain=scalar("MirrorGain", "01 风与反射", 1., 3., 1370),
         EdgeGain=scalar("EdgeGain", "03 浅滩", 1.06, 2., 1570),
         TreeGain=scalar("TreelineGain", "01 风与反射", .92, 1., 1990),
@@ -364,10 +379,11 @@ def inspect_water(mat):
     assert textures == {"T_EdenSky", "T_EdenStars", "T_EdenShore", "T_EdenPondShade", "T_EdenTreeline"}, textures
     (cover,) = [x for x in ED.get_inputs_for_material_expression(mat, glow)
                 if isinstance(x, ue.MaterialExpressionCustom) and x in ED.get_inputs_for_material_expression(mat, bed)
-                and "Shade.g" in x.get_editor_property("code")]
+                and "Shade.r" in x.get_editor_property("code")]
     (mask,) = [x for x in ED.get_inputs_for_material_expression(mat, cover)
                if isinstance(x, ue.MaterialExpressionTextureSample)]
     assert mask.get_editor_property("texture").get_name() == "T_EdenPondShade"
+    assert mask in ED.get_inputs_for_material_expression(mat, glow)
     (coords,) = [x for x in ED.get_inputs_for_material_expression(mat, mask) if x]
     assert coords.get_editor_property("code").replace("\r\n", "\n").strip() == UV.strip()
     ue.log("EDEN_WATER " + mat.get_path_name() + " SingleLayerWater " + str(sorted(textures)))

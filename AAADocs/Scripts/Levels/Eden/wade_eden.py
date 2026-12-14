@@ -63,15 +63,27 @@ class Wade(Measure):
         command(world, f"CsvProfile startfile={OUT.name}_Enter_Ford.csv")
         command(world, f"CsvProfile frames={FRAMES}")
         self.hold(ctx, "W")
+        released = None
         for i in range(FRAMES + 36):
             pc.set_control_rotation(ue.Rotator(yaw=90))
-            if body.get_actor_location().y >= 5580:
+            if released is None and body.get_actor_location().y >= 5580:
                 self.hold(ctx, None)
+                released = GS.get_time_seconds(world)
             if i % 15 == 0:
                 ue.log(f"EDEN_FORD_SAMPLE i={i} p={body.get_actor_location()} v={body.get_velocity()}")
             yield
+        # 固定帧数只用于性能取样。前进与折返沿用同一收步上限，从实际松键开始计时。
+        assert released is not None and not self.held, "入水未穿过松键位置"
+        ue.log(f"EDEN_FORD_CAPTURE_END elapsed={GS.get_time_seconds(world)-released:.3f} "
+               f"speed={body.get_velocity().length():.3f}")
+        while GS.get_time_seconds(world) - released < 4.:
+            if GS.get_time_seconds(world) - released > 1. and body.get_velocity().length() < 1:
+                break
+            pc.set_control_rotation(ue.Rotator(yaw=90))
+            yield
         p = body.get_actor_location()
-        assert p.y > 5600 and p.z - self.half < self.height - 10 and body.get_velocity().length() < 1, p
+        assert p.y > 5600 and p.z - self.half < self.height - 10 and body.get_velocity().length() < 1, (p, body.get_velocity())
+        ue.log(f"EDEN_FORD_REST elapsed={GS.get_time_seconds(world)-released:.3f} speed={body.get_velocity().length():.3f}")
         settled = self.history(world)
         assert all(value[2] > 0 for value in settled), settled
         for _ in range(72):

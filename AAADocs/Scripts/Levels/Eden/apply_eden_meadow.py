@@ -79,11 +79,12 @@ def apply():
         return
     if OUT.name.startswith("Field_"):
         return apply_field()
-    # 此入口不导入或替换图片。检查所有采样输入后才开始制作。
+    # 默认沿用已有纹理。仅在显式要求时重导水生植物的距离场。
     sky = stars = None
     if OUT.name.startswith("Water_"):
         targets = ("Water",)
-        paths = ["Textures/T_EdenSky", "Textures/T_EdenStars", "Textures/T_EdenShore"]
+        paths = ["Textures/T_EdenSky", "Textures/T_EdenStars", "Textures/T_EdenShore",
+                 "Textures/T_EdenPondShade", "Textures/T_EdenTreeline"]
         result = "EDEN_WATER_OK"
     elif OUT.name.startswith("Landmarks_"):
         targets = ("Bark", "Mist")
@@ -115,6 +116,16 @@ def apply():
         from eden_breeze import FIELD
         from eden_pond_contact import wire_contacts
 
+        if "-EdenRefreshPondMask" in ue.SystemLibrary.get_command_line().split():
+            from build_eden import import_one
+
+            tex = import_one("T_EdenPondShade", False, update_texture=True, defer_save=True)
+            tex.set_editor_properties(dict(compression_settings=ue.TextureCompressionSettings.TC_GRAYSCALE, srgb=False))
+            ue.SystemLibrary.execute_console_command(editor.get_editor_world(), "Editor.AsyncAssetCompilationFinishAll")
+            size = tex.blueprint_get_built_texture_size()
+            need(size.x == 2048 and size.y == 2048, "水生植物距离场尺寸不符")
+            save(tex)
+            ue.log(f"EDEN_POND_MASK {tex.get_path_name()} {size}")
         breeze = need(AS.load_asset(FIELD), FIELD)
         changed = wire_contacts(breeze)
         if changed:

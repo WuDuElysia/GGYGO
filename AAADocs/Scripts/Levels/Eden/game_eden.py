@@ -68,6 +68,49 @@ def follow_collection(world, pc, cameras, stream, command):
         yield
 
 
+def inspect_pond(world, pc, stream, command):
+    """用同一时刻的水面分辨旧碎光三角片。只切换测试游戏世界中的显示状态。"""
+    from eden_capture import POND_SHOTS
+
+    view = GS.get_player_camera_manager(world, 0)
+    # 南池最西侧香蒲、两片水面交界和东池睡莲。镜位不混入六镜性能样本。
+    shots = {key: POND_SHOTS[key] for key in ("Shallows", "Lily", "Petals", "Mirror", "Lagoon")}
+    shots.update(West=((-1510, -7440, 133), (-36, -174), 67),
+                 Confluence=((8800, -6470, 135), (-41, -39), 70),
+                 East=((11340, -7260, 110), (-33, -132), 69))
+    for name, shot in shots.items():
+        pc.set_view_target_with_blend(spawn_view(world, shot), 0.)
+        start = GS.get_time_seconds(world)
+        while GS.get_time_seconds(world) - start < 2.5:
+            yield
+        assert stream.is_level_visible(), name
+        assert (view.get_camera_location() - ue.Vector(*shot[0])).length() < 1, name
+        old = []
+        for actor in GS.get_all_actors_of_class(world, ue.StaticMeshActor):
+            mesh = actor.static_mesh_component.get_editor_property("static_mesh")
+            if mesh and mesh.get_path_name() == "/Game/Map/Eden/Meshes/SM_Ripples.SM_Ripples":
+                old.append(actor)
+        assert len(old) <= 1, name
+        assert GS.set_game_paused(world, True), "无法冻结本次取景"
+        for _ in range(8):
+            yield
+        frozen = GS.get_time_seconds(world)
+        for suffix in (("Legacy", "Surface", "Restore") if old else ("Surface",)):
+            if old:
+                old[0].set_actor_hidden_in_game(suffix == "Surface")
+            for _ in range(20):
+                yield
+            assert abs(GS.get_time_seconds(world)-frozen) < .001, name
+            file = OUT / f"{name}_{suffix}.png"
+            command(f'Shot -nosuffix filename="{file.as_posix()}"')
+            for _ in range(15):
+                yield
+            assert file.is_file(), str(file)
+            ue.log(f"EDEN_POND_SAMPLE {name} {suffix} t={frozen:.5f}")
+        GS.set_game_paused(world, False)
+    ue.log("EDEN_POND_CHECK_OK")
+
+
 def survey():
     if "-game" not in ue.SystemLibrary.get_command_line().lower().split():
         raise RuntimeError("本入口只用于独立游戏进程")
@@ -101,6 +144,9 @@ def survey():
     pawn = pc.get_controlled_pawn()
     assert pawn.get_class().get_name() == "BP_PC_Pyrios_C", pawn
     assert abs(pawn.get_actor_location().x - FIRST_X) < 200, pawn.get_actor_location()
+    if OUT.name.startswith("WaterCheck_"):
+        yield from inspect_pond(world, pc, GS.get_streaming_level(world, GARDEN), command)
+        return
     if OUT.name.startswith("Residency_"):
         from eden_residency import visit
 

@@ -92,6 +92,7 @@ def measure_layers(registry, options):
     ue.log(f"EDEN_LAYER_LINK hard={GARDEN in base} soft={linked}")
     assert GARDEN not in base and LEVEL not in garden and linked, "检查两张地图的硬、软引用"
     assert ROOT + "Meshes/SM_Meadow" in base & garden, "碰撞与显示必须共用同一份地形"
+    assert ROOT + "Meshes/SM_Ripples" not in base | garden, "旧静态碎光仍在场景硬引用中"
     surfaces = {ROOT + "Textures/" + name for name in TEXTURES}
     surfaces.add(ROOT + "Materials/M_Eden_Turf")
     assert surfaces <= garden - base, f"地表未随庭园独立加载 {sorted(surfaces - (garden - base))}"

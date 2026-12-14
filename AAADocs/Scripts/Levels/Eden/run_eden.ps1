@@ -1,8 +1,9 @@
 # @file run_eden.ps1
 # @brief 星庭离线样件、UE 5.9 副本制作或独立单人试走，永不接管已打开的编辑器。
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Wade','Environment','CrownCost','Pond','Detail','Forest','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','GardenBake','Firs','FirShade','WaterPlants','LilyShade','Reeds','ReedView','LilyView','FirView')][string]$Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Wade','Environment','CrownCost','Pond','Detail','Forest','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','WaterCheck','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','GardenBake','Firs','FirShade','WaterPlants','LilyShade','Reeds','ReedView','LilyView','FirView')][string]$Mode,
     [switch]$PondMotion,
+    [switch]$RefreshPondMask,
     [switch]$CanopyMotion,
     [switch]$WadeMotion,
     [switch]$SwapChain,
@@ -41,7 +42,7 @@ $duel=$Mode -in @('Duel','DuelStill')
 $measure=$duel -or $Mode -in @('Measure','Wade','Environment','CrownCost','Pond','Detail','Forest','Diagnose','Shadows','Timing','Pacing','Queue','Route')
 $map=Join-Path $root 'Content/Map/Eden/L_Eden.umap'
 if ($Mode -eq 'Build' -and (Test-Path -LiteralPath $map)) { throw '星庭地图已经存在，拒绝覆盖' }
-if (($measure -or $Mode -in @('Walk','Game','Residency','Lighting','CrownShadows','Load','Entry','Inherit','GardenLayer','GardenBake')) -and !(Test-Path -LiteralPath $map)) { throw '星庭尚未制作' }
+if (($measure -or $Mode -in @('Walk','Game','Residency','WaterCheck','Lighting','CrownShadows','Load','Entry','Inherit','GardenLayer','GardenBake')) -and !(Test-Path -LiteralPath $map)) { throw '星庭尚未制作' }
 if (Test-Path -LiteralPath (Join-Path $Engine '.egstore/.lock')) { throw 'Epic 安装器正在占用引擎' }
 $busy=Get-CimInstance -ClassName Win32_Process -Filter "Name LIKE 'UnrealEditor%' OR Name LIKE 'GGYGO%' OR Name LIKE 'UnrealBuildTool%' OR Name LIKE 'UnrealHeaderTool%' OR Name LIKE 'LiveCodingConsole%' OR Name LIKE 'ShaderCompileWorker%' OR Name='dotnet.exe'" |
     Where-Object { $_.Name -ne 'dotnet.exe' -or $_.CommandLine -match 'UnrealBuildTool|UnrealHeaderTool' }
@@ -70,6 +71,10 @@ if ($CollectionStudy) {
 if ($WadeMotion) { $opts+='-EdenWadeMotion' }
 if ($CanopyMotion) { $opts+='-EdenCanopyMotion' }
 if ($PondMotion) { $opts+='-EdenPondMotion' }
+if ($RefreshPondMask) {
+    if ($Mode -ne 'Water') { throw '只有水面制作可重导浮叶和香蒲的距离场' }
+    $opts+='-EdenRefreshPondMask'
+}
 if ($FarOnly) { $opts+='-EdenFarOnly' }
 if ($SyncHeader -ge 0) { $opts+=("-ini:Editor:[ConsoleVariables]:cook.SkipAsyncLoaderForCookedData="+$SyncHeader) }
 if ($Mode -eq 'Build') {
@@ -77,12 +82,12 @@ if ($Mode -eq 'Build') {
     $opts+=@('-ini:Engine:[ConsoleVariables]:Interchange.FeatureFlags.Import.FBX=0',
         ('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/build_eden.py"'))
     $success='EDEN_MAP_OK'
-} elseif ($Mode -in @('Game','Residency')) {
+} elseif ($Mode -in @('Game','Residency','WaterCheck')) {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('/Game/Map/Eden/L_Eden','-game','-ResX=1920','-ResY=1080','-windowed','-ForceRes',
         '-csvGpuStats','-NoVSync','-NoScreenMessages',
         ('-ExecutePythonScript="'+$PSScriptRoot.Replace('\','/')+'/game_eden.py"'))
-    $success=if ($Mode -eq 'Residency'){'EDEN_RESIDENCY_OK'}else{'EDEN_GAME_VIEWS_OK'}
+    $success=if ($Mode -eq 'Residency'){'EDEN_RESIDENCY_OK'}elseif($Mode -eq 'WaterCheck'){'EDEN_POND_CHECK_OK'}else{'EDEN_GAME_VIEWS_OK'}
 } elseif ($Mode -in @('Load','Entry')) {
     if ($Mode -eq 'Entry') {
         $env:GGYGO_EDEN_PRECACHE_KB=$PrecacheKB
@@ -179,7 +184,7 @@ if ($measure -or $Mode -in @('Game','Residency')) {
 }
 $own.WaitForExit()
 if ($own.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch $success -Quiet)) { throw "未通过，查看 $log" }
-if ($Mode -eq 'Residency' -and (Select-String -LiteralPath $log -SimpleMatch ': Error:' -Quiet)) {
+if ($Mode -in @('Residency','WaterCheck') -and (Select-String -LiteralPath $log -SimpleMatch ': Error:' -Quiet)) {
     throw "驻留已测完，运行或退出仍有错误，查看 $log"
 }
 if ($Mode -in @('FieldView','ReedView','LilyView','FirView') -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_FIELD_VIEW_OK' -Quiet)) {
