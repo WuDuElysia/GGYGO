@@ -10,6 +10,7 @@ from eden_planting import INNER_LAYERS, LAYERS
 GRAPH = ROOT + '/PCG/PCG_Eden_Garden'
 INNER_MESHES = {name for layer in INNER_LAYERS for name in LAYERS[layer][-1]}
 WIND_MESHES = INNER_MESHES | {'MeadowRush'}
+WIND_STOP_CM = 2500
 MATERIALS = {'Stone': 'Rock', 'Fir': 'Conifer', 'Grass': 'Silkgrass', 'Sward': 'Silkgrass', 'Lilies': 'Silkgrass'}
 FLORA = {
     name: MATERIALS.get(key, 'Reeds')
@@ -49,7 +50,8 @@ def mesh_option(mesh, weight, distance):
     if mesh.get_name().removeprefix('SM_Eden_') in WIND_MESHES:
         # 风动小叶以根部渐暗表现遮蔽。地面承担间接光和光追，避免密集弧叶参与光线求交。
         descriptor.set_editor_properties(dict(
-            cast_shadow=False, visible_in_ray_tracing=False, affect_distance_field_lighting=False))
+            cast_shadow=False, visible_in_ray_tracing=False, affect_distance_field_lighting=False,
+            world_position_offset_disable_distance=WIND_STOP_CM))
     descriptor.set_editor_property('instance_end_cull_distance', distance)
     descriptor.set_editor_property('instance_start_cull_distance', int(distance * 0.78))
     descriptor.get_editor_property('body_instance').set_editor_property('collision_profile_name', 'NoCollision')

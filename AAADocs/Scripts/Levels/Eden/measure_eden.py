@@ -10,8 +10,8 @@ from pathlib import Path
 import unreal as ue
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from eden_capture import FRAMES, MODES, SHOTS
-from eden_pcg import WIND_MESHES
+from eden_capture import DIAGNOSTICS, FRAMES, MODES, SHOTS, SHADOW_MODES, SHADOW_SHOTS
+from eden_pcg import WIND_MESHES, WIND_STOP_CM
 from walk_eden import GS, OUT, Walk
 
 
@@ -23,6 +23,35 @@ def setting(world, name, value):
     command(world, f"{name} {value}")
     actual = ue.SystemLibrary.get_console_variable_int_value(name)
     assert actual == value, (name, actual, value)
+
+
+def diagnose(world, body, grass, mode):
+    """分开测角色深度捕获和盖地草，按实际组件确认，没有接管蓝图或保存角色。"""
+    (render,) = body.get_components_by_class(ue.GGYGOCharacterRenderComponent)
+    info = render.get_editor_property("shadow_settings")
+    if mode == "Entry":
+        ue.log("EDEN_SHADOW " + info.export_text())
+        for actor in GS.get_all_actors_of_class(world, ue.StaticMeshActor):
+            c = actor.static_mesh_component
+            mesh = c.get_editor_property("static_mesh")
+            if mesh and mesh.get_name() == "SM_Meadow":
+                ue.log(f"EDEN_FLOOR {c.get_material(0).get_path_name()} {actor.get_actor_scale3d()}")
+    if mode in ("Trace", "Restored"):
+        switch = ue.GGYGOCharacterShadowMode
+        info.set_editor_property("mode", switch.CHARACTER_TRACE if mode == "Trace" else switch.DEPTH_CAPTURES)
+        render.set_editor_property("shadow_settings", info)
+    if mode == "NoGrass":
+        for component in grass:
+            component.set_visibility(False)
+    if mode == "NoAO":
+        setting(world, "r.AmbientOcclusionLevels", 0)
+        setting(world, "r.DistanceFieldAO", 0)
+    if mode == "Unlit":
+        command(world, "ShowFlag.Lighting 0")
+    if mode == "Exit":
+        command(world, "ShowFlag.Lighting 2")
+        for component in grass:
+            component.set_visibility(True)
 
 
 class Measure(Walk):
@@ -45,7 +74,9 @@ class Measure(Walk):
         ):
             setting(world, name, value)
         actors = ue.get_editor_subsystem(ue.EditorActorSubsystem)
-        for label, (position, angles, fov) in SHOTS.items():
+        self.shadow_test = OUT.name.startswith("Shadows_")
+        self.views = SHADOW_SHOTS if self.shadow_test else SHOTS
+        for label, (position, angles, fov) in self.views.items():
             actor = actors.spawn_actor_from_class(
                 ue.CameraActor, ue.Vector(*position), ue.Rotator(pitch=angles[0], yaw=angles[1], roll=0)
             )
@@ -84,7 +115,10 @@ class Measure(Walk):
                 mesh = component.get_editor_property("static_mesh")
                 if mesh and mesh.get_name().removeprefix("SM_Eden_") in WIND_MESHES:
                     grass.append(component)
-        assert grass
+        assert {
+            component.get_editor_property("static_mesh").get_name().removeprefix("SM_Eden_")
+            for component in grass
+        } == WIND_MESHES
         for component in grass:
             ue.log(
                 "EDEN_WIND "
@@ -96,17 +130,41 @@ class Measure(Walk):
                     )
                 )
             )
-        for mode, names in MODES.items():
-            if mode == "NoLumen":
-                setting(world, "r.DynamicGlobalIlluminationMethod", 0)
-                setting(world, "r.ReflectionMethod", 2)
-            if mode == "Distance":
+        diagnostics = OUT.name.startswith("Diagnose_")
+        if diagnostics:
+            ao = {
+                k: ue.SystemLibrary.get_console_variable_int_value(k)
+                for k in ("r.AmbientOcclusionLevels", "r.DistanceFieldAO")
+            }
+        modes = DIAGNOSTICS if diagnostics else MODES
+        if self.shadow_test:
+            modes = SHADOW_MODES
+            assert (
+                ue.SystemLibrary.get_console_variable_int_value("r.SceneCapture.AllowRenderInMainRenderer") == 1
+            )
+            originals = list(body.get_components_by_class(ue.SceneCaptureComponent2D))
+            assert len(originals) == 5
+            for capture in originals:
+                assert not capture.get_editor_property("render_in_main_renderer")
+                ue.log(f"EDEN_CAPTURE {capture.get_name()} {capture.get_editor_property('capture_source')}")
+        for mode, names in modes.items():
+            if self.shadow_test and mode != "Separate":
+                for capture in originals:
+                    capture.set_editor_property("render_in_main_renderer", mode == "Shared")
+            if diagnostics:
+                diagnose(world, body, grass, mode)
+                if mode == "Exit":
+                    for key, value in ao.items():
+                        setting(world, key, value)
+            # Level 和 Revisit 完全沿用正式设置，后两个只在本进程中对照草花顶点摆动。
+            if mode == "FullWind":
                 for component in grass:
-                    component.set_world_position_offset_disable_distance(2500)
-                    assert component.get_editor_property("world_position_offset_disable_distance") == 2500
+                    component.set_world_position_offset_disable_distance(0)
+                    assert component.get_editor_property("world_position_offset_disable_distance") == 0
             if mode == "Still":
                 for component in grass:
                     component.set_evaluate_world_position_offset(False)
+                    assert not component.get_editor_property("evaluate_world_position_offset")
             for name in (
                 "r.DynamicGlobalIlluminationMethod",
                 "r.ReflectionMethod",
@@ -118,15 +176,24 @@ class Measure(Walk):
             ):
                 command(world, name)
             for name in names:
-                position = SHOTS[name][0]
+                position, _, fov = self.views[name]
                 tag = mode + "_" + name
                 (actor,) = GS.get_all_actors_of_class_with_tag(world, ue.CameraActor, "EdenView_" + name)
                 pc.set_view_target_with_blend(actor, 0.0)
                 start = GS.get_time_seconds(world)
                 while GS.get_time_seconds(world) - start < 2.0:
                     yield
+                captures = body.get_components_by_class(ue.SceneCaptureComponent2D)
+                ue.log(f"EDEN_DEPTH {tag} count={len(captures)}")
+                if diagnostics:
+                    assert len(captures) == (0 if mode == "Trace" else 5), tag
+                if self.shadow_test:
+                    assert list(captures) == originals, tag
+                    for capture in captures:
+                        assert capture.get_editor_property("render_in_main_renderer") == (mode == "Shared"), tag
                 view = GS.get_player_camera_manager(world, 0)
                 assert (view.get_camera_location() - ue.Vector(*position)).length() < 1, tag
+                assert abs(view.get_fov_angle() - fov) < 0.01, tag
                 ue.log(
                     f"EDEN_SHOT {tag} {view.get_camera_location()} {view.get_camera_rotation()} fov={view.get_fov_angle()}"
                 )
@@ -138,8 +205,8 @@ class Measure(Walk):
                 if name == "Meadow":
                     command(world, "InvestigateTexture T_EdenSod_BC")
                     command(world, "InvestigateTexture T_EdenVenation")
-                if name == "Arena":
-                    command(world, "rhi.DumpMemory")
+                if name == "Bough":
+                    command(world, "InvestigateTexture T_EdenVenation")
                 for _ in range(30):
                     yield
                 # 读回和内存查询在测量区间外。每个镜头单独写 UE 内置 CSV，避免将 Slate Tick 算作 GPU 耗时。
@@ -148,6 +215,9 @@ class Measure(Walk):
                 for _ in range(FRAMES + 35):
                     yield
                 assert (view.get_camera_location() - ue.Vector(*position)).length() < 1, tag
+        for component in grass:
+            component.set_evaluate_world_position_offset(True)
+            component.set_world_position_offset_disable_distance(WIND_STOP_CM)
         ue.log("EDEN_MEASURE_OK")
         pc.set_view_target_with_blend(body, 0.0)
         self.mark(ctx, "ToShore")

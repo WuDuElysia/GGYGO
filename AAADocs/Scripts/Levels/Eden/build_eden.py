@@ -87,7 +87,7 @@ GAIN = {
     'Trail': 2.1,
     'Mist': 1.0,
     'Moonflower': 0.64,
-    'Silkgrass': 0.33,
+    'Silkgrass': 0.256,
     'Water': 0.62,
     'Orchard': 0.54,
     'Radiance': 4.9,

@@ -19,6 +19,41 @@ POOLS = [
 ]
 
 
+KEY_LIGHT_TAG = 'GGYGO.KeyLight'
+
+
+def lighting_methods():
+    """限制在本关无边界后处理体积内。保留现有环境贴图与屏幕空间水面反射。"""
+    return {
+        'dynamic_global_illumination_method': ue.DynamicGlobalIlluminationMethod.NONE,
+        'reflection_method': ue.ReflectionMethod.SCREEN_SPACE,
+    }
+
+
+def configure_lighting(moon, pp):
+    """正式建图和已有场景调整走同一条路径，保留灯具的其他标签和曝光。"""
+    world = moon.get_world()
+    lights = ue.GameplayStatics.get_all_actors_with_tag(world, KEY_LIGHT_TAG)
+    need(all(actor == moon for actor in lights), '其他对象已使用 ' + KEY_LIGHT_TAG)
+    need(pp.get_editor_property('unbound'), '星庭夜景体积没有覆盖全场')
+    settings = pp.get_editor_property('settings')
+    changed = False
+    for field, value in lighting_methods().items():
+        if settings.get_editor_property('override_' + field) and settings.get_editor_property(field) == value:
+            continue
+        settings.set_editor_property('override_' + field, True)
+        settings.set_editor_property(field, value)
+        changed = True
+    if changed:
+        pp.modify()
+        pp.set_editor_property('settings', settings)
+    if not lights:
+        moon.modify()
+        moon.set_editor_property('tags', [*moon.get_editor_property('tags'), ue.Name(KEY_LIGHT_TAG)])
+        changed = True
+    return changed
+
+
 def illuminate(garden, current=None):
     """新建和修订共用灯位。已有灯具只在明确提供的本关对象表里按标签匹配。"""
 
@@ -103,6 +138,7 @@ def illuminate(garden, current=None):
         settings.set_editor_property('override_' + field, True)
         settings.set_editor_property(field, value)
     pp.set_editor_property('settings', settings)
+    configure_lighting(moon, pp)
 
 
 def light_meadow(garden):

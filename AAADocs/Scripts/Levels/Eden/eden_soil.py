@@ -76,7 +76,7 @@ float glade = (1.-road)*(1.-smoothstep(.06,.92,wet));
 float rubble = smoothstep(.29,.72, Zones.r + .38*(h.y-h.x) + .08*wash) * (1.-.87*glade);
 float debris = smoothstep(.32,.74, Zones.g + .39*(h.z-h.x) - .34*rubble);
 float turf = smoothstep(.28,.71, Zones.b + CoverBias + .42*(h.w-h.x) - .13*rubble);
-turf = lerp(turf, .93 + .035*wash, glade*.94);
+turf = lerp(turf, .93 + .035*wash, glade*.56);
 float4 w = float4((1.-rubble)*(1.-debris),rubble*(1.-debris),debris,0.) * (1.-turf);
 w.w = turf;
 
@@ -107,6 +107,8 @@ Cavity = lerp(1.,ao,.91);
 float rough = dot(float4(LoamARH.g,ShingleARH.g,PetalsARH.g,SodARH.g),w);
 SurfaceRoughness = clamp(rough*(1.-.34*damp)+.08*(1.-fade),lerp(.68,.28,wet),.98);
 SpecularLevel = lerp(.075,.37,wet);
+// 关闭动态间接光后只给干地增加低强度的漫反射补色。保留原扫描的暗缝，池岸和小径不抬亮。
+GrassBounce = colour * float3(.82,1.,.92) * (GladeFill * glade * Cavity * (.6+.4*turf));
 return colour;
 """
 
@@ -164,18 +166,19 @@ return mul(float2x2({c},{-s},{s},{c}),p)/max(.1,Meters);"""
 
     for i, (name, value, lo, hi) in enumerate((
         ('CoverBias', 0., -.45, .45), ('Moisture', 1., 0., 1.5),
-        ('Tone', 1.16, .3, 2.), ('Relief', .93, 0., 2.),
+        ('Tone', 1.16, .3, 2.), ('Relief', .93, 0., 2.), ('GladeFill', .172, 0., .4),
     )):
         fields[name] = (parameter(name, '00 地表分区', value, lo, hi, -785, 1280 + i * 165), '')
     blend = custom('按高度混合泥土、碎石、落瓣和低草', -410, -100, BLEND.replace('$NORMALS', ' +\n    '.join(normals)),
                    fields, CM.CMOT_FLOAT3, [('SurfaceNormal', CM.CMOT_FLOAT3),
                    ('SurfaceRoughness', CM.CMOT_FLOAT1), ('Cavity', CM.CMOT_FLOAT1),
-                   ('SpecularLevel', CM.CMOT_FLOAT1)])
+                   ('SpecularLevel', CM.CMOT_FLOAT1), ('GrassBounce', CM.CMOT_FLOAT3)])
     apply(blend, MP.MP_BASE_COLOR)
     apply(blend, MP.MP_NORMAL, 'SurfaceNormal')
     apply(blend, MP.MP_ROUGHNESS, 'SurfaceRoughness')
     apply(blend, MP.MP_AMBIENT_OCCLUSION, 'Cavity')
     apply(blend, MP.MP_SPECULAR, 'SpecularLevel')
+    apply(blend, MP.MP_EMISSIVE_COLOR, 'GrassBounce')
     errors = ED.recompile_material(material)
     if errors:
         raise RuntimeError(material.get_name() + ' ' + str(errors))

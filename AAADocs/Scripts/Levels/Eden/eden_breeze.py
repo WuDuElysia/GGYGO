@@ -105,8 +105,13 @@ float wave = .5+.5*sin(dot(p,float2(.86,.63))-Seconds*2.12+.85*sin(p.y*.45+Secon
 float ribbon = .5+.5*sin(.32*p.x+.51*p.y+1.1*sin(p.x*.2+p.y*.14));
 float3 jade = lerp(float3(.034,.122,.104),float3(.191,.49,.239),saturate(pigment.g*1.21));
 float3 dew = lerp(float3(.265,.713,.494),float3(.882,.857,.39),saturate(.27*ribbon+.72*pigment.r+.24*wave));
-float3 leaf = lerp(jade,dew,tip*(.49+.25*ribbon+.26*wave));
-leaf *= .56+.44*tip+.23*ribbon;
+// 用原型每片叶子的红蓝差及连续地块共同控制新叶、老叶色相。避免按整簇随机换色。
+float maturity = saturate(.5+3.9*(pigment.r-pigment.b));
+float patchTone = .5+.5*sin(.56*p.x-.31*p.y+1.5*sin(.67*p.y+.19*p.x));
+float young = saturate(.45*maturity+.39*patchTone+.16*ribbon);
+float3 leaf = lerp(jade,dew,tip*(.43+.34*young+.23*wave));
+leaf *= lerp(float3(.70,.87,1.03),float3(1.31,1.09,.74),young);
+leaf *= .60+.37*tip+.20*ribbon;
 leaf *= 1.+.9*Etch.g-.13*Etch.r;
 leaf += float3(.115,.159,.054)*Etch.r+float3(.085,.088,.042)*Etch.b;
 float3 silk=pigment*float3(1.5,1.39,1.13);

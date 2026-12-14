@@ -1,7 +1,7 @@
 # @file run_eden.ps1
 # @brief 星庭离线样件、UE 5.9 副本制作或独立单人试走，永不接管已打开的编辑器。
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure')][string]$Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Diagnose','Shadows','Lighting','Ground')][string]$Mode,
     [string]$Engine='F:/UE5.9/UE_5.9',
     [string]$Blender='F:/SteamLibrary/steamapps/common/Blender/blender.exe'
 )
@@ -22,7 +22,7 @@ $project=Join-Path $root 'GGYGO.uproject'
 if ((Get-Content -Raw -LiteralPath $project | ConvertFrom-Json).EngineAssociation -ne '5.9') { throw '仅限 5.9 工程' }
 $map=Join-Path $root 'Content/Map/Eden/L_Eden.umap'
 if ($Mode -eq 'Build' -and (Test-Path -LiteralPath $map)) { throw '星庭地图已经存在，拒绝覆盖' }
-if ($Mode -in @('Walk','Measure') -and !(Test-Path -LiteralPath $map)) { throw '星庭尚未制作' }
+if ($Mode -in @('Walk','Measure','Diagnose','Shadows','Lighting') -and !(Test-Path -LiteralPath $map)) { throw '星庭尚未制作' }
 if (Test-Path -LiteralPath (Join-Path $Engine '.egstore/.lock')) { throw 'Epic 安装器正在占用引擎' }
 $busy=Get-CimInstance -ClassName Win32_Process -Filter "Name LIKE 'UnrealEditor%' OR Name LIKE 'GGYGO%' OR Name LIKE 'UnrealBuildTool%' OR Name LIKE 'UnrealHeaderTool%' OR Name LIKE 'LiveCodingConsole%' OR Name LIKE 'ShaderCompileWorker%' OR Name='dotnet.exe'" |
     Where-Object { $_.Name -ne 'dotnet.exe' -or $_.CommandLine -match 'UnrealBuildTool|UnrealHeaderTool' }
@@ -43,11 +43,20 @@ if ($Mode -eq 'Build') {
     $opts+=@('-ini:Engine:[ConsoleVariables]:Interchange.FeatureFlags.Import.FBX=0',
         ('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/build_eden.py"'))
     $success='EDEN_MAP_OK'
+} elseif ($Mode -eq 'Ground') {
+    $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
+    $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/apply_eden_meadow.py"'))
+    $success='EDEN_GROUND_OK'
+} elseif ($Mode -eq 'Lighting') {
+    $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
+    $opts+=@('/Game/Map/Eden/L_Eden','-ResX=1280','-ResY=720',
+        ('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/apply_eden_lighting.py"'))
+    $success='EDEN_LIGHTING_OK'
 } else {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $walkScript='walk_eden.py'
     $desktop=@('-ResX=1536','-ResY=864')
-    if ($Mode -eq 'Measure') {
+    if ($Mode -in @('Measure','Diagnose','Shadows')) {
         $walkScript='measure_eden.py'
         # 离屏虚拟桌面要能容纳 1080p 游戏区和浮窗边框。
         $desktop=@('-ResX=2560','-ResY=1440')
@@ -65,9 +74,35 @@ if ($Mode -eq 'Build') {
 }
 $own=Start-Process -FilePath $bin -ArgumentList $opts -WorkingDirectory $root -WindowStyle Hidden -PassThru
 Write-Output "UE PID $($own.Id) $log"
+if ($Mode -in @('Measure','Diagnose','Shadows')) {
+    # 只采本次编辑器 PID 的图形内存。带 UTC 时间，便于与 UE 日志按时段对齐。
+    $counters=@()
+    try {
+        $gpu=[System.Diagnostics.PerformanceCounterCategory]::new('GPU Process Memory')
+        $memoryLog=Join-Path $out 'gpu_memory.log'
+        while (!$own.WaitForExit(1000)) {
+            if (!$counters.Count) {
+                $counters=@(foreach ($item in $gpu.GetInstanceNames()) {
+                    if ($item -like "pid_$($own.Id)_*") {
+                        [System.Diagnostics.PerformanceCounter]::new($gpu.CategoryName,'Dedicated Usage',$item)
+                    }
+                })
+            }
+            if ($counters.Count) {
+                $bytes=0L
+                foreach ($counter in $counters) {$bytes+=$counter.RawValue}
+                Add-Content -LiteralPath $memoryLog -Encoding utf8 -Value "$([DateTime]::UtcNow.ToString('o')) $bytes"
+            }
+        }
+    } catch {
+        Write-Warning "GPU 进程计数器不可读，本轮显存记录可能不完整。$($_.Exception.Message)"
+    } finally {
+        foreach ($counter in $counters) { $counter.Dispose() }
+    }
+}
 $own.WaitForExit()
 if ($own.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch $success -Quiet)) { throw "未通过，查看 $log" }
-if ($Mode -eq 'Measure') {
+if ($Mode -in @('Measure','Diagnose','Shadows')) {
     & python -B (Join-Path $PSScriptRoot 'eden_capture.py') $out
     if ($LASTEXITCODE -ne 0) { throw "性能样本核对失败，查看 $log" }
 }

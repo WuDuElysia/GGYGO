@@ -238,7 +238,9 @@ def connect_leaf(key, mat, textures, expr, link, apply):
         nodes[pin] = expr(ue.MaterialExpressionTextureObjectParameter, -1270, -853+i*310,
                           parameter_name=name, texture=textures[name], sampler_type=sampler, group='叶面细节')
     grass = key == 'Silkgrass'
-    code = LEAF.replace('$BASE', 'float3(0.,0.,1.)' if grass else 'n').replace('$ROUGH', '.81' if grass else '.66')
+    # 近景随叶片的弯曲方向受光。降低双面草叶侧向分量，远景回到整片草甸的向上法线。
+    base = 'normalize(lerp(float3(0.,0.,1.),float3(n.xy,abs(n.z)),.42*falloff))' if grass else 'n'
+    code = LEAF.replace('$BASE', base).replace('$ROUGH', '.81' if grass else '.66')
     distance, strength = ('11.,44.', '.81') if key == 'Blossom' else ('2.6,11.', '1.14')
     code = code.replace('$FADE_METERS', distance).replace('$NORMAL_GAIN', strength)
     return connect_surface(nodes, '叶脉、卷边和烘焙法线', code, expr, link, apply, False)

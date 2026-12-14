@@ -18,10 +18,39 @@ GS = ue.GameplayStatics
 INPUT = ue.GGYGOPlayerInputBridgeLibrary
 
 
+def inspect_moon(world, body):
+    """确认角色蓝图已绑定本关主灯，并检查当前覆盖全场的后处理方法。"""
+    from eden_lighting import KEY_LIGHT_TAG, lighting_methods
+
+    moon, = GS.get_all_actors_with_tag(world, KEY_LIGHT_TAG)
+    assert isinstance(moon, ue.DirectionalLight), moon
+    render, = body.get_components_by_class(ue.GGYGOCharacterRenderComponent)
+    assert render.get_editor_property('key_light') == moon and render.is_active(), render
+    volume, = [v for v in GS.get_all_actors_of_class(world, ue.PostProcessVolume)
+               if v.get_editor_property('unbound') and v.get_editor_property('enabled')]
+    assert volume.get_editor_property('blend_weight') == 1, volume
+    settings = volume.get_editor_property('settings')
+    for key, value in lighting_methods().items():
+        assert settings.get_editor_property('override_' + key), key
+        assert settings.get_editor_property(key) == value, key
+    ue.log(f'EDEN_MOON {render.get_path_name()} bound={moon.get_path_name()} methods={lighting_methods()}')
+
+
 def inspect_surfaces():
     """冷载后核对实际材质槽、纹理依赖和 mip 设置，不导入或保存资产。"""
     from eden_blueprints import ROOT
     from eden_relief import CHANNELS, SCANS, TC
+    from eden_soil import LAYERS, CHANNELS as soil_channels
+
+    terrain = ue.load_asset(ROOT + '/Meshes/SM_Meadow')
+    soil = ue.load_asset(ROOT + '/Materials/M_Eden_Turf')
+    assert terrain and soil and terrain.get_material(0) == soil
+    layers = {f'T_Eden{layer}_{channel}' for layer, *_ in LAYERS for channel in soil_channels}
+    textures = ue.MaterialEditingLibrary.get_material_used_textures(soil)
+    assert {texture.get_name() for texture in textures} == layers | {'T_EdenSoilRegions'}
+    fill = ue.MaterialEditingLibrary.get_material_default_scalar_parameter_value(soil, 'GladeFill')
+    assert 0 < fill <= .4, fill
+    ue.log(f'EDEN_SURFACE Turf textures={len(textures)} GladeFill={fill:.3f}')
 
     for key, meshes in {
         'Bark': ['Heartwood'],
@@ -137,7 +166,7 @@ def inspect_ecology(world):
     from collections import Counter
 
     from build_eden import NANITE
-    from eden_pcg import FLORA, INNER_MESHES, WIND_MESHES
+    from eden_pcg import FLORA, INNER_MESHES, WIND_MESHES, WIND_STOP_CM
 
     volumes = GS.get_all_actors_of_class(world, ue.PCGVolume)
     assert len(volumes) == 1, ('PCG Volume', len(volumes))
@@ -153,6 +182,7 @@ def inspect_ecology(world):
         count = component.get_instance_count()
         instances[name] += count
         if name in WIND_MESHES:
+            assert component.get_editor_property('world_position_offset_disable_distance') == WIND_STOP_CM, name
             assert component.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION, name
             for flag in ('cast_shadow', 'visible_in_ray_tracing', 'affect_distance_field_lighting'):
                 assert not component.get_editor_property(flag), (name, flag)
@@ -354,6 +384,7 @@ class Walk:
             if t < 20:
                 return
             assert abs(p.x - FIRST_X) < 200 and abs(p.z - FIRST_Z - 90) < 90, p
+            inspect_moon(world, ctx[3])
             self.mark(ctx, 'Ascent')
         pitch = 2 if p.x < -9000 else (17 if p.x > 4300 else 9)
         yaw = 0
