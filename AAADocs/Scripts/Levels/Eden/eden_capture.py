@@ -39,7 +39,12 @@ POND_MODES = {"Level": tuple(POND_SHOTS), "Revisit": tuple(reversed(POND_SHOTS))
 GAME_SHOTS = {**POND_SHOTS, "Bough": SHOTS["Bough"]}
 GAME_MODES = {"Level": tuple(GAME_SHOTS), "Revisit": tuple(reversed(GAME_SHOTS))}
 # 从角色实际位置跨过两个断面时开始和停止。避开转身、传送及截屏，不按机器快慢裁取固定帧数。
-ROUTE_SECTIONS = {"Climb": ("X", -18300, -15500), "Entrance": ("X", 1000, 5500), "ToShore": ("Y", 700, 4200)}
+ROUTE_SECTIONS = {
+    "Ascent": ("X", -19800, -17950),
+    "Climb": ("X", -18300, -15500),
+    "Entrance": ("X", 1000, 5500),
+    "ToShore": ("Y", 700, 4200),
+}
 DUEL_SHOT = ((6450, -1175, 205), (-5, 66), 63)
 FRAMES = 180
 BASELINE = {"Base": tuple(SHOTS), "NoLumen": tuple(SHOTS), "Distance": ("Arena",), "Still": ("Arena",)}
@@ -260,6 +265,9 @@ def summarize(folder):
             result.append(format_metrics(tag, metrics))
     if folder.name.startswith("Route_"):
         for name in ROUTE_SECTIONS:
+            # 旧版未采集登阶预载区，重读旧 CSV 时不将其计为已覆盖。
+            if name == "Ascent" and "EDEN_GARDEN_STREAM " not in log:
+                continue
             tag = "Move_" + name
             if f"EDEN_SECTION {name} end " not in log:
                 raise ValueError(f"{name} 未穿过终点")

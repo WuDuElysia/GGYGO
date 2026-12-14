@@ -12,8 +12,9 @@ import unreal as ue
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eden_route import BEHIND, COUNT, FIRST_X, FIRST_Z, RISE, STRIDE, VISIBLE
 
+from eden_level_mode import GARDEN, LEVEL
+
 OUT = Path(os.environ['GGYGO_EDEN_OUTPUT'])
-LEVEL = '/Game/Map/Eden/L_Eden'
 GS = ue.GameplayStatics
 INPUT = ue.GGYGOPlayerInputBridgeLibrary
 
@@ -240,6 +241,7 @@ class Walk:
         self.held = None
         self.shots = {}
         self.steps = []
+        self.garden_state = None
         self.samples = 0
         self.parted = self.recovered = False
         self.breeze = ue.load_asset('/Game/Map/Eden/Materials/MPC_EdenBreeze')
@@ -326,6 +328,15 @@ class Walk:
         low = min(indices)
         assert sorted(indices) == list(range(low, low + VISIBLE)), indices
         current = round((location.x - FIRST_X) / STRIDE)
+        stream = GS.get_streaming_level(world, GARDEN)
+        assert stream, '星庭缺少庭园子关卡'
+        visible = stream.is_level_visible()
+        state = (stream.is_level_loaded(), visible)
+        if self.garden_state != state:
+            ue.log(f'EDEN_GARDEN_STREAM loaded={state[0]} visible={visible} step={current} t={GS.get_time_seconds(world):.3f}')
+            self.garden_state = state
+        if current >= 78:
+            assert visible, '已接近白光传送或进入庭园，景物尚未可见'
         if 0 <= current < COUNT:
             assert current in indices
             expected = max(0, min(COUNT - VISIBLE, current - BEHIND))
@@ -426,7 +437,8 @@ class Walk:
         step = self.sample(world, p)
         dt = t - self.last
         if self.stage == 'Ascent':
-            if dt > 0.7:
+            # 起点截图在个别冷启动中超过 0.7 秒，读回完成再出发，避免混进预载计时。
+            if dt > 0.7 and 'Ascent' not in self.shots:
                 self.hold(ctx, 'W')
             if step >= 39:
                 self.hold(ctx, None)

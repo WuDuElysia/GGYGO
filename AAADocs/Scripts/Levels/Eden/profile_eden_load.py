@@ -5,6 +5,7 @@
 import ctypes
 import json
 import os
+import sys
 import time
 import traceback
 from collections import deque
@@ -12,8 +13,10 @@ from pathlib import Path
 
 import unreal as ue
 
-LEVEL = "/Game/Map/Eden/L_Eden"
-ROOT = "/Game/Map/Eden/"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from eden_level_mode import GARDEN, LEVEL
+
+ROOT = LEVEL.rsplit("/", 1)[0] + "/"
 OUT = Path(os.environ["GGYGO_EDEN_OUTPUT"])
 
 
@@ -58,6 +61,47 @@ def measure_entry(editor):
     )
 
 
+def dependencies(registry, options, root):
+    """按依赖顺序返回星庭包，避免大循环或重复计量共享资产。"""
+    visited = set()
+    ordered = []
+
+    def gather(path):
+        if path in visited or not path.startswith(ROOT):
+            return
+        visited.add(path)
+        for dep in sorted(map(str, registry.get_dependencies(path, options) or [])):
+            gather(dep)
+        ordered.append(path)
+
+    gather(root)
+    assert len(ordered) > 1 and ordered[-1] == root
+    return ordered
+
+
+def measure_layers(registry, options):
+    ordered = dependencies(registry, options, LEVEL)
+    base = set(ordered)
+    garden = set(dependencies(registry, options, GARDEN))
+    soft = ue.AssetRegistryDependencyOptions()
+    soft.set_editor_property("include_hard_package_references", False)
+    soft.set_editor_property("include_soft_package_references", True)
+    linked = GARDEN in map(str, registry.get_dependencies(LEVEL, soft) or [])
+    ue.log(f"EDEN_LAYER_LINK hard={GARDEN in base} soft={linked}")
+    assert GARDEN not in base and LEVEL not in garden and linked, "检查两张地图的硬、软引用"
+    project = Path(ue.Paths.convert_relative_path_to_full(ue.Paths.project_content_dir()))
+    with (OUT / "layers.log").open("w", encoding="utf-8") as report:
+        for group, names in (("Main", base - garden), ("Shared", base & garden), ("Garden", garden - base)):
+            total = 0
+            for name in sorted(names):
+                suffix = ".umap" if name in (LEVEL, GARDEN) else ".uasset"
+                size = (project / (name[6:] + suffix)).stat().st_size
+                total += size
+                report.write(f"{group} {size} {name}\n")
+            ue.log(f"EDEN_LAYER_PACKAGES {group} count={len(names)} sizeMiB={total/2**20:.2f}")
+    return ordered
+
+
 def profile():
     editor = ue.get_editor_subsystem(ue.UnrealEditorSubsystem)
     world = editor.get_editor_world()
@@ -70,19 +114,7 @@ def profile():
     options = ue.AssetRegistryDependencyOptions()
     options.set_editor_property("include_hard_package_references", True)
     options.set_editor_property("include_soft_package_references", False)
-    visited = set()
-    ordered = []
-
-    def gather(path):
-        if path in visited or not path.startswith(ROOT):
-            return
-        visited.add(path)
-        for dep in sorted(map(str, registry.get_dependencies(path, options) or [])):
-            gather(dep)
-        ordered.append(path)
-
-    gather(LEVEL)
-    assert len(ordered) > 1 and ordered[-1] == LEVEL
+    ordered = measure_layers(registry, options)
     maps = ue.get_default_object(ue.load_class(None, "/Script/EngineSettings.GameMapsSettings"))
     ue.log(
         "EDEN_CONFIG "

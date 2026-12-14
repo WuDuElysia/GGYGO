@@ -741,7 +741,10 @@ def place_meadow(garden):
 def build():
     verify()
     need(not AS.does_asset_exist(MAP), '已有星庭地图，拒绝覆盖')
-    from eden_level_mode import inherit_project_mode
+    from eden_level_mode import GARDEN, inherit_project_mode
+    from eden_streaming import migrate
+
+    need(not AS.does_asset_exist(GARDEN), '已有庭园子关卡，拒绝覆盖')
 
     progress = progress_collection()
     stair = step_blueprint()
@@ -757,6 +760,7 @@ def build():
     place_meadow(garden)
     need(len(ue.GameplayStatics.get_all_actors_of_class(world, stair)) == VISIBLE, '踏板数量与要求不符')
     need(ue.EditorLoadingAndSavingUtils.save_map(world, MAP), '地图保存失败')
+    migrate(ue.get_editor_subsystem(ue.UnrealEditorSubsystem).get_editor_world())
     ue.log('EDEN_MAP_OK ' + MAP)
 
 

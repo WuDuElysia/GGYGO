@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eden_blueprints import AS, ROOT, need
 
 LEVEL = ROOT + "/L_Eden"
+GARDEN = ROOT + "/L_Eden_Garden"
 GAME_MODE = "/Game/BP/GamePlay/BP_GameMode.BP_GameMode_C"
 
 

@@ -13,6 +13,7 @@ import unreal as ue
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eden_capture import FRAMES, GAME_MODES, GAME_SHOTS
 from eden_route import FIRST_X
+from eden_level_mode import GARDEN
 
 OUT = Path(os.environ["GGYGO_EDEN_OUTPUT"])
 GS = ue.GameplayStatics
@@ -67,7 +68,14 @@ def survey():
     pawn = pc.get_controlled_pawn()
     assert pawn.get_class().get_name() == "BP_PC_Pyrios_C", pawn
     assert abs(pawn.get_actor_location().x - FIRST_X) < 200, pawn.get_actor_location()
+    if OUT.name.startswith("Residency_"):
+        from eden_residency import visit
+
+        yield from visit(world, pc, spawn_view, command, OUT)
+        return
     command(f'Shot -nosuffix filename="{(OUT / "Start.png").as_posix()}"')
+    stream = GS.get_streaming_level(world, GARDEN)
+    assert stream, "星庭缺少庭园子关卡"
     cameras = {name: spawn_view(world, shot) for name, shot in GAME_SHOTS.items()}
     for _ in range(40):
         yield
@@ -78,6 +86,7 @@ def survey():
             start = GS.get_time_seconds(world)
             while GS.get_time_seconds(world) - start < 2:
                 yield
+            assert stream.is_level_visible(), f"{tag} 庭园尚未显示，不能作为性能样本"
             position, _, fov = GAME_SHOTS[name]
             assert (view.get_camera_location() - ue.Vector(*position)).length() < 1, tag
             assert abs(view.get_fov_angle() - fov) < 0.01, tag

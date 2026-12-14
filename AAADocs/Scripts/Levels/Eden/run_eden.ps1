@@ -1,7 +1,7 @@
 # @file run_eden.ps1
 # @brief 星庭离线样件、UE 5.9 副本制作或独立单人试走，永不接管已打开的编辑器。
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Duel','DuelStill','Lighting','Ground','Field','FieldView','Landmarks','Water','Load','Entry','Inherit')][string]$Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','Duel','DuelStill','Lighting','Ground','Field','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer')][string]$Mode,
     [switch]$PondMotion,
     [switch]$SwapChain,
     [switch]$FarOnly,
@@ -13,7 +13,7 @@ param(
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '../../../..')).Path
 if ($FarOnly -and $Mode -ne 'FieldView') { throw '最远层标色只适用于 FieldView' }
-if ($SwapChain -and $Mode -ne 'Game') { throw '交换链对照只适用于独立 Game' }
+if ($SwapChain -and $Mode -notin @('Game','Residency')) { throw '交换链对照只适用于独立 Game' }
 if ($PondMotion -and $Mode -ne 'Pond') { throw '连续水面读回只适用于 Pond' }
 if ($PrecacheKB -ge 0 -and $Mode -ne 'Entry') { throw '预读量对照仅供 Entry 使用' }
 if ($SyncHeader -ge 0 -and $Mode -notin @('Entry','Duel')) { throw '读包头对照仅供 Entry 和 Duel 使用' }
@@ -35,7 +35,7 @@ $duel=$Mode -in @('Duel','DuelStill')
 $measure=$duel -or $Mode -in @('Measure','Pond','Detail','Diagnose','Shadows','Timing','Pacing','Queue','Route')
 $map=Join-Path $root 'Content/Map/Eden/L_Eden.umap'
 if ($Mode -eq 'Build' -and (Test-Path -LiteralPath $map)) { throw '星庭地图已经存在，拒绝覆盖' }
-if (($measure -or $Mode -in @('Walk','Game','Lighting','Load','Entry','Inherit')) -and !(Test-Path -LiteralPath $map)) { throw '星庭尚未制作' }
+if (($measure -or $Mode -in @('Walk','Game','Residency','Lighting','Load','Entry','Inherit','GardenLayer')) -and !(Test-Path -LiteralPath $map)) { throw '星庭尚未制作' }
 if (Test-Path -LiteralPath (Join-Path $Engine '.egstore/.lock')) { throw 'Epic 安装器正在占用引擎' }
 $busy=Get-CimInstance -ClassName Win32_Process -Filter "Name LIKE 'UnrealEditor%' OR Name LIKE 'GGYGO%' OR Name LIKE 'UnrealBuildTool%' OR Name LIKE 'UnrealHeaderTool%' OR Name LIKE 'LiveCodingConsole%' OR Name LIKE 'ShaderCompileWorker%' OR Name='dotnet.exe'" |
     Where-Object { $_.Name -ne 'dotnet.exe' -or $_.CommandLine -match 'UnrealBuildTool|UnrealHeaderTool' }
@@ -61,12 +61,12 @@ if ($Mode -eq 'Build') {
     $opts+=@('-ini:Engine:[ConsoleVariables]:Interchange.FeatureFlags.Import.FBX=0',
         ('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/build_eden.py"'))
     $success='EDEN_MAP_OK'
-} elseif ($Mode -eq 'Game') {
+} elseif ($Mode -in @('Game','Residency')) {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('/Game/Map/Eden/L_Eden','-game','-ResX=1920','-ResY=1080','-windowed','-ForceRes',
         '-csvGpuStats','-NoVSync','-NoScreenMessages',
         ('-ExecutePythonScript="'+$PSScriptRoot.Replace('\','/')+'/game_eden.py"'))
-    $success='EDEN_GAME_VIEWS_OK'
+    $success=if ($Mode -eq 'Residency'){'EDEN_RESIDENCY_OK'}else{'EDEN_GAME_VIEWS_OK'}
 } elseif ($Mode -in @('Load','Entry')) {
     if ($Mode -eq 'Entry') {
         $env:GGYGO_EDEN_PRECACHE_KB=$PrecacheKB
@@ -80,6 +80,10 @@ if ($Mode -eq 'Build') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/apply_eden_meadow.py"'))
     $success=if($Mode -eq 'Field'){'EDEN_FIELD_OK'}elseif($Mode -eq 'Water'){'EDEN_WATER_OK'}elseif($Mode -eq 'Landmarks'){'EDEN_LANDMARKS_OK'}else{'EDEN_GROUND_OK'}
+} elseif ($Mode -eq 'GardenLayer') {
+    $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
+    $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/eden_streaming.py"'))
+    $success='EDEN_LAYER_OK'
 } elseif ($Mode -eq 'Inherit') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('/Game/Map/Eden/L_Eden','-ResX=1280','-ResY=720',
@@ -123,7 +127,7 @@ if ($Mode -eq 'Entry') {
         Add-Content -LiteralPath $memoryLog -Encoding utf8 -Value $sample
     }
 }
-if ($measure -or $Mode -eq 'Game') {
+if ($measure -or $Mode -in @('Game','Residency')) {
     # 只采本次编辑器 PID 的图形内存。带 UTC 时间，便于与 UE 日志按时段对齐。
     $counters=@()
     try {
@@ -151,6 +155,9 @@ if ($measure -or $Mode -eq 'Game') {
 }
 $own.WaitForExit()
 if ($own.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch $success -Quiet)) { throw "未通过，查看 $log" }
+if ($Mode -eq 'Residency' -and (Select-String -LiteralPath $log -SimpleMatch ': Error:' -Quiet)) {
+    throw "驻留已测完，运行或退出仍有错误，查看 $log"
+}
 if ($Mode -eq 'FieldView' -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_FIELD_VIEW_OK' -Quiet)) {
     throw "植被材质标色未完成，查看 $log"
 }

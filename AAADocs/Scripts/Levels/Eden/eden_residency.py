@@ -1,0 +1,95 @@
+"""@file eden_residency.py
+@brief 用独立游戏的相机往返核对庭园实物、卸载与重入。只查已经在内存里的对象。"""
+
+import ctypes
+import time
+from datetime import datetime, timezone
+
+import unreal as ue
+from eden_capture import GAME_SHOTS
+from eden_route import FIRST_X
+from eden_level_mode import GARDEN
+
+GS = ue.GameplayStatics
+PROBES = ("Heartwood", "BlushingCrown", "CrownBower", "Moonfield", "WildGrass", "Rosettes", "Springs")
+
+
+def memory():
+    """Windows PROCESS_MEMORY_COUNTERS_EX。返回当前与峰值工作集、私有提交量，单位 MiB。"""
+    data = (ctypes.c_size_t * 10)()
+    if not ctypes.windll.psapi.GetProcessMemoryInfo(ctypes.c_void_p(-1), data, ctypes.sizeof(data)):
+        raise ctypes.WinError()
+    return tuple(round(data[i] / 2**20, 1) for i in (2, 1, 9))
+
+
+def record(world, tag, elapsed):
+    meshes = []
+    for key in (*PROBES, "Meadow", "PrismStep"):
+        if ue.find_object(None, f"/Game/Map/Eden/Meshes/SM_{key}.SM_{key}"):
+            meshes.append(key)
+    actors = {}
+    for actor in GS.get_all_actors_of_class(world, ue.StaticMeshActor):
+        mesh = actor.get_component_by_class(ue.StaticMeshComponent).get_editor_property("static_mesh")
+        if mesh:
+            name = mesh.get_name().removeprefix("SM_")
+            actors[name] = actors.get(name, 0) + 1
+    current, peak, private = memory()
+    ue.log(f"EDEN_RESIDENT {tag} utc={datetime.now(timezone.utc).isoformat()} elapsed={elapsed:.3f} "
+           f"workingMiB={current} peakMiB={peak} privateMiB={private} loaded={','.join(meshes)} "
+           f"actors={[(k, actors.get(k, 0)) for k in PROBES]}")
+    assert "Meadow" in meshes and "PrismStep" in meshes
+    return len(set(PROBES).intersection(meshes)), sum(actors.get(k, 0) for k in PROBES)
+
+
+def visit(world, pc, spawn_view, command, out):
+    """相机沿着阶梯进入加载区，在白光前等待检查。镜头切回阶梯模拟离开，不更改游戏出口。"""
+    pawn = pc.get_controlled_pawn()
+    assert pawn.get_class().get_name() == "BP_PC_Pyrios_C"
+    stream = GS.get_streaming_level(world, GARDEN)
+    assert stream, "缺少庭园子关卡"
+    view = GS.get_player_camera_manager(world, 0)
+    shots = dict(Start=((-20350, 0, 9240), (7, 0), 77), Approach=((-18400, 0, 9950), (7, 0), 77),
+                 Reveal=((-16500, 0, 10750), (7, 0), 77), Arena=GAME_SHOTS["Arena"], Shore=GAME_SHOTS["Shore"])
+    cameras = {name: spawn_view(world, shot) for name, shot in shots.items()}
+    ue.log("EDEN_RESIDENCY_BEGIN")
+    for tag, name in (("Start", "Start"), ("Climb", "Approach"), ("Reveal", "Reveal"), ("Garden", "Arena"),
+                      ("Pond", "Shore"), ("Reverse", "Approach"), ("Leave", "Start"),
+                      ("Return", "Approach"), ("Redisplay", "Reveal"), ("Revisit", "Arena")):
+        inside = name != "Start"
+        visible = name not in ("Start", "Approach")
+        pc.set_view_target_with_blend(cameras[name], 0.)
+        start = last = time.perf_counter()
+        ready = None
+        frames = []
+        while True:
+            yield
+            now = time.perf_counter()
+            frames.append((now-last)*1000)
+            last = now
+            correct = stream.is_level_loaded() == inside and stream.is_level_visible() == visible
+            if ready is None and correct:
+                ready = now - start
+            if now-start > 20:
+                raise RuntimeError("庭园加载或退出超时 " + tag)
+            if correct and ready is not None and now-start >= max(3., ready+.7):
+                break
+        pos = view.get_camera_location()
+        assert (pos - ue.Vector(*shots[name][0])).length() < 1, (tag, pos)
+        ue.log(f"EDEN_VISIT {tag} ready={ready:.3f}s ticks={len(frames)} longest={max(frames):.2f}ms "
+               f"over50={sum(v > 50 for v in frames)} position={pos}")
+        loaded, actors = record(world, tag, now-start)
+        assert actors == (len(PROBES) - 1 + 111 if visible else 0), (tag, actors)
+        if inside or tag == "Start":
+            assert loaded == (len(PROBES) if inside else 0), (tag, loaded)
+        if tag == "Leave":
+            # 仅在离场采样后做一次受控回收，分开记录可见性与对象寿命。
+            command("obj gc")
+            for _ in range(45):
+                yield
+            assert record(world, "Collected", time.perf_counter()-start) == (0, 0)
+        command(f'Shot -nosuffix filename="{(out / (tag + ".png")).as_posix()}"')
+        for _ in range(12):
+            yield
+    assert pc.get_controlled_pawn() == pawn and abs(pawn.get_actor_location().x - FIRST_X) < 200
+    pc.set_view_target_with_blend(pawn, 0.)
+    ue.log("EDEN_RESIDENCY_OK")
