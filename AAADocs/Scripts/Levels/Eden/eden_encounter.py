@@ -139,7 +139,7 @@ class Battle:
         world, _, _, player = ctx[:4]
         # 首次交战和既有的命中后采样分开。先让 CSV 开始计时，读回图片延到采样结束。
         opening = "-EdenDuelOpening" in ue.SystemLibrary.get_command_line().split()
-        trace = "-EdenTraceOpening" in ue.SystemLibrary.get_command_line().split()
+        trace = not approach and "-EdenTraceOpening" in ue.SystemLibrary.get_command_line().split()
         if trace:
             # 诊断场单独运行。具名事件会影响耗时，不拿这一轮与无跟踪基线比较。
             path = (OUT / "Opening.utrace").as_posix()
@@ -421,7 +421,13 @@ class GameDuel(Battle):
         setting = "s.AsyncLoadingTimeLimit"
         read = ue.SystemLibrary.get_console_variable_float_value
         original = read(setting)
-        trial = "-EdenShortSlice" in ue.SystemLibrary.get_command_line().split()
+        flags = ue.SystemLibrary.get_command_line().split()
+        trial = "-EdenShortSlice" in flags
+        trace = "-EdenTraceOpening" in flags
+        if trace:
+            # 单独观察读包和创建对象。与首击跟踪分开，避免输出整段移动的无关事件。
+            path = (OUT / "Approach.utrace").as_posix()
+            command(world, f'Trace.File "{path}" cpu,frame,bookmark,loadtime,file')
         try:
             if trial:
                 command(world, setting+" 2")
@@ -429,6 +435,8 @@ class GameDuel(Battle):
             ue.log(f"EDEN_LOAD_SLICE ms={read(setting):.2f}")
             definition = yield from self.load_definition(world, asset_id, True)
         finally:
+            if trace:
+                command(world, "Trace.Stop")
             if trial:
                 command(world, f"{setting} {original}")
                 assert read(setting) == original

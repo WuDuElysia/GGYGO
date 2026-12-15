@@ -222,6 +222,14 @@ def survey():
     pc = GS.get_player_controller(world, 0)
     view = GS.get_player_camera_manager(world, 0)
     ue.log(f"EDEN_GAME_MODE {mode}")
+    if "-CustomConfig=Eden" in ue.SystemLibrary.get_command_line().split():
+        # 使用运行时实值。命令行选择了配置，也可能被平台或用户设置覆盖。
+        read = ue.SystemLibrary.get_console_variable_int_value
+        values = (read("s.ForceGCAfterLevelStreamedOut"), read("s.ContinuouslyIncrementalGCWhileLevelsPendingPurge"),
+                  read("gc.AllowIncrementalReachability"))
+        ue.log(f"EDEN_PROFILE force={values[0]} pending={values[1]} incremental={values[2]}")
+        if values != (0, 1, 0):
+            raise RuntimeError(f"星庭独立配置的流送回收设置不符 {values}")
 
     def command(text):
         ue.SystemLibrary.execute_console_command(world, text, pc)

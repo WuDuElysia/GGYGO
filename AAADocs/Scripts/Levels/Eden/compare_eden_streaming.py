@@ -37,7 +37,7 @@ def capture_stats(table):
         raise ValueError("缺少有效帧时间")
     # 各线程和回收列取整段各自峰值，不能当作同一帧相加。
     peaks = ("GameThreadTime", "RenderThreadTime", "GPUTime", "Exclusive/GameThread/AsyncLoading",
-             "Exclusive/GameThread/GarbageCollectionFull")
+             "Exclusive/GameThread/GarbageCollectionFull", "Exclusive/GameThread/GarbageCollection")
     return (len(times), median(times), times[math.ceil(len(times)*.95)-1], times[-1],
             sum(t > 50. for t in times), *(max(column_values(table, k)) if k in table[-2] else "-" for k in peaks))
 
@@ -63,7 +63,7 @@ def metrics(folder):
         gpu.append((datetime.fromisoformat(stamp.replace("Z", "+00:00")), int(size)/2**20))
     lines = [f"{folder.name} offscreen={present} gpu_peak_MiB={max(m for _, m in gpu):.1f}",
              "tag instances meshes working_MiB private_MiB gpu_MiB ready_s foliage_lag_s n "
-             "median_ms p95_ms max_ms over50 gt_max rt_max gpu_max async_max full_gc_max"]
+             "median_ms p95_ms max_ms over50 gt_max rt_max gpu_max async_max full_gc_max gc_max"]
     for tag in ("Start", "Climb", "Reveal", "Garden", "Pond", "Reverse", "Leave", "Collected",
                 "Return", "Redisplay", "Revisit"):
         def read(topic):
@@ -125,17 +125,22 @@ def boundary_report(folder):
     if inside or crossings != visits or total < visits * float(period) + 12.:
         raise ValueError(f"实际折返路线或离场覆盖不足 {folder}")
     peak = max(column_values(rows, "PhysicalUsedMB"))
-    gc = "Exclusive/GameThread/GarbageCollectionFull"
-    full = column_values(rows, gc) if gc in header else None
+    # 完整回收和普通回收是两列。销毁拆到后续帧时，即便没有完整回收列，也要保留实际工作量。
+    def collection_total(name):
+        key = "Exclusive/GameThread/" + name
+        return f"{sum(column_values(rows, key)):.2f}" if key in header else "-"
+
+    full_ms = collection_total("GarbageCollectionFull")
+    gc_ms = collection_total("GarbageCollection")
     unloads = ",".join(f"{v:.2f}" for v in times[1::2])
     samples = " ".join(f"{v:.2f}" if isinstance(v, float) else str(v) for v in stats)
-    full_ms = f"{sum(full):.2f}" if full is not None else "-"
     study = re.search(r"-EdenCollection=(\w+)", log)
     mode = study.group(1) if study else "Project"
     return (period, cycles), [
         f"{folder.name} gc={mode} cooldown_s={interval} duration_s={total:.2f} visits={visits} "
-        f"loads={changes//2} unload_at_s={unloads} process_peak_MiB={peak:.2f} full_gc_total_ms={full_ms}",
-        "n median_ms p95_ms max_ms over50 gt_max rt_max gpu_max async_max full_gc_max", samples,
+        f"loads={changes//2} unload_at_s={unloads} process_peak_MiB={peak:.2f} "
+        f"full_gc_total_ms={full_ms} gc_total_ms={gc_ms}",
+        "n median_ms p95_ms max_ms over50 gt_max rt_max gpu_max async_max full_gc_max gc_max", samples,
     ]
 
 

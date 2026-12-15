@@ -227,7 +227,15 @@ def boundary_turns(world, pc, stream, spawn_view, command, out):
         ue.log(f"EDEN_BOUNDARY_CHANGE t={moment:.4f} x={x:.1f} loaded={state}")
     assert len(entered) == cycles, f"部分折返未及时预读 {entered}"
     assert not loaded and not stream.is_level_loaded(), "停在起点后仍然驻留"
-    assert record(world, "Collected", elapsed, False) == 0
+    remaining = record(world, "Collected", elapsed, False)
+    if remaining:
+        # 结果不合格才追溯一个仍驻留的样本。计时已经结束，不加载对象或主动回收。
+        for name in PROBES:
+            path = f"/Game/Map/Eden/Meshes/SM_{name}.SM_{name}"
+            if ue.find_object(None, path):
+                command(f"obj refs name={path} shortest")
+                break
+        raise AssertionError(f"离开预载区后仍有 {remaining} 个庭园网格驻留")
     check_floor(world, "Collected", False, False)
     check_pond(world, "Collected", False, False)
     check_ecology(world, "Collected", False, False, False, None, out)
@@ -250,8 +258,10 @@ def visit(world, pc, spawn_view, command, out):
         force = get_int("s.ForceGCAfterLevelStreamedOut")
         pending = get_int("s.ContinuouslyIncrementalGCWhileLevelsPendingPurge")
         ue.log(f"EDEN_STREAM_GC mode={mode} incremental={inc} budget_s={budget:.4f} force={force} pending={pending}")
-        assert inc == int(mode != "Default") and (not inc or abs(budget-.002) < .00001)
-        assert force == int(mode != "Streamed") and pending == 1
+        assert inc == int(mode in ("Incremental", "Streamed")) and (not inc or abs(budget-.002) < .00001)
+        assert force == int(mode not in ("Streamed", "Soft")) and pending == 1
+        if mode == "Soft":
+            assert get_int("LevelStreaming.ShouldReuseUnloadedButStillAroundLevels") == 1
     if "-EdenBoundaryTurns" in options:
         yield from boundary_turns(world, pc, stream, spawn_view, command, out)
         assert pc.get_controlled_pawn() == pawn and abs(pawn.get_actor_location().x - FIRST_X) < 200
@@ -313,8 +323,12 @@ def visit(world, pc, spawn_view, command, out):
         if inside or tag == "Start":
             assert loaded == (len(PROBES) if inside else 0), (tag, loaded)
         if tag == "Leave":
-            # 仅在离场采样后做一次受控回收，分开记录可见性与对象寿命。
-            command("obj gc")
+            # 分帧销毁对照在重入前不主动回收，确保释放来自正常流送。原测量保留受控回收。
+            if study == ["Soft"]:
+                ue.log("EDEN_LEAVE_NATURAL")
+                assert not loaded, "离场后仍有庭园网格驻留"
+            else:
+                command("obj gc")
             for _ in range(45):
                 yield
             assert record(world, "Collected", time.perf_counter()-start, False) == 0

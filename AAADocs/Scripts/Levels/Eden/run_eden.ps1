@@ -12,6 +12,8 @@ param(
     [switch]$AsyncEncounter,
     [switch]$DuelApproach,
     [switch]$ShortSlice,
+    [switch]$LoadingThread,
+    [switch]$EdenProfile,
     [switch]$TraceOpening,
     [ValidateSet('Idle','Flame')][string]$OpeningLead,
     [switch]$RefreshPondMask,
@@ -25,7 +27,7 @@ param(
     [switch]$LeafViews,
     [switch]$BoundaryTurns,
     [switch]$RefreshBower,
-    [ValidateSet('Default','Incremental','Streamed')][string]$CollectionStudy,
+    [ValidateSet('Default','Incremental','Streamed','Soft')][string]$CollectionStudy,
     [switch]$FarOnly,
     [string]$Engine='F:/UE5.9/UE_5.9',
     [string]$Blender='F:/SteamLibrary/steamapps/common/Blender/blender.exe',
@@ -39,7 +41,7 @@ if ($SwapChain -and $Mode -notin @('Game','Residency','Route','Duel','DuelStill'
 if ($GrassCost -and ($Mode -ne 'Game' -or $CollectionStudy)) { throw '野草对照只用于独立游戏固定镜位' }
 if ($LeafViews -and ($Mode -ne 'Game' -or $GrassCost -or $CollectionStudy)) { throw '神树特写只用于独立游戏固定镜位' }
 if ($BoundaryTurns -and $Mode -ne 'Residency') { throw '反复跨预载边界只用于独立游戏分区测试' }
-if ($CollectionStudy -eq 'Streamed' -and $Mode -ne 'Residency') { throw '流送回收对照只用于独立游戏分区测试' }
+if ($CollectionStudy -in @('Streamed','Soft') -and $Mode -ne 'Residency') { throw '流送回收对照只用于独立游戏分区测试' }
 if ($RefreshBower -and $Mode -ne 'CrownShade') { throw '只在神树材质制作时更新叶簇与静态倒影' }
 if ($CollectionStudy -and $Mode -notin @('Game','Route','Residency')) { throw '回收对照仅限独立取景、分区往返及路线试走' }
 if ($WadeMotion -and $Mode -ne 'Wade') { throw '涉水录像仅适用于 Wade' }
@@ -68,8 +70,11 @@ $project=Join-Path $root 'GGYGO.uproject'
 if ((Get-Content -Raw -LiteralPath $project | ConvertFrom-Json).EngineAssociation -ne '5.9') { throw '仅限 5.9 工程' }
 $duel=$Mode -in @('Duel','DuelStill')
 if ($AsyncEncounter -and !$GameDuel) { throw '遭遇异步对照仅用于独立游戏首战' }
-if ($DuelApproach -and (!$GameDuel -or $OpeningLead -or $TraceOpening)) { throw '连续进场需要独立游戏，不能混用分段准备和跟踪' }
+if ($DuelApproach -and (!$GameDuel -or $OpeningLead)) { throw '连续进场需要独立游戏，不能混用分段准备' }
+if ($DuelApproach -and $TraceOpening -and !$AsyncEncounter) { throw '连续进场的跟踪只用于过门异步加载' }
 if ($ShortSlice -and (!$DuelApproach -or !$AsyncEncounter)) { throw '加载时间片对照只用于连续异步进场' }
+if (($LoadingThread -or $EdenProfile) -and !$GameDuel -and $Mode -notin @('Residency','Game')) { throw '加载设置只用于独立游戏进程' }
+if ($EdenProfile -and ($LoadingThread -or $CollectionStudy)) { throw '测星庭配置时不能再覆盖加载或回收设置' }
 if ($GameDuel) {
     if (!$duel -or !$SwapChain) { throw '独立游戏首战需要 Duel 或 DuelStill 与原生窗口' }
     $DuelOpening=$true
@@ -105,7 +110,8 @@ if ($CollectionStudy) {
         $opts+=@('-ini:Engine:[ConsoleVariables]:gc.AllowIncrementalReachability=1',
                  '-ini:Engine:[ConsoleVariables]:gc.IncrementalReachabilityTimeLimit=0.002')
     }
-    if ($CollectionStudy -eq 'Streamed') {
+    # Soft 保留默认的引用遍历，只让清理和销毁跨帧完成。
+    if ($CollectionStudy -in @('Streamed','Soft')) {
         $opts+='-ini:Engine:[ConsoleVariables]:s.ForceGCAfterLevelStreamedOut=0'
     }
 }
@@ -160,6 +166,12 @@ if ($Mode -eq 'Build') {
     if ($AsyncEncounter) { $opts+='-EdenAsyncEncounter' }
     if ($DuelApproach) { $opts+='-EdenDuelApproach' }
     if ($ShortSlice) { $opts+='-EdenShortSlice' }
+    if ($LoadingThread) { $opts+='-AsyncLoadingThread' }
+    if ($EdenProfile) {
+        $opts+='-CustomConfig=Eden'
+        # 以同一套断言核实配置读回和自然卸载，不额外覆盖回收变量。
+        if ($Mode -eq 'Residency') { $opts+=@('-LogCmds="LogGarbage Log"','-EdenCollection=Soft') }
+    }
 } elseif ($Mode -in @('Load','Entry')) {
     if ($Mode -eq 'Entry') {
         $env:GGYGO_EDEN_PRECACHE_KB=$PrecacheKB
@@ -267,6 +279,9 @@ if ($measure -or $Mode -in @('Game','Residency')) {
 $own.WaitForExit()
 if ($preview) { $preview.Dispose() }
 if ($own.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch $success -Quiet)) { throw "未通过，查看 $log" }
+if (($LoadingThread -or $EdenProfile) -and !(Select-String -LiteralPath $log -SimpleMatch 'AsyncLoading2 - Created: Async Loading Thread: true,' -Quiet)) {
+    throw "独立加载线程未生效，查看 $log"
+}
 # 编辑器会临时修补用途，独立游戏则可能回退到默认材质。两种都不能作为正式材质通过。
 $usageIssue='M_Eden_.*(needed to set usage flag|missing usage flag|Default Material will be used)|Failed to compile Material .*M_Eden_'
 if (Select-String -LiteralPath $log -Pattern $usageIssue -Quiet) { throw "星庭材质用途缺失或编译失败，查看 $log" }
