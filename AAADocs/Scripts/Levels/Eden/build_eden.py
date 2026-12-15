@@ -21,7 +21,10 @@ import eden_leaf_fall as leaves
 import eden_relief as relief
 from eden_blueprints import AS, ROOT, gate_blueprint, need, step_blueprint
 from eden_crown import bowers
-from eden_pcg import FLORA, FLORA_LODS, make_flora_lods, make_graph, place_ecology, WIND_MESHES, bind_field_material
+from eden_pcg import (
+    FLORA, FLORA_LODS, WIND_MESHES, bind_field_material, check_flora_lods, field_slots,
+    check_plant_uv, import_plant_lod, make_flora_lods, make_graph, place_ecology,
+)
 from eden_route import (
     COUNT,
     FIRST_X,
@@ -123,6 +126,8 @@ def import_one(name, mesh, *, update_mesh=False, update_texture=False, defer_sav
     directory = SOURCE / 'Cattail' if key == 'Cattail' or name.startswith('T_EdenCattail_') else SOURCE
     if mesh and key in pond_flora.POND_MESHES | pond_flora.LAND.keys() | {'Springs'}:
         directory = SOURCE / 'WaterPlants'
+    if mesh and key in SWARD_FACES:
+        directory = SOURCE / 'Sward'
     if key in conifers.KEYS or name == conifers.ATLAS:
         directory = SOURCE / 'Conifers'
     f = directory / (name + extension)
@@ -578,6 +583,39 @@ return float3(0.,0.,dir*240.*factor*factor*factor);'''
     return mat
 
 
+SWARD_FACES = {"Silkgrass": (1176, 252, 84), "StarLily": (1260, 203, 77)}
+
+
+def make_sward(key, near, field, *, update=False):
+    """三档各有自己的叶梢和花冠拓扑。材质仍分近景和中远景两槽。"""
+    path = ROOT + "/Meshes/Flora/SM_Eden_" + key
+    mesh = AS.load_asset(path) if AS.does_asset_exist(path) else None
+    sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+    if mesh:
+        need(isinstance(mesh, ue.StaticMesh), path)
+        check_flora_lods(key, mesh)
+        need(field_slots(mesh, near, field) == [0, 1, 1], key + " 草甸材质分档错误")
+    if update or not mesh:
+        files = [SOURCE / "Sward" / ("SM_Eden_" + key + suffix + ".fbx") for suffix in ("", "_Mid", "_Far")]
+        for source in files:
+            need(source.is_file(), str(source))
+        mesh = import_one("SM_" + key, True, update_mesh=bool(mesh))
+        mesh.modify()
+        if sm.get_lod_count(mesh) > 1:
+            need(sm.remove_lods(mesh), key + " 旧版自动减面未移除")
+        for index in (1, 2):
+            import_plant_lod(mesh, index, files[index])
+        sizes = [1.] + [size for size, _ in FLORA_LODS[key]]
+        need(sm.set_lod_screen_sizes(mesh, sizes), key + " 屏占比写入失败")
+        mesh.set_material(0, near)
+        bind_field_material(mesh, near, field)
+        check_flora_lods(key, mesh)
+    faces = tuple(mesh.get_num_triangles(i) for i in range(3))
+    need(faces == SWARD_FACES[key], f"{key} 三档原型不符 {faces}，请使用 Sward 制作")
+    check_plant_uv(mesh, 0)
+    return mesh
+
+
 def make_meshes(progress):
     sky = import_one('T_EdenSky', False)
     stars = import_one('T_EdenStars', False)
@@ -592,6 +630,10 @@ def make_meshes(progress):
             continue
         if key in pond_flora.POND_MESHES:
             meshes[key] = pond_flora.make_plant(key, SOURCE, import_one, make_material, save)
+            continue
+        if key in SWARD_FACES:
+            meshes[key] = make_sward(key, palette["Silkgrass"], field)
+            save(meshes[key])
             continue
         if key == 'Cattail':
             meshes[key] = reeds.make_reeds(SOURCE / 'Cattail', import_one, make_material, save)

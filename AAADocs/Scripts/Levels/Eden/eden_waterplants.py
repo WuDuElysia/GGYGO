@@ -5,7 +5,7 @@
 import unreal as ue
 
 from eden_blueprints import AS, ROOT, need
-from eden_pcg import GRAPH, LAYERS, FLORA_LODS, POND_LAYERS, POND_MESHES, add_layers, check_flora_lods
+from eden_pcg import GRAPH, LAYERS, FLORA_LODS, POND_LAYERS, POND_MESHES, add_layers, check_flora_lods, import_plant_lod
 from eden_pond_contact import ripple_collection
 from eden_reeds import custom
 from eden_soil import ED, MP, ST
@@ -126,7 +126,7 @@ def make_plant(key, source, import_one, make_material, save, *, update=False):
         need(sm.remove_lods(mesh), key+" 不能重建分级")
     for i in (1, 2):
         filename = source / f"WaterPlants/SM_Eden_{key}_LOD{i}.fbx"
-        need(sm.import_lod(mesh, i, str(filename)) == i, str(filename))
+        import_plant_lod(mesh, i, filename)
     need(sm.set_lod_screen_sizes(mesh, [1.]+[v[0] for v in FLORA_LODS[key]]), key+" 未写入屏占比")
     if len(mesh.get_editor_property("static_materials")) < 2:
         mesh.add_material(mats[1])

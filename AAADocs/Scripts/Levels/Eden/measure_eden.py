@@ -22,6 +22,8 @@ from eden_capture import (
     FIR_RANGES,
     REED_RANGES,
     LILY_RANGES,
+    BOTANY_MODES,
+    BOTANY_SHOTS,
     DETAIL_MODES,
     DETAIL_SHOTS,
     DIAGNOSTICS,
@@ -331,6 +333,8 @@ class Measure(Walk):
                     return dict(FOREST_SHOTS, Lily=POND_SHOTS["Lily"], Mirror=POND_SHOTS["Mirror"])
                 return FOREST_SHOTS
             return dict(POND_SHOTS, **BANK_SHOTS) if self.pond_motion else POND_SHOTS
+        if OUT.name.startswith("Botany_"):
+            return BOTANY_SHOTS
         if OUT.name.startswith("Detail_"):
             inspect_landmarks()
             return DETAIL_SHOTS
@@ -400,11 +404,14 @@ class Measure(Walk):
         setting(world, "t.MaxFPS", 0)
         ue.log("EDEN_POND_MOTION_OK")
 
-    def record_canopy(self, world, pc):
-        """性能采样后横移实拍，逐帧核实相机实际轨迹。镜头都在独立测试世界中。"""
+    def record_motion(self, world, pc, *, botany=False):
+        """性能采样后横移或拉远实拍，逐帧核实相机实际轨迹。镜头都在独立测试世界中。"""
+        pans = {"Flowers0088": None} if botany else CANOPY_PANS
+        count = 120 if botany else 60
+        label = "Botany" if botany else "Canopy"
         setting(world, "t.MaxFPS", 24)
         camera = GS.get_player_camera_manager(world, 0)
-        for name, span in CANOPY_PANS.items():
+        for name, span in pans.items():
             (actor,) = GS.get_all_actors_of_class_with_tag(world, ue.CameraActor, "EdenView_" + name)
             start, _, fov = self.views[name]
             pc.set_view_target_with_blend(actor, 0.)
@@ -414,24 +421,26 @@ class Measure(Walk):
             assert (camera.get_camera_location() - origin).length() < 1
             assert abs(camera.get_fov_angle() - fov) < .01
             begin = GS.get_time_seconds(world)
-            for i in range(60):
-                fraction = i / 59.
-                position = origin + ue.Vector(0, span * fraction * fraction * (3. - 2.*fraction), 0)
+            travel = (ue.Vector(*self.views["Flowers2500"][0]) - origin) if botany else ue.Vector(0, span, 0)
+            for i in range(count):
+                fraction = i / (count - 1)
+                position = origin + travel * (fraction * fraction * (3. - 2.*fraction))
                 actor.set_actor_location(position, False, False)
                 yield
                 actual = camera.get_camera_location()
                 assert (actual - position).length() < 1, (name, i, actual, position)
-                tag = f"Canopy_{name}_{i:03d}"
+                tag = f"{label}_{name}_{i:03d}"
                 ticket = ue.GGYGOViewportReadbackLibrary.begin_game_viewport_readback_to_file(
                     world, str(OUT / (tag + ".png")), 6 * 1024 * 1024
                 )
                 assert ticket, tag
                 self.shots[tag] = ticket
-                ue.log(f"EDEN_CANOPY_FRAME {tag} {GS.get_time_seconds(world)-begin:.5f} y={actual.y:.3f}")
+                axis = f"x={actual.x:.3f} z={actual.z:.3f}" if botany else f"y={actual.y:.3f}"
+                ue.log(f"EDEN_{label.upper()}_FRAME {tag} {GS.get_time_seconds(world)-begin:.5f} {axis}")
             while self.shots:
                 yield
         setting(world, "t.MaxFPS", 0)
-        ue.log("EDEN_CANOPY_MOTION_OK")
+        ue.log(f"EDEN_{label.upper()}_MOTION_OK")
 
     def survey(self, ctx):
         world, _, pc, body = ctx[:4]
@@ -532,6 +541,8 @@ class Measure(Walk):
             modes = FOREST_MODES
         if OUT.name.startswith("Detail_"):
             modes = DETAIL_MODES
+        if OUT.name.startswith("Botany_"):
+            modes = BOTANY_MODES
         if OUT.name.startswith("Pond_"):
             modes = POND_MODES
         if OUT.name.startswith("Route_"):
@@ -678,7 +689,9 @@ class Measure(Walk):
         if OUT.name.startswith(("Pond_", "Route_", "Forest_")) and self.pond_motion:
             yield from self.record_water(world, pc)
         if OUT.name.startswith("Route_") and self.canopy_motion:
-            yield from self.record_canopy(world, pc)
+            yield from self.record_motion(world, pc)
+        if OUT.name.startswith("Botany_") and "-EdenBotanyMotion" in ue.SystemLibrary.get_command_line().split():
+            yield from self.record_motion(world, pc, botany=True)
         pc.set_view_target_with_blend(body, 0.0)
         self.mark(ctx, "ToShore")
         yield

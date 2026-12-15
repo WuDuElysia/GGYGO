@@ -60,7 +60,7 @@ def bake_venation(directory):
 
 def leaf_uv(name, mesh, indices):
     """按 Part.leaf、blade 和 star_lily 的造型顺序铺图。非叶片保留局部投影切线。"""
-    if name not in ('SM_Rosettes', 'SM_Eden_MeadowRush', 'SM_Eden_StarLily', 'SM_Eden_Silkgrass'):
+    if name not in ('SM_Rosettes', 'SM_Eden_MeadowRush'):
         return
     count = len(mesh.vertices)
     uv = np.zeros((count, 2), 'f')
@@ -85,23 +85,6 @@ def leaf_uv(name, mesh, indices):
         if not len(roots):
             raise ValueError(name+' 未识别到灌木叶片')
         chart(roots, (0, 0), [(.5, 0), (0, .48), (.5, 1), (1, .44), (.5, .43)])
-    elif name == 'SM_Eden_StarLily':
-        # 每株包含花茎、三片折叶、六片花瓣、两圈花心及六枚花蕊。
-        petal = [(.5, 0.)]
-        for t, width in ((.23, .53), (.54, 1.), (.81, .88), (.958, .46)):
-            petal.extend([(.5-.5*width, t), (.5, t), (.5+.5*width, t)])
-        petal.append((.5, 1.))
-        per_plant = 6+3*9+6*len(petal)+18+6*7
-        if count != 7*per_plant:
-            raise ValueError(name+' 花冠拓扑已变化')
-        starts = np.arange(7)*per_plant
-        for i in range(3):
-            chart(starts+6+i*9, (1, 0), blade)
-        for i in range(6):
-            chart(starts+33+i*len(petal), (0, 1), petal)
-    elif name == 'SM_Eden_Silkgrass':
-        grass = [(u, v) for v in (0., .31, .61, .84) for u in (0., 1.)] + [(.5, 1.)]
-        chart(np.arange(0, count, len(grass)), (1, 0), grass)
     else:
         chart(np.arange(0, count, 9), (1, 0), blade)
 

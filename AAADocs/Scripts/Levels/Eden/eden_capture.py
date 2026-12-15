@@ -24,6 +24,12 @@ REED_RANGES = {f"Reed{m:02}": m for m in (2, 4, 6, 8, 11, 15, 19, 24, 31, 42, 58
 LILY_RANGES = {f"{key}{m:02}": m for key in ("WaterLily", "LilyPad") for m in (2, 4, 5, 6, 8, 11, 14, 17, 20, 24, 30, 40)}
 FIELD_SHOTS = dict(Arena=SHOTS["Arena"], Shore=SHOTS["Shore"], High=((6200, 0, 1540), (-27, 0), 77))
 
+# 从同一丛百合的花心向后拉远，覆盖草地和花朵的两次换档，复访时倒序。
+BOTANY_SHOTS = {
+    f"Flowers{cm:04}": ((4311 - cm*.906308, 448, 34 + cm*.422618), (-25, 0), 58)
+    for cm in (88, 280, 600, 1000, 1500, 2500)
+}
+BOTANY_MODES = {"Level": tuple(BOTANY_SHOTS), "Revisit": tuple(reversed(BOTANY_SHOTS))}
 # 贴近根系观察木纹，再隔着草场看远山。两次经过完全沿用关卡参数。
 DETAIL_SHOTS = {
     "Arena": SHOTS["Arena"],
@@ -374,6 +380,25 @@ def collection_report(path, log):
     return "\n".join(report) + "\n"
 
 
+def verify_botany_pan(folder, log):
+    samples = re.findall(r"EDEN_BOTANY_FRAME (\w+) ([\d.]+) x=([-\d.]+) z=([-\d.]+)", log)
+    if len(samples) != 120 or "EDEN_BOTANY_MOTION_OK" not in log:
+        raise ValueError("草甸拉远实拍不完整")
+    last = 0.
+    for i, (tag, elapsed, x, z) in enumerate(samples):
+        t = i / 119.
+        span = 88.+2412.*t*t*(3.-2.*t)
+        if tag != f"Botany_Flowers0088_{i:03d}" or float(elapsed) <= last:
+            raise ValueError(f"{tag} 实拍顺序或时间不符")
+        if abs(float(x) - (4311.-.906308*span)) >= 1 or abs(float(z) - (34.+.422618*span)) >= 1:
+            raise ValueError(f"{tag} 拉远轨迹偏离")
+        with (folder / (tag + ".png")).open("rb") as png:
+            png.seek(16)
+            if struct.unpack(">II", png.read(8)) != (1920, 1080):
+                raise ValueError(f"{tag} 拉远画幅异常")
+        last = float(elapsed)
+
+
 def verify_canopy_pans(folder, log):
     samples = re.findall(r"EDEN_CANOPY_FRAME (\w+) ([\d.]+) y=([-\d.]+)", log)
     if len(samples) != 60 * len(CANOPY_PANS) or "EDEN_CANOPY_MOTION_OK" not in log:
@@ -455,6 +480,10 @@ def summarize(folder):
         modes, views = POND_MODES, POND_SHOTS
     if folder.name.startswith("Forest_"):
         modes, views = FOREST_MODES, FOREST_SHOTS
+    if folder.name.startswith("Botany_"):
+        modes, views = BOTANY_MODES, BOTANY_SHOTS
+        if "-EdenBotanyMotion" in log or "EDEN_BOTANY_FRAME " in log:
+            verify_botany_pan(folder, log)
     if folder.name.startswith("Detail_"):
         modes = DETAIL_MODES
         views = DETAIL_SHOTS

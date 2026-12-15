@@ -78,7 +78,8 @@ def material(name):
 
 def prototype(source, name):
     """还原雕刻脚本写入两个辅助 UV 的线性植被色。"""
-    path = source / ("SM_Moonfield.fbx" if name == "Moonfield" else f"SM_Eden_{name}.fbx")
+    mesh_dir = source / "Sward" if name in ("Silkgrass", "StarLily") else source
+    path = mesh_dir / ("SM_Moonfield.fbx" if name == "Moonfield" else f"SM_Eden_{name}.fbx")
     bpy.ops.import_scene.fbx(filepath=str(path))
     (obj,) = bpy.context.selected_objects
     mesh = obj.data

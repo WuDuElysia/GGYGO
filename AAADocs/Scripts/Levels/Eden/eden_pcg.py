@@ -135,8 +135,8 @@ def place_ecology(garden, graph):
 FLORA_LODS = {
     'SilverFir': ((.90, None), (.55, None), (.32, None)),
     'BlueSpruce': ((.90, None), (.55, None), (.32, None)),
-    'Silkgrass': ((0.300, 0.2), (0.158, 0.077)),
-    'StarLily': ((0.238, 0.168), (0.127, 0.063)),
+    'Silkgrass': ((0.300, None), (0.158, None)),
+    'StarLily': ((0.238, None), (0.127, None)),
     'MeadowRush': ((0.207, 0.48), (0.116, 0.16)),
     'RoyalFern': ((0.115, 0.42), (0.040, 0.12)),
     'Cattail': ((0.710, None), (0.320, None)),  # 独立制作穗轴，禁用自动减面。
@@ -169,6 +169,64 @@ def check_flora_lods(key, mesh, *, allow_previous=False):
     need(triangles[0] > triangles[1] > triangles[2] > 0, key + ' 三角面 ' + str(triangles))
     ue.log(f'EDEN_LOD {key} vertices={vertices} sizes={sizes} triangles={triangles}')
     return current
+
+
+def plant_uv_data(mesh, index, kind, channels):
+    """读取实际三角形角点。草叶、花瓣用辅助 UV 存线性颜色，针叶用它存透光和树种。"""
+    data = ue.DynamicMesh()
+    opts = ue.GeometryScriptCopyMeshFromAssetOptions(
+        apply_build_settings=False, request_tangents=False, use_build_scale=False)
+    lod = ue.GeometryScriptMeshReadLOD(lod_type=kind, lod_index=index)
+    outcome = ue.GeometryScript_AssetUtils.copy_mesh_from_static_mesh_v2(mesh, data, opts, lod, False)
+    need(outcome == (data, ue.GeometryScriptOutcomePins.SUCCESS), mesh.get_name() + " 读分档失败")
+    query = ue.GeometryScript_MeshQueries
+    values = []
+    for channel in range(1, channels):
+        u, v = [], []
+        for face in range(data.get_triangle_count()):
+            a, b, c, valid = query.get_triangle_u_vs(data, channel, face)
+            need(valid, f"{mesh.get_name()} 缺少 UV{channel}")
+            u.extend((a.x, b.x, c.x))
+            v.extend((a.y, b.y, c.y))
+        need(u, mesh.get_name() + " 分档为空")
+        values.extend((sorted(u), sorted(v)))
+    limits = [(round(c[0], 4), round(c[-1], 4)) for c in values]
+    ue.log(f"EDEN_PLANT_UV {mesh.get_name()} lod={index} kind={kind} range={limits}")
+    return values
+
+
+def check_plant_uv(mesh, index):
+    sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+    channels = sm.get_num_uv_channels(mesh, index)
+    need(channels >= 2, mesh.get_name() + " 缺少植被数据")
+    src = plant_uv_data(mesh, index, ue.GeometryScriptLODType.SOURCE_MODEL, channels)
+    gpu = plant_uv_data(mesh, index, ue.GeometryScriptLODType.RENDER_DATA, channels)
+    # 导入允许重排三角形。分通道比较所有角点的取值分布，允许半精度渲染缓冲的量化误差。
+    for source, rendered in zip(src, gpu):
+        need(len(source) == len(rendered), mesh.get_name() + " 渲染角点数变化")
+        error = max(abs(a-b)/max(1., abs(a)) for a, b in zip(source, rendered))
+        need(error <= 1./1024, f"{mesh.get_name()} 第 {index} 档植被 UV 偏差 {error}")
+
+
+def preserve_plant_uv(mesh, index):
+    """只处理使用 UV1 的独立植被分档。UE 的 ImportLOD 会另开自动光照 UV，和主模型设置无关。"""
+    sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+    settings = sm.get_lod_build_settings(mesh, index)
+    enabled = settings.get_editor_property("generate_lightmap_u_vs")
+    ue.log(f"EDEN_PLANT_LIGHTMAP {mesh.get_name()} lod={index} auto={enabled}")
+    if enabled:
+        plant_uv_data(mesh, index, ue.GeometryScriptLODType.RENDER_DATA, sm.get_num_uv_channels(mesh, index))
+        mesh.modify()
+        settings.set_editor_property("generate_lightmap_u_vs", False)
+        sm.set_lod_build_settings(mesh, index, settings)
+    check_plant_uv(mesh, index)
+    return enabled
+
+
+def import_plant_lod(mesh, index, source):
+    sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+    need(sm.import_lod(mesh, index, str(source)) == index, f"{source} 第 {index} 档导入失败")
+    preserve_plant_uv(mesh, index)
 
 
 def make_flora_lods(key, mesh):

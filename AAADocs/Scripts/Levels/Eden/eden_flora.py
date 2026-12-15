@@ -113,88 +113,6 @@ def stone(part, rng):
         )
 
 
-def silkgrass(part, rng):
-    """丛生的弧叶。根部埋在土里，宽叶多留一节，远处交给网格 LOD。"""
-    r = rng.uniform
-    for i in range(42):
-        a = rng.random() * math.tau
-        root = direction(a, .78 * math.sqrt(rng.random()), -.029)
-        height = r(.14, .32)
-        for j in range(4):
-            az = a + j * 2.4 + r(-.49, .49)
-            base = root + direction(az, r(.006, .064))
-            h = height * r(.67, 1.23)
-            width = r(.0095, .021)
-            aside = direction(az + math.pi / 2, width)
-            tip = direction(az, r(.23, .91) * h, 0)
-            t = rng.random()
-            leaf = (.065 + .125*t, .32 + .23*t, .205 - .118*t)
-            # 近看时沿生长方向连续收尖，远处让 LOD 折叠中间截面。
-            for section, (f, span, energy) in enumerate(((0., .53, .29), (.31, .93, .57),
-                                                         (.61, .89, .89), (.84, .51, 1.08))):
-                bend = base + tip*f**2 + UP*h*f
-                offset = aside*span + UP*(f*width*(t-.44))
-                k = part.pt(bend-offset, color(leaf, energy))
-                part.pt(bend+offset, color(leaf, energy*1.21))
-                if section:
-                    part.face(k-2, k-1, k+1, k)
-            end = part.pt(base + tip + UP*h, (.27 + t*.26, .66 + t*.14, .32 - t*.135))
-            part.face(k, k+1, end)
-
-
-def star_lily(part, rng):
-    """金蕊白花。不同开度和倾向保留完整花冠，叶片共用草甸的弯折材质。"""
-    r = rng.uniform
-    for j in range(7):
-        a = j * 2.39996
-        root = direction(a, r(.04, .45), -.019)
-        h = r(.245, .455)
-        head = root + direction(a, .13, h)
-        part.tube([root, head], [.006, .003], (.145, .38, .133), 3)
-        for i in range(3):
-            blade(part, root, a + 2.09*i, .022, r(.091, .172), h*.66, h*.12, (.16,.42,.16), 2)
-        size = r(.054, .088)
-        opening = r(.15, .78)
-        for i in range(6):
-            phi = i * math.pi / 3 + a
-            v = direction(phi, size, size * (opening + .38*math.sin(phi-a)))
-            side = direction(phi + math.pi/2, size*.26)
-            # 只用少量横截面保留圆弧轮廓。卷边和细褶随烘焙法线在远处淡出。
-            base = part.pt(head, (1.2, .75, .26))
-            for section, (t, span) in enumerate(((.23, .53), (.54, 1.), (.81, .88), (.958, .46))):
-                center = head + v*t + UP*size*(.29*t*t-.21*t)
-                for sign in (-1, 0, 1):
-                    q = center + side*span*sign + UP*size*(.086*span*abs(sign)+.025*sign*t)
-                    tint = (1.05+.49*t, .84+.71*t, .52+.93*t)
-                    k = part.pt(q, color(tint, 1.+sign*.069))
-                    if sign != -1:
-                        if section == 0:
-                            part.face(base, k-1, k)
-                        else:
-                            part.face(k-4, k-1, k, k-3)
-            tip = part.pt(head + v + UP*size*.10, (1.68, 1.64, 1.5))
-            part.face(tip-3, tip, tip-2)
-            part.face(tip-2, tip, tip-1)
-        # 花心压低。六枚细蕊错落在蜜标上，分别用一段花丝和一枚有折面的花药保留剪影。
-        part.ell(head + UP*.006, (.009, .009, .0075), (1.5, .60, .055), 8, 3)
-        for i in range(6):
-            phi = i*math.pi/3 + a + .26
-            center = head + direction(phi, .0095, .016+.004*math.sin(3.1*i+a))
-            axis = direction(phi, .0035, .0021)
-            side = direction(phi+math.pi/2, .00185)
-            stem = head + direction(phi, .004, .005)
-            k = part.pt(stem-side*.55, (1.14, .42, .08))
-            part.pt(stem+side*.55, (1.13, .61, .09))
-            part.pt(center+side, (1.75, .68, .072))
-            part.pt(center-side, (1.81, .94, .102))
-            part.face(k, k+1, k+2, k+3)
-            part.pt(center-axis, (1.53, .46, .05))
-            part.pt(center+axis, (2.47, 1.34, .17))
-            part.pt(center+UP*.0024, (2.96, 1.94, .37))
-            for first, second in ((4, 2), (2, 5), (5, 3), (3, 4)):
-                part.face(k+first, k+second, k+6)
-
-
 def meadow_candidates(ground, beach):
     """低草在场心连片，靠近水面和踏石时退让，花簇沿弯曲的草带生长。"""
     rng = random.Random(93501)
@@ -306,6 +224,7 @@ def preview_instances(scene, source, positions, rng):
 def make_flora(part_class, scene, beach, directory, export):
     from eden_highland import silver_fir
     import eden_cattail
+    import bake_eden_sward
 
     specimens = {
         'Grass': [('MeadowRush', tussock)],
@@ -317,8 +236,8 @@ def make_flora(part_class, scene, beach, directory, export):
             ('SilverFir', lambda p, r: silver_fir(p, r, True)),
             ('BlueSpruce', lambda p, r: silver_fir(p, r, False)),
         ],
-        'Sward': [('Silkgrass', silkgrass)],
-        'Lilies': [('StarLily', star_lily)],
+        'Sward': [('Silkgrass', bake_eden_sward.create)],
+        'Lilies': [('StarLily', bake_eden_sward.create)],
     }
     candidates = list(planting_candidates(scene, beach))
     if export:
@@ -332,20 +251,21 @@ def make_flora(part_class, scene, beach, directory, export):
     rng = random.Random(735)
     for kind, variants in specimens.items():
         for variant, (name, author) in enumerate(variants):
-            if name == 'Cattail':
+            if kind in ('Sward', 'Lilies'):
+                destination = directory / 'Sward' if export else None
+                if destination:
+                    destination.mkdir(exist_ok=True)
+                obj = author(name, destination)
+            elif name == 'Cattail':
                 destination = directory / 'Cattail' if export else None
                 if destination:
                     destination.mkdir(exist_ok=True)
                 obj = author(rng, destination)
             else:
                 part = part_class('SM_Eden_' + name, 'Rock' if kind == 'Stone' else 'Reeds')
-                # 单独修订花草原型时，与全场生成使用同一确定性种子。
-                if name in ('Silkgrass', 'StarLily'):
-                    author(part, random.Random(933 if name == 'Silkgrass' else 934))
-                else:
-                    author(part, rng)
+                author(part, rng)
                 obj = part.finish(kind == 'Stone')
-            if export and kind != 'Fir' and name != 'Cattail':
+            if export and kind not in ('Fir', 'Sward', 'Lilies') and name != 'Cattail':
                 bpy.ops.object.select_all(action='DESELECT')
                 obj.select_set(True)
                 bpy.context.view_layer.objects.active = obj

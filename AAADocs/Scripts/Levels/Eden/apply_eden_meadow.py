@@ -85,6 +85,47 @@ def apply():
         ue.SystemLibrary.execute_console_command(editor.get_editor_world(), "Editor.AsyncAssetCompilationFinishAll")
         ue.log("EDEN_REEDS_OK")
         return
+    if OUT.name.startswith("PlantUV_"):
+        import eden_conifers
+        import eden_reeds
+        import eden_waterplants
+        from build_eden import SWARD_FACES, make_sward
+        from eden_pcg import preserve_plant_uv
+
+        # 冷读草甸，检查两套作者材质和实际三档数据。其余五种只修改发生冲突的导入设置。
+        near = need(AS.load_asset(ROOT + "/Materials/M_Eden_Silkgrass"), "缺少近景草材质")
+        field = need(AS.load_asset(ROOT + "/Materials/M_Eden_Silkgrass_Field"), "缺少中远景草材质")
+        keys = sorted(eden_conifers.KEYS.keys() | eden_waterplants.POND_MESHES | {"Cattail"} | SWARD_FACES.keys())
+        changed = []
+        for key in keys:
+            mesh = need(AS.load_asset(f"{ROOT}/Meshes/Flora/SM_Eden_{key}"), key)
+            if key in SWARD_FACES:
+                make_sward(key, near, field)
+            elif key in eden_conifers.KEYS:
+                eden_conifers.inspect(key, mesh)
+            elif key in eden_waterplants.POND_MESHES:
+                eden_waterplants.inspect(key, mesh)
+            else:
+                eden_reeds.inspect(mesh)
+            repaired = [i for i in range(1, len(FLORA_LODS[key])+1) if preserve_plant_uv(mesh, i)]
+            if repaired:
+                check_flora_lods(key, mesh)
+                changed.append(mesh)
+        for mesh in changed:
+            save(mesh)
+        ue.log(f"EDEN_PLANT_UV_OK changed={[mesh.get_name() for mesh in changed]}")
+        return
+    if OUT.name.startswith("Sward_"):
+        from build_eden import SWARD_FACES, make_sward
+
+        near = need(AS.load_asset(ROOT + "/Materials/M_Eden_Silkgrass"), "缺少近景草材质")
+        field = need(AS.load_asset(ROOT + "/Materials/M_Eden_Silkgrass_Field"), "缺少中远景草材质")
+        meshes = [make_sward(key, near, field, update=True) for key in SWARD_FACES]
+        ue.SystemLibrary.execute_console_command(editor.get_editor_world(), "Editor.AsyncAssetCompilationFinishAll")
+        for mesh in meshes:
+            save(mesh)
+        ue.log("EDEN_SWARD_OK")
+        return
     if OUT.name.startswith("Field_"):
         return apply_field()
     # 默认沿用已有纹理。仅在显式要求时重导水生植物的距离场。

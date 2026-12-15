@@ -6,7 +6,7 @@ import unreal as ue
 
 from eden_blueprints import AS, ROOT, need
 from eden_breeze import collection
-from eden_pcg import FLORA_LODS, check_flora_lods
+from eden_pcg import FLORA_LODS, check_flora_lods, import_plant_lod
 from eden_soil import CM, ED, MP, ST, TC, load_texture_set
 
 MATERIALS = ("Cattail", "Cattail_Wind", "Cattail_Field")
@@ -146,7 +146,7 @@ def make_reeds(folder, import_one, make_material, save, *, update=False):
     if sm.get_lod_count(mesh) > 1:
         need(sm.remove_lods(mesh), "无法清除旧版自动减面")
     for i in (1, 2):
-        need(sm.import_lod(mesh, i, str(files[i])) == i, f"第 {i} 档导入失败")
+        import_plant_lod(mesh, i, files[i])
     sizes = [1.] + [size for size, _ in FLORA_LODS["Cattail"]]
     need(sm.set_lod_screen_sizes(mesh, sizes), "写入香蒲切换距离失败")
     for i, mat in enumerate(materials):

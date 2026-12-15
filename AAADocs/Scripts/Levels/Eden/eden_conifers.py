@@ -5,7 +5,7 @@
 import unreal as ue
 
 from eden_blueprints import AS, ROOT, need
-from eden_pcg import FLORA_LODS, check_flora_lods
+from eden_pcg import FLORA_LODS, check_flora_lods, import_plant_lod
 from eden_reeds import custom
 from eden_soil import ED, MP, ST, TC, load_texture_set
 
@@ -116,7 +116,7 @@ def make_tree(key, folder, import_one, material, save, *, update=False):
     if sm.get_lod_count(mesh) > 1:
         need(sm.remove_lods(mesh), "无法清除原有层级")
     for i in range(1, 4):
-        need(sm.import_lod(mesh, i, str(files[i])) == i, f"{key} 第 {i} 档导入失败")
+        import_plant_lod(mesh, i, files[i])
     sizes = [1.0] + [size for size, _ in FLORA_LODS[key]]
     need(sm.set_lod_screen_sizes(mesh, sizes), key + " 距离设置失败")
     mesh.set_material(0, material)
