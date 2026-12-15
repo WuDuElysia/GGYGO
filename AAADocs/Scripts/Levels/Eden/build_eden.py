@@ -79,6 +79,7 @@ NANITE = {
     'Rosettes',
     'Spires',
     'Banks',
+    'WildGrass',
     'Apples',
     'Meadow',
     'Moonfield',
@@ -108,6 +109,22 @@ GAIN = {
 
 def save(obj):
     need(AS.save_loaded_asset(obj, True), '保存失败 ' + obj.get_path_name())
+
+
+def grade_wild_grass(mesh):
+    """草叶遍布整个庭园，按簇的屏幕覆盖率简化。普通渲染路径保留完整三角面。"""
+    sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+    need(mesh.get_name() == "SM_WildGrass" and sm.get_lod_count(mesh) == 1, "野草源网格不符")
+    settings = sm.get_nanite_settings(mesh)
+    options = dict(enabled=True, shape_preservation=ue.NaniteShapePreservation.PRESERVE_AREA,
+                   position_precision=4, fallback_target=ue.NaniteFallbackTarget.PERCENT_TRIANGLES,
+                   fallback_percent_triangles=1.0)
+    if all(settings.get_editor_property(k) == v for k, v in options.items()):
+        return False
+    settings.set_editor_properties(options)
+    mesh.modify()
+    sm.set_nanite_settings(mesh, settings, True)
+    return True
 
 
 def import_one(name, mesh, *, update_mesh=False, update_texture=False, defer_save=False):
@@ -179,6 +196,8 @@ def import_one(name, mesh, *, update_mesh=False, update_texture=False, defer_sav
     if mesh:
         bounds = item.get_bounds()
         ue.log('EDEN_MESH ' + name + ' ' + str(bounds.origin) + ' ' + str(bounds.box_extent))
+        if name == 'SM_WildGrass':
+            grade_wild_grass(item)
         if name == 'SM_PrismStep':
             size = bounds.box_extent
             need(abs(size.x - 29.5) < 1 and abs(size.y - 242) < 1, '台阶导入单位或朝向错误')

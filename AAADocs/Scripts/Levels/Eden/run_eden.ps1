@@ -1,7 +1,7 @@
 # @file run_eden.ps1
 # @brief 星庭离线样件、UE 5.9 副本制作或独立单人试走，永不接管已打开的编辑器。
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Wade','Environment','CrownCost','Pond','Detail','Botany','Forest','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','WaterCheck','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','PlantUV','Sward','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','GardenBake','Firs','FirShade','Banks','Foreshore','WaterPlants','LilyShade','Reeds','ReedView','LilyView','FirView')][string]$Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Wade','Environment','CrownCost','Pond','Detail','Botany','Forest','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','WaterCheck','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','PlantUV','Sward','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','GardenBake','Firs','FirShade','Banks','Foreshore','WildGrass','WaterPlants','LilyShade','Reeds','ReedView','LilyView','FirView')][string]$Mode,
     [switch]$PondMotion,
     [switch]$ShorePan,
     [switch]$ForeshorePan,
@@ -17,6 +17,7 @@ param(
     [switch]$BotanyMotion,
     [switch]$WadeMotion,
     [switch]$SwapChain,
+    [switch]$GrassCost,
     [ValidateSet('Default','Incremental')][string]$CollectionStudy,
     [switch]$FarOnly,
     [string]$Engine='F:/UE5.9/UE_5.9',
@@ -28,6 +29,7 @@ $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '../../../..')).Path
 if ($FarOnly -and $Mode -ne 'FieldView') { throw '最远层标色只适用于 FieldView' }
 if ($SwapChain -and $Mode -notin @('Game','Residency')) { throw '交换链对照只适用于独立 Game' }
+if ($GrassCost -and ($Mode -ne 'Game' -or $CollectionStudy)) { throw '野草对照只用于独立游戏固定镜位' }
 if ($CollectionStudy -and $Mode -notin @('Game','Route','Residency')) { throw '回收对照仅限独立取景、分区往返及路线试走' }
 if ($WadeMotion -and $Mode -ne 'Wade') { throw '涉水录像仅适用于 Wade' }
 if ($BotanyMotion -and $Mode -ne 'Botany') { throw '草甸拉远实拍需单独使用 Botany' }
@@ -75,6 +77,7 @@ $opts=@(('"'+$project+'"'),'-unattended','-NoEpicPortal','-NoSplash','-NoLiveCod
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.EditorLoadingSavingSettings]:bAutoSaveEnable=False')
 # 默认使用离屏纹理。交换链实测会创建原生游戏窗口，只在独立测试桌面选择。
 if (!$SwapChain) { $opts+='-RenderOffScreen' }
+if ($GrassCost) { $opts+='-EdenGrassCost' }
 if ($CollectionStudy) {
     # 只影响本次 UE 进程。保留引擎的自然回收周期，不推迟、跳过或强制插入回收。
     $opts+=@('-LogCmds="LogGarbage Log"',("-EdenCollection="+$CollectionStudy))
@@ -139,11 +142,11 @@ if ($Mode -eq 'Build') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/profile_eden_load.py"'))
     $success=if($Mode -eq 'Entry'){'EDEN_ENTRY_OK'}else{'EDEN_LOAD_OK'}
-} elseif ($Mode -in @('Ground','Field','PlantUV','Sward','Landmarks','Water','Firs','FirShade','Reeds','Banks','Foreshore','WaterPlants','LilyShade')) {
+} elseif ($Mode -in @('Ground','Field','WildGrass','PlantUV','Sward','Landmarks','Water','Firs','FirShade','Reeds','Banks','Foreshore','WaterPlants','LilyShade')) {
     if ($Mode -in @('Reeds','Banks','Foreshore','WaterPlants','Firs')) { $opts+='-ini:Engine:[ConsoleVariables]:Interchange.FeatureFlags.Import.FBX=0' }
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/apply_eden_meadow.py"'))
-    $success=if($Mode -eq 'Foreshore'){'EDEN_FORESHORE_OK'}elseif($Mode -eq 'Banks'){'EDEN_BANKS_OK'}elseif($Mode -in @('Firs','FirShade')){'EDEN_FIRS_OK'}elseif($Mode -in @('WaterPlants','LilyShade')){'EDEN_WATERPLANTS_OK'}elseif($Mode -eq 'Reeds'){'EDEN_REEDS_OK'}elseif($Mode -eq 'PlantUV'){'EDEN_PLANT_UV_OK'}elseif($Mode -eq 'Sward'){'EDEN_SWARD_OK'}elseif($Mode -eq 'Field'){'EDEN_FIELD_OK'}elseif($Mode -eq 'Water'){'EDEN_WATER_OK'}elseif($Mode -eq 'Landmarks'){'EDEN_LANDMARKS_OK'}else{'EDEN_GROUND_OK'}
+    $success=if($Mode -eq 'WildGrass'){'EDEN_WILD_GRADE_OK'}elseif($Mode -eq 'Foreshore'){'EDEN_FORESHORE_OK'}elseif($Mode -eq 'Banks'){'EDEN_BANKS_OK'}elseif($Mode -in @('Firs','FirShade')){'EDEN_FIRS_OK'}elseif($Mode -in @('WaterPlants','LilyShade')){'EDEN_WATERPLANTS_OK'}elseif($Mode -eq 'Reeds'){'EDEN_REEDS_OK'}elseif($Mode -eq 'PlantUV'){'EDEN_PLANT_UV_OK'}elseif($Mode -eq 'Sward'){'EDEN_SWARD_OK'}elseif($Mode -eq 'Field'){'EDEN_FIELD_OK'}elseif($Mode -eq 'Water'){'EDEN_WATER_OK'}elseif($Mode -eq 'Landmarks'){'EDEN_LANDMARKS_OK'}else{'EDEN_GROUND_OK'}
 } elseif ($Mode -eq 'GardenBake') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/bake_eden_ecology.py"'))

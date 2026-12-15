@@ -90,6 +90,10 @@ ROUTE_SECTIONS = {
     "ToShore": ("Y", 700, 4200),
 }
 DUEL_SHOT = ((6450, -1175, 205), (-5, 66), 63)
+# 只改变常驻于庭园子图的旧野草可见性，保留 PCG 草花、泥滩与压草表现。
+GRASS_SHOTS = dict(Cross=DUEL_SHOT, Arena=SHOTS["Arena"], Meadow=SHOTS["Meadow"],
+                   Silt=FORESHORE_SHOTS["Silt"], Shore=SHOTS["Shore"], High=FIELD_SHOTS["High"])
+GRASS_MODES = {"Level": tuple(GRASS_SHOTS), "Hidden": tuple(reversed(GRASS_SHOTS)), "Restored": tuple(GRASS_SHOTS)}
 ENVIRONMENT_SHOTS = dict(Cross=DUEL_SHOT, Arena=SHOTS["Arena"], Bough=SHOTS["Bough"])
 ENVIRONMENT_MODES = {
     mode: tuple(ENVIRONMENT_SHOTS) for mode in (
@@ -505,10 +509,17 @@ def summarize(folder):
         views = DETAIL_SHOTS
     if folder.name.startswith("Diagnose_"):
         modes = DIAGNOSTICS
-    environment = folder.name.startswith(("Environment_", "CrownCost_")) or duel
+    grass = game and "-EdenGrassCost" in log
+    environment = folder.name.startswith(("Environment_", "CrownCost_")) or duel or grass
     if environment:
         result[0] += " " + " ".join(ENVIRONMENT_STATS)
-    if environment and not duel:
+    if grass:
+        views, modes = GRASS_SHOTS, GRASS_MODES
+        for mode, names in modes.items():
+            for name in names:
+                if log.count(f"EDEN_WILD_GRASS {mode}_{name} visible={mode != 'Hidden'} ") != 1:
+                    raise ValueError(f"野草开关读回缺失 {mode}_{name}")
+    elif environment and not duel:
         views, modes = ENVIRONMENT_SHOTS, ENVIRONMENT_MODES
         if folder.name.startswith("CrownCost_"):
             views, modes = CROWN_SHOTS, CROWN_MODES
@@ -559,6 +570,7 @@ def summarize(folder):
         modes["Opening" if opening else "Fight"] = ("Cross",)
         if "EDEN_IMPACT " not in log:
             raise ValueError("未取得命中时刻")
+    grass_gpu = {}
     for mode, names in modes.items():
         for name in names:
             tag = mode + "_" + name
@@ -570,6 +582,19 @@ def summarize(folder):
                 root / (folder.name + "_" + tag + ".csv"), DUEL_SHOT if duel else views[name], environment=environment
             )
             result.append(format_metrics(tag, metrics))
+            if grass:
+                grass_gpu[mode, name] = metrics[4]
+    if grass:
+        # 正反两次可见采样夹住隐藏组。保留负差值，避免把测试波动算成收益。
+        report = ["View LevelGPU_ms HiddenGPU_ms RestoredGPU_ms Delta_ms"]
+        deltas = []
+        for name in views:
+            first, hidden, last = (grass_gpu[mode, name] for mode in ("Level", "Hidden", "Restored"))
+            delta = (first + last) * 0.5 - hidden
+            deltas.append(delta)
+            report.append(f"{name} {first:.4f} {hidden:.4f} {last:.4f} {delta:+.4f}")
+        report.append(f"MeanDelta_ms {sum(deltas) / len(deltas):+.4f}")
+        (folder / "grass_gpu.log").write_text("\n".join(report) + "\n", encoding="utf-8")
     if folder.name.startswith("Route_"):
         if "-EdenCanopyMotion" in log or "EDEN_CANOPY_FRAME " in log:
             verify_pans(folder, log, "Canopy", CANOPY_PANS, CROWN_SHOTS, 60)

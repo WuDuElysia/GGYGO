@@ -37,6 +37,17 @@ def inspect_moon(world, body):
     ue.log(f'EDEN_MOON {render.get_path_name()} bound={moon.get_path_name()} methods={lighting_methods()}')
 
 
+def inspect_wild_grass(mesh):
+    """检查生产包及再次载入的简化模式和常规渲染回退。"""
+    settings = mesh.get_editor_property("nanite_settings")
+    area = settings.get_editor_property("shape_preservation")
+    assert mesh.get_num_sections(0) == 1 and settings.get_editor_property("enabled")
+    assert area == ue.NaniteShapePreservation.PRESERVE_AREA and settings.get_editor_property("position_precision") == 4
+    assert settings.get_editor_property("fallback_target") == ue.NaniteFallbackTarget.PERCENT_TRIANGLES
+    assert settings.get_editor_property("fallback_percent_triangles") == 1.
+    ue.log(f"EDEN_WILD_GRADE {mesh.get_path_name()} shape={area} fallback=1.0")
+
+
 def inspect_surfaces(world=None):
     """冷载后核对实际材质槽、纹理依赖和 mip 设置，不导入或保存资产。"""
     from eden_blueprints import ROOT
@@ -65,7 +76,7 @@ def inspect_surfaces(world=None):
     assert bank.get_editor_property('nanite_settings').get_editor_property('enabled')
     assert 0 < shore <= .4 and bank.get_num_sections(0) == 3
     grass = ue.load_asset(ROOT + '/Meshes/SM_WildGrass')
-    assert grass.get_num_sections(0) == 1 and not grass.get_editor_property('nanite_settings').get_editor_property('enabled')
+    inspect_wild_grass(grass)
     assert grass.get_material(0) == ue.load_asset(ROOT+'/Materials/M_Eden_Reeds')
     if world:
         actors = ue.GameplayStatics.get_all_actors_of_class(world, ue.StaticMeshActor)

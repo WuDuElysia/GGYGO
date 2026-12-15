@@ -11,7 +11,7 @@ from pathlib import Path
 import unreal as ue
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from eden_capture import FRAMES, GAME_MODES, GAME_SHOTS
+from eden_capture import FRAMES, GAME_MODES, GAME_SHOTS, GRASS_MODES, GRASS_SHOTS
 from eden_route import FIRST_X
 from eden_level_mode import GARDEN
 
@@ -199,6 +199,20 @@ def inspect_pond(world, pc, stream, command):
     ue.log("EDEN_POND_CHECK_OK")
 
 
+def wild_grass(world):
+    """只取原网格所在的实例，保留独立的交互草和树冠。"""
+    path = "/Game/Map/Eden/Meshes/SM_WildGrass.SM_WildGrass"
+    parts = []
+    for actor in GS.get_all_actors_of_class(world, ue.StaticMeshActor):
+        part = actor.static_mesh_component
+        mesh = part.get_editor_property("static_mesh")
+        if mesh and mesh.get_path_name() == path:
+            parts.append(part)
+    part, = parts
+    assert part.is_visible() and part.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION
+    return part
+
+
 def survey():
     if "-game" not in ue.SystemLibrary.get_command_line().lower().split():
         raise RuntimeError("本入口只用于独立游戏进程")
@@ -242,7 +256,9 @@ def survey():
         return
     stream = GS.get_streaming_level(world, GARDEN)
     assert stream, "星庭缺少庭园子关卡"
-    cameras = {name: spawn_view(world, shot) for name, shot in GAME_SHOTS.items()}
+    isolate = "-EdenGrassCost" in ue.SystemLibrary.get_command_line().split()
+    views, modes = (GRASS_SHOTS, GRASS_MODES) if isolate else (GAME_SHOTS, GAME_MODES)
+    cameras = {name: spawn_view(world, shot) for name, shot in views.items()}
     if any(p.startswith("-EdenCollection=") for p in ue.SystemLibrary.get_command_line().split()):
         yield from follow_collection(world, pc, cameras, stream, command)
         assert pc.get_controlled_pawn() == pawn and abs(pawn.get_actor_location().x - FIRST_X) < 200
@@ -255,7 +271,10 @@ def survey():
     from eden_residency import check_ecology
 
     reference = None
-    for mode, names in GAME_MODES.items():
+    grass = None
+    for mode, names in modes.items():
+        if grass:
+            grass.set_visibility(mode != "Hidden")
         for name in names:
             tag = f"{mode}_{name}"
             pc.set_view_target_with_blend(cameras[name], 0.0)
@@ -265,7 +284,14 @@ def survey():
             assert stream.is_level_visible(), f"{tag} 庭园尚未显示，不能作为性能样本"
             if name == "Shore" or reference is None:
                 _, reference = check_ecology(world, tag, True, True, False, reference, OUT)
-            position, _, fov = GAME_SHOTS[name]
+            if isolate:
+                if not grass:
+                    grass = wild_grass(world)
+                assert grass.is_visible() == (mode != "Hidden"), tag
+                mesh = grass.get_editor_property("static_mesh")
+                # 网格构建设置由编辑器冷读。独立游戏只回读实际参与绘制的组件。
+                ue.log(f"EDEN_WILD_GRASS {tag} visible={grass.is_visible()} mesh={mesh.get_path_name()}")
+            position, _, fov = views[name]
             assert (view.get_camera_location() - ue.Vector(*position)).length() < 1, tag
             assert abs(view.get_fov_angle() - fov) < 0.01, tag
             ue.log(f"EDEN_GAME_VIEW {tag} fov={fov} pawn={pawn.get_actor_location()}")

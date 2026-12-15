@@ -47,6 +47,21 @@ def apply():
     need(not editor.get_game_world(), "不能在 PIE 中制作")
     dirty = {p.get_name() for p in ue.EditorLoadingAndSavingUtils.get_dirty_content_packages()}
     need(not any(p.startswith(ROOT + "/") for p in dirty), "星庭已有未保存内容")
+    if OUT.name.startswith("WildGrass_"):
+        from build_eden import grade_wild_grass
+        from walk_eden import inspect_wild_grass
+
+        grass = need(AS.load_asset(ROOT+"/Meshes/SM_WildGrass"), "缺少野草网格")
+        reeds = need(AS.load_asset(ROOT+"/Materials/M_Eden_Reeds"), "缺少野草材质")
+        need(grass.get_material(0) == reeds and len(grass.get_editor_property("static_materials")) == 1,
+             "野草材质有变化，保留现场")
+        changed = grade_wild_grass(grass)
+        ue.SystemLibrary.execute_console_command(editor.get_editor_world(), "Editor.AsyncAssetCompilationFinishAll")
+        inspect_wild_grass(grass)
+        if changed:
+            save(grass)
+        ue.log(f"EDEN_WILD_GRADE_OK changed={changed}")
+        return
     if OUT.name.startswith(("Firs_", "FirShade_")):
         from build_eden import SOURCE, import_one
         from eden_conifers import ATLAS, KEYS, make_tree
