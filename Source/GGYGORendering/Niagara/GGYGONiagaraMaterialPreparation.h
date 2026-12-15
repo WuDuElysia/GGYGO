@@ -82,6 +82,11 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category="Niagara Preparation")
 	void Start();
+	/** 提前加载系统时显式选择分帧提交。仅未 Cook 编辑器下使用配置的软预算。
+	 *  与 Start 共用同一请求和终态，调用方仍负责持有、取消及等待 Ready。实际激活组件沿用 Start。
+	 */
+	UFUNCTION(BlueprintCallable, Category="Niagara Preparation")
+	void StartPreload();
 	UFUNCTION(BlueprintCallable, Category="Niagara Preparation")
 	void Cancel();
 	UFUNCTION(BlueprintPure, Category="Niagara Preparation")
@@ -94,6 +99,7 @@ public:
 
 	virtual void BeginDestroy() override;
 private:
+	void StartInternal(bool bPreload);
 	void Advance();
 	void Finish(EGGYGONiagaraMaterialPreparationState NewState, FString Reason);
 	void Detach();

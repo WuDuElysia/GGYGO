@@ -14,6 +14,7 @@ param(
     [switch]$ShortSlice,
     [switch]$LoadingThread,
     [switch]$EdenProfile,
+    [switch]$CancelPreload,
     [switch]$TraceOpening,
     [ValidateSet('Idle','Flame')][string]$OpeningLead,
     [switch]$RefreshPondMask,
@@ -75,6 +76,7 @@ if ($DuelApproach -and $TraceOpening -and !$AsyncEncounter) { throw '连续进�
 if ($ShortSlice -and (!$DuelApproach -or !$AsyncEncounter)) { throw '加载时间片对照只用于连续异步进场' }
 if (($LoadingThread -or $EdenProfile) -and !$GameDuel -and $Mode -notin @('Residency','Game')) { throw '加载设置只用于独立游戏进程' }
 if ($EdenProfile -and ($LoadingThread -or $CollectionStudy)) { throw '测星庭配置时不能再覆盖加载或回收设置' }
+if ($CancelPreload -and !($EdenProfile -and $AsyncEncounter -and $DuelApproach)) { throw '预载取消复验需要星庭配置及过门异步进场' }
 if ($GameDuel) {
     if (!$duel -or !$SwapChain) { throw '独立游戏首战需要 Duel 或 DuelStill 与原生窗口' }
     $DuelOpening=$true
@@ -163,7 +165,9 @@ if ($Mode -eq 'Build') {
     if ($InspectCaustics) { $opts+='-EdenInspectCaustics' }
     $success=if ($BoundaryTurns){'EDEN_BOUNDARY_OK'}elseif ($Mode -eq 'Residency'){'EDEN_RESIDENCY_OK'}elseif($Mode -eq 'WaterCheck'){'EDEN_POND_CHECK_OK'}else{'EDEN_GAME_VIEWS_OK'}
     if ($GameDuel) { $opts+='-EdenGameDuel'; $success='EDEN_GAME_DUEL_OK' }
+    if ($DuelApproach -and $AsyncEncounter) { $opts+='-LogCmds="LogGGYGONiagaraPreparation Verbose"' }
     if ($AsyncEncounter) { $opts+='-EdenAsyncEncounter' }
+    if ($CancelPreload) { $opts+='-EdenCancelPreload' }
     if ($DuelApproach) { $opts+='-EdenDuelApproach' }
     if ($ShortSlice) { $opts+='-EdenShortSlice' }
     if ($LoadingThread) { $opts+='-AsyncLoadingThread' }

@@ -228,24 +228,55 @@ class Battle:
             yield
         yield from self.photo(world, "Prepare_Cross")
 
+    @staticmethod
+    def cancel_preload(world, systems):
+        """在启动帧取消未完成的预载。后继仍须独立经过材质与渲染线程检查。"""
+        request = ue.GGYGONiagaraMaterialPreparation.create_for_system_assets(world, world, systems)
+        state = ue.GGYGONiagaraMaterialPreparationState
+        assert request
+        request.start_preload()
+        assert request.get_state() == state.PENDING, "未覆盖待完成的预载"
+        request.cancel()
+        request.start()
+        assert request.get_state() == state.CANCELLED
+        ue.log(f"EDEN_PRELOAD_CANCELLED request={request.get_path_name()}")
+        return request
+
     def request_flame(self, world):
         path = "/Game/Characters/Boss/Kevin/DemonBattle/FX/BladeFire/BP_Kevin_FlamePreparation"
+        frame = ue.SystemLibrary.get_frame_count()
         start = time.perf_counter()
         flame = ue.load_class(None, path + ".BP_Kevin_FlamePreparation_C")
         systems = list(ue.get_default_object(flame).get_editor_property("FlameSystems"))
         assert systems and all(systems), path
+        resolved = time.perf_counter()
         ue.log(f"EDEN_FLAME_SUBMIT {[s.get_path_name() for s in systems]}")
+        cancelled = None
+        if "-EdenCancelPreload" in ue.SystemLibrary.get_command_line().split():
+            cancelled = self.cancel_preload(world, systems)
+            yield
+            frame = ue.SystemLibrary.get_frame_count()
+            start = resolved = time.perf_counter()
         request = ue.GGYGONiagaraMaterialPreparation.create_for_system_assets(world, world, systems)
         assert request, "无法创建剑焰材质准备请求"
         state = ue.GGYGONiagaraMaterialPreparationState
         try:
-            request.start()
-            ue.log(f"EDEN_FLAME_START elapsed_ms={(time.perf_counter()-start)*1000:.2f}")
+            created = time.perf_counter()
+            request.start_preload()
+            submitted = time.perf_counter()
+            ue.log(f"EDEN_FLAME_START elapsed_ms={(submitted-start)*1000:.2f} frame={frame} "
+                   f"resolve_ms={(resolved-start)*1000:.2f} create_ms={(created-resolved)*1000:.2f} "
+                   f"start_ms={(submitted-created)*1000:.2f}")
             while request.get_state() == state.PENDING:
                 assert time.perf_counter() - start < 10., "剑焰材质准备超时"
                 yield
             assert request.get_state() == state.READY, request.get_error()
-            ue.log(f"EDEN_FLAME_READY elapsed_ms={(time.perf_counter()-start)*1000:.2f}")
+            finished = time.perf_counter()
+            if cancelled:
+                assert cancelled != request and cancelled.get_state() == state.CANCELLED
+                ue.log(f"EDEN_PRELOAD_REPLACEMENT request={request.get_path_name()}")
+            ue.log(f"EDEN_FLAME_READY elapsed_ms={(finished-start)*1000:.2f} "
+                   f"frame={ue.SystemLibrary.get_frame_count()} wait_ms={(finished-submitted)*1000:.2f}")
         finally:
             if request.get_state() == state.PENDING:
                 request.cancel()

@@ -502,6 +502,37 @@ def verify_duel_inputs(log):
         raise ValueError("同步对照出现了异步请求")
 
 
+def verify_preload(log):
+    """核对星庭预载与原生材质请求，保证玩家入口没被推迟、取消的请求没再推进。"""
+    markers = re.findall(r"\[Rendering/NiagaraPreparation\] Request=(\S+) Owner=(\S+) State=(\w+) "
+                         r"StartFrame=(\d+) EndFrame=(\d+)", log)
+    pawn, = [state for _, owner, state, _, _ in markers if owner.endswith(".PawnExtensionComponent")]
+    if pawn != "Ready" or log.index(".PawnExtensionComponent State=Ready ") > log.index("EDEN_APPROACH_BEGIN"):
+        raise ValueError("玩家材质未完成准备")
+    world = "/Game/Map/Eden/L_Eden.L_Eden"
+    preloads = [(name, state, int(start), int(end)) for name, owner, state, start, end in markers if owner == world]
+    cancelled = "-EdenCancelPreload" in log
+    if [state for _, state, _, _ in preloads] != (["Cancelled", "Ready"] if cancelled else ["Ready"]):
+        raise ValueError("剑焰预载终态缺失或重复")
+    start_frame, = re.findall(r"EDEN_FLAME_START elapsed_ms=[\d.]+ frame=(\d+)", log)
+    ready_frame, = re.findall(r"EDEN_FLAME_READY elapsed_ms=[\d.]+ frame=(\d+)", log)
+    if not (int(start_frame) == preloads[-1][2] <= preloads[-1][3] <= int(ready_frame)):
+        raise ValueError("剑焰启动或就绪帧与实际请求不符")
+    deferred = re.findall(r"\[Rendering/NiagaraPreparation\] Defer=(\S+) Frame=(\d+)", log)
+    bounds = {name: (start, end) for name, _, start, end in preloads}
+    if len(deferred) != len(set(deferred)):
+        raise ValueError("同一请求在同一帧重复挂起")
+    for name, frame in deferred:
+        if name not in bounds or not bounds[name][0] <= int(frame) <= bounds[name][1]:
+            raise ValueError(f"非预载或已结束的请求延后提交 {name}")
+    if cancelled:
+        (old, _, start, stop), (new, _, resumed, _) = preloads
+        if (start != stop or resumed <= stop or old == new or (old, str(start)) not in deferred
+                or f"EDEN_PRELOAD_CANCELLED request={old}" not in log
+                or f"EDEN_PRELOAD_REPLACEMENT request={new}" not in log):
+            raise ValueError("未在分帧提交期间取消并用新请求接替")
+
+
 def approach_report(folder, log, path):
     """从白光落点到首次交手连续统计。用引擎帧号对齐，空场、资源准备和所有长帧都留在总样本。"""
     active = not folder.name.startswith("DuelStill_")
@@ -535,6 +566,8 @@ def approach_report(folder, log, path):
     ready = None
     if "-EdenAsyncEncounter" in log:
         ready = frame("APPROACH_READY") - begin
+        if "EDEN_MATERIAL_BUDGET " in log or "-EdenCancelPreload" in log:
+            verify_preload(log)
         if not (0 <= load < ready < arrived and log.index("EDEN_BOSS_CALLBACK") < log.index("EDEN_FLAME_START")
                 < log.index("EDEN_FLAME_READY") < log.index("EDEN_APPROACH_READY")):
             raise ValueError("进场结束前定义或材质尚未就绪")

@@ -17,6 +17,8 @@
 #include "VertexFactory.h"
 #if WITH_EDITOR
 #include "AssetCompilingManager.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/CoreDelegates.h"
 #endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogGGYGONiagaraPreparation, Log, All);
@@ -24,6 +26,12 @@ DEFINE_LOG_CATEGORY_STATIC(LogGGYGONiagaraPreparation, Log, All);
 namespace
 {
 	constexpr float PreparationTimeoutSeconds = 60.0f;
+
+#if WITH_EDITOR
+	TAutoConsoleVariable<float> CVarPreloadSubmitBudgetMs(
+		TEXT("GGYGO.Niagara.PreloadSubmitBudgetMs"), 0.0f,
+		TEXT("单次 Niagara 系统预载每帧提交材质编译的软预算（毫秒）。非正值不限制，单份材质不拆分。"));
+#endif
 
 	struct FPreparedMaterial
 	{
@@ -77,6 +85,22 @@ struct FGGYGONiagaraPreparationWork
 	bool bReadingRenderResources = false;
 	bool bAdvancing = false;
 	FString WaitingOn;
+#if WITH_EDITOR
+	// 预载请求开始时读取预算。编译通知可能在同一帧多次进入，仅累计本请求实际提交耗时。
+	double SubmitBudgetMs = 0.0;
+	double SubmittedMs = 0.0;
+	uint64 SubmissionFrame = 0;
+	FDelegateHandle NextSubmission;
+
+	void ClearNextSubmission()
+	{
+		if (NextSubmission.IsValid())
+		{
+			FCoreDelegates::OnBeginFrame.Remove(NextSubmission);
+			NextSubmission.Reset();
+		}
+	}
+#endif
 };
 
 void UGGYGONiagaraMaterialPreparationWorld::Initialize(FSubsystemCollectionBase& Collection)
@@ -136,6 +160,16 @@ UGGYGONiagaraMaterialPreparation* UGGYGONiagaraMaterialPreparation::CreateForCom
 
 void UGGYGONiagaraMaterialPreparation::Start()
 {
+	StartInternal(false);
+}
+
+void UGGYGONiagaraMaterialPreparation::StartPreload()
+{
+	StartInternal(true);
+}
+
+void UGGYGONiagaraMaterialPreparation::StartInternal(bool bPreload)
+{
 	check(IsInGameThread());
 	const TStrongObjectPtr<ThisClass> KeepAlive(this);
 	if (bStarted || State != EGGYGONiagaraMaterialPreparationState::Pending) { return; }
@@ -161,6 +195,8 @@ void UGGYGONiagaraMaterialPreparation::Start()
 	WorldCleanupHandle = FWorldDelegates::OnWorldCleanup.AddUObject(this, &ThisClass::OnWorldCleanup);
 	World->GetTimerManager().SetTimer(TimeoutHandle, this, &ThisClass::OnTimeout, PreparationTimeoutSeconds, false);
 #if WITH_EDITOR
+	// 角色首次输入也依赖系统集合。只有调用方明确选择提前加载时才允许跨帧提交。
+	if (bPreload && !RequestedSystems.IsEmpty()) { Work->SubmitBudgetMs = CVarPreloadSubmitBudgetMs.GetValueOnGameThread(); }
 	// 编译管理器仍唯一推进原生工作。通知只请求重读，不从其它线程访问 UObject/资源。
 	const TWeakObjectPtr<ThisClass> WeakThis(this);
 	const auto Wake = [WeakThis]()
@@ -188,6 +224,15 @@ void UGGYGONiagaraMaterialPreparation::Advance()
 {
 	check(IsInGameThread());
 	if (State != EGGYGONiagaraMaterialPreparationState::Pending || !Work || Work->bAdvancing || Work->bReadingRenderResources) { return; }
+#if WITH_EDITOR
+	if (Work->SubmissionFrame != GFrameCounter)
+	{
+		Work->ClearNextSubmission();
+		Work->SubmissionFrame = GFrameCounter;
+		Work->SubmittedMs = 0.0;
+	}
+	else if (Work->NextSubmission.IsValid()) { return; }
+#endif
 	const TStrongObjectPtr<ThisClass> KeepAlive(this);
 	TGuardValue<bool> Advancing(Work->bAdvancing, true);
 	UWorld* World = RequestedWorld.Get();
@@ -262,7 +307,19 @@ void UGGYGONiagaraMaterialPreparation::Advance()
 		}
 		if (!Resource->IsGameThreadShaderMapComplete())
 		{
+			// 仅推迟下一次提交。下一帧从头解析当前绑定，不跨帧保留遍历位置或假定材质未变。
+			if (Work->SubmitBudgetMs > 0.0 && Work->SubmittedMs >= Work->SubmitBudgetMs)
+			{
+				Work->WaitingOn = Binding.Source + TEXT(" Material=") + Material->GetPathName();
+				Work->NextSubmission = FCoreDelegates::OnBeginFrame.AddUObject(this, &ThisClass::Advance);
+				UE_LOG(LogGGYGONiagaraPreparation, Verbose,
+					TEXT("[Rendering/NiagaraPreparation] Defer=%s Frame=%llu SubmittedMs=%.3f"),
+					*GetPathName(), static_cast<unsigned long long>(GFrameCounter), Work->SubmittedMs);
+				return;
+			}
+			const double BeforeSubmit = FPlatformTime::Seconds();
 			Resource->SubmitCompileJobs_GameThread(EShaderCompileJobPriority::High);
+			Work->SubmittedMs += (FPlatformTime::Seconds() - BeforeSubmit) * 1000.0;
 			bFinished = Resource->IsCompilationFinished();
 			if (State != EGGYGONiagaraMaterialPreparationState::Pending) { return; }
 			if (Material->GetMaterialResource(Work->Platform) != Resource)
@@ -417,6 +474,7 @@ void UGGYGONiagaraMaterialPreparation::Detach()
 	MaterialCompiledHandle.Reset();
 	if (Work)
 	{
+		Work->ClearNextSubmission();
 		for (const auto& Item : Work->SystemCompiledHandles)
 		{
 			if (UNiagaraSystem* System = Item.Key.Get()) { System->OnSystemCompiled().Remove(Item.Value); }

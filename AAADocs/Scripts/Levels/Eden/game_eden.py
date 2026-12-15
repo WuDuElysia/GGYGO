@@ -230,6 +230,10 @@ def survey():
         ue.log(f"EDEN_PROFILE force={values[0]} pending={values[1]} incremental={values[2]}")
         if values != (0, 1, 0):
             raise RuntimeError(f"星庭独立配置的流送回收设置不符 {values}")
+        budget = ue.SystemLibrary.get_console_variable_float_value("GGYGO.Niagara.PreloadSubmitBudgetMs")
+        ue.log(f"EDEN_MATERIAL_BUDGET ms={budget:.2f}")
+        if budget != 2.0:
+            raise RuntimeError(f"星庭预载提交预算不符 {budget}")
 
     def command(text):
         ue.SystemLibrary.execute_console_command(world, text, pc)
