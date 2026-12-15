@@ -383,7 +383,7 @@ class GameDuel(Battle):
                 ue.log("EDEN_BOSS_RELEASE requested")
         ue.log("EDEN_GAME_DUEL_OK")
 
-    def play(self, world, pc, pawn, spawn_view):
+    def ascend(self, world, pc, pawn):
         from eden_level_mode import GARDEN
 
         ctx = world, None, pc, pawn
@@ -398,6 +398,10 @@ class GameDuel(Battle):
         gate = pawn.get_actor_location()
         assert abs(gate.x) < 160 and abs(gate.y) < 100 and 0 < gate.z < 180 and stream.is_level_visible(), gate
         ue.log(f"EDEN_GAME_GATE {gate}")
+        return ctx, stream
+
+    def play(self, world, pc, pawn, spawn_view):
+        ctx, stream = yield from self.ascend(world, pc, pawn)
         asset_id = ue.PrimaryAssetId()
         assert asset_id.import_text("GGYGOBossDefinition:"+BOSS.rsplit("/", 1)[1])
         flags = ue.SystemLibrary.get_command_line().split()

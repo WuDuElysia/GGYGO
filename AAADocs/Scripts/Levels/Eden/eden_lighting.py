@@ -1,4 +1,6 @@
-"""星庭的月光、雾层及局部照明。仅在编辑器中创建和配置本关灯具。"""
+"""@file eden_lighting.py
+@brief 星庭的月光、雾层及局部照明。仅在编辑器中创建和配置本关灯具。
+"""
 
 import unreal as ue
 from eden_blueprints import need
@@ -20,6 +22,45 @@ POOLS = [
 
 
 KEY_LIGHT_TAG = 'GGYGO.KeyLight'
+# 保留战区和树前的体积光，林带远侧交给指数雾。不加人物跟随灯。
+VOLUME_DISTANCE_CM = 7350.0
+SHADOW_GRADE = {
+    'color_correction_shadows_max': 0.084,
+    'color_gamma_shadows': ue.Vector4(1.198, 1.195, 1.161, 1.0),
+    'color_gain_shadows': ue.Vector4(0.859, 0.923, 1.047, 1.0),
+}
+
+
+def grade_matches(settings, field, target):
+    if not settings.get_editor_property('override_' + field):
+        return False
+    value = settings.get_editor_property(field)
+    if isinstance(target, ue.Vector4):
+        return all(abs(getattr(value, axis) - getattr(target, axis)) < 1.e-5 for axis in 'xyzw')
+    return abs(value - target) < 1.e-5
+
+
+def configure_shadows(mist, pp):
+    """仅调整夜景低亮度区间和体积雾范围，保留月光、曝光及水面反射。"""
+    need(pp.get_editor_property('unbound') and pp.get_editor_property('enabled'), '缺少生效的全局夜景体积')
+    need(mist.get_editor_property('enable_volumetric_fog'), '山谷体积雾已关闭')
+    settings = pp.get_editor_property('settings')
+    changed = False
+    for field, target in SHADOW_GRADE.items():
+        if grade_matches(settings, field, target):
+            continue
+        if not changed:
+            pp.modify()
+        settings.set_editor_property('override_' + field, True)
+        settings.set_editor_property(field, target)
+        changed = True
+    if changed:
+        pp.set_editor_property('settings', settings)
+    if mist.get_editor_property('volumetric_fog_distance') != VOLUME_DISTANCE_CM:
+        mist.modify()
+        mist.set_volumetric_fog_distance(VOLUME_DISTANCE_CM)
+        changed = True
+    return changed
 
 
 def lighting_methods():
@@ -116,7 +157,6 @@ def illuminate(garden, current=None):
     mist.set_directional_inscattering_exponent(14.0)
     mist.set_directional_inscattering_color(ue.LinearColor(0.5, 0.478, 0.429))
     mist.set_volumetric_fog(True)
-    mist.set_volumetric_fog_distance(12800.0)
     mist.set_volumetric_fog_scattering_distribution(0.57)
     mist.set_volumetric_fog_extinction_scale(0.82)
 
@@ -127,7 +167,6 @@ def illuminate(garden, current=None):
         ('auto_exposure_min_brightness', 0.0),
         ('auto_exposure_max_brightness', 0.0),
         ('auto_exposure_bias', 0.04),
-        ('color_gain_shadows', ue.Vector4(0.927, 0.963, 1.086, 1.0)),
         ('color_gain_highlights', ue.Vector4(1.083, 1.03, 0.931, 1.0)),
         ('color_contrast', ue.Vector4(1.0, 1.0, 1.0, 1.047)),
         ('bloom_intensity', 0.857),
@@ -138,6 +177,7 @@ def illuminate(garden, current=None):
         settings.set_editor_property('override_' + field, True)
         settings.set_editor_property(field, value)
     pp.set_editor_property('settings', settings)
+    configure_shadows(mist, pp)
     configure_lighting(moon, pp)
 
 

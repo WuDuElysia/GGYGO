@@ -258,6 +258,11 @@ def survey():
     pawn = pc.get_controlled_pawn()
     assert pawn.get_class().get_name() == "BP_PC_Pyrios_C", pawn
     assert abs(pawn.get_actor_location().x - FIRST_X) < 200, pawn.get_actor_location()
+    if OUT.name.startswith("LightCheck_"):
+        from eden_subject import inspect_subject
+
+        yield from inspect_subject(world, pc, pawn, spawn_view)
+        return
     if "-EdenGameDuel" in ue.SystemLibrary.get_command_line().split():
         from eden_encounter import GameDuel
 

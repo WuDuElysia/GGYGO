@@ -1,7 +1,7 @@
 # @file run_eden.ps1
 # @brief 星庭离线样件、UE 5.9 副本制作或独立单人试走，永不接管已打开的编辑器。
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Wade','Environment','CrownCost','Pond','Detail','Botany','Forest','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','WaterCheck','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','PlantUV','Sward','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','GardenBake','Firs','FirShade','Banks','Foreshore','WildGrass','CrownShade','WaterPlants','LilyShade','Reeds','ReedView','LilyView','FirView')][string]$Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Wade','Environment','CrownCost','Pond','Detail','Botany','Forest','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','WaterCheck','LightCheck','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','PlantUV','Sward','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','GardenBake','Firs','FirShade','Banks','Foreshore','WildGrass','CrownShade','WaterPlants','LilyShade','Reeds','ReedView','LilyView','FirView')][string]$Mode,
     [switch]$PondMotion,
     [switch]$ShorePan,
     [switch]$ForeshorePan,
@@ -14,6 +14,7 @@ param(
     [switch]$ShortSlice,
     [switch]$LoadingThread,
     [switch]$EdenProfile,
+    [switch]$GradeOnly,
     [switch]$CancelPreload,
     [switch]$TraceOpening,
     [ValidateSet('Idle','Flame')][string]$OpeningLead,
@@ -38,10 +39,12 @@ param(
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '../../../..')).Path
 if ($FarOnly -and $Mode -ne 'FieldView') { throw '最远层标色只适用于 FieldView' }
-if ($SwapChain -and $Mode -notin @('Game','Residency','Route','Duel','DuelStill')) { throw '交换链对照只用于独立游戏、试走或临时战斗' }
+if ($SwapChain -and $Mode -notin @('Game','LightCheck','Residency','Route','Duel','DuelStill')) { throw '交换链对照只用于独立游戏、试走或临时战斗' }
 if ($GrassCost -and ($Mode -ne 'Game' -or $CollectionStudy)) { throw '野草对照只用于独立游戏固定镜位' }
 if ($LeafViews -and ($Mode -ne 'Game' -or $GrassCost -or $CollectionStudy)) { throw '神树特写只用于独立游戏固定镜位' }
 if ($BoundaryTurns -and $Mode -ne 'Residency') { throw '反复跨预载边界只用于独立游戏分区测试' }
+if ($Mode -eq 'LightCheck' -and !$SwapChain) { throw '战区角色取景需要原生窗口' }
+if ($GradeOnly -and $Mode -ne 'Lighting') { throw '暗部与薄雾单独制作需选 Lighting' }
 if ($CollectionStudy -in @('Streamed','Soft') -and $Mode -ne 'Residency') { throw '流送回收对照只用于独立游戏分区测试' }
 if ($RefreshBower -and $Mode -ne 'CrownShade') { throw '只在神树材质制作时更新叶簇与静态倒影' }
 if ($CollectionStudy -and $Mode -notin @('Game','Route','Residency')) { throw '回收对照仅限独立取景、分区往返及路线试走' }
@@ -74,7 +77,7 @@ if ($AsyncEncounter -and !$GameDuel) { throw '遭遇异步对照仅用于独立�
 if ($DuelApproach -and (!$GameDuel -or $OpeningLead)) { throw '连续进场需要独立游戏，不能混用分段准备' }
 if ($DuelApproach -and $TraceOpening -and !$AsyncEncounter) { throw '连续进场的跟踪只用于过门异步加载' }
 if ($ShortSlice -and (!$DuelApproach -or !$AsyncEncounter)) { throw '加载时间片对照只用于连续异步进场' }
-if (($LoadingThread -or $EdenProfile) -and !$GameDuel -and $Mode -notin @('Residency','Game')) { throw '加载设置只用于独立游戏进程' }
+if (($LoadingThread -or $EdenProfile) -and !$GameDuel -and $Mode -notin @('Residency','Game','LightCheck')) { throw '加载设置只用于独立游戏进程' }
 if ($EdenProfile -and ($LoadingThread -or $CollectionStudy)) { throw '测星庭配置时不能再覆盖加载或回收设置' }
 if ($CancelPreload -and !($EdenProfile -and $AsyncEncounter -and $DuelApproach)) { throw '预载取消复验需要星庭配置及过门异步进场' }
 if ($GameDuel) {
@@ -84,7 +87,7 @@ if ($GameDuel) {
 $measure=$duel -or $Mode -in @('Measure','Wade','Environment','CrownCost','Pond','Detail','Botany','Forest','Diagnose','Shadows','Timing','Pacing','Queue','Route')
 $map=Join-Path $root 'Content/Map/Eden/L_Eden.umap'
 if ($Mode -eq 'Build' -and (Test-Path -LiteralPath $map)) { throw '星庭地图已经存在，拒绝覆盖' }
-if (($measure -or $Mode -in @('Walk','Game','Residency','WaterCheck','Lighting','CrownShadows','Load','Entry','Inherit','GardenLayer','GardenBake')) -and !(Test-Path -LiteralPath $map)) { throw '星庭尚未制作' }
+if (($measure -or $Mode -in @('Walk','Game','Residency','WaterCheck','LightCheck','Lighting','CrownShadows','Load','Entry','Inherit','GardenLayer','GardenBake')) -and !(Test-Path -LiteralPath $map)) { throw '星庭尚未制作' }
 if (Test-Path -LiteralPath (Join-Path $Engine '.egstore/.lock')) { throw 'Epic 安装器正在占用引擎' }
 $busy=Get-CimInstance -ClassName Win32_Process -Filter "Name LIKE 'UnrealEditor%' OR Name LIKE 'GGYGO%' OR Name LIKE 'UnrealBuildTool%' OR Name LIKE 'UnrealHeaderTool%' OR Name LIKE 'LiveCodingConsole%' OR Name LIKE 'ShaderCompileWorker%' OR Name='dotnet.exe'" |
     Where-Object { $_.Name -ne 'dotnet.exe' -or $_.CommandLine -match 'UnrealBuildTool|UnrealHeaderTool' }
@@ -156,7 +159,7 @@ if ($Mode -eq 'Build') {
     $opts+=@('-ini:Engine:[ConsoleVariables]:Interchange.FeatureFlags.Import.FBX=0',
         ('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/build_eden.py"'))
     $success='EDEN_MAP_OK'
-} elseif ($GameDuel -or $Mode -in @('Game','Residency','WaterCheck')) {
+} elseif ($GameDuel -or $Mode -in @('Game','Residency','WaterCheck','LightCheck')) {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('/Game/Map/Eden/L_Eden','-game','-ResX=1920','-ResY=1080','-windowed','-ForceRes',
         '-csvGpuStats','-NoVSync','-NoScreenMessages',
@@ -165,6 +168,7 @@ if ($Mode -eq 'Build') {
     if ($InspectCaustics) { $opts+='-EdenInspectCaustics' }
     $success=if ($BoundaryTurns){'EDEN_BOUNDARY_OK'}elseif ($Mode -eq 'Residency'){'EDEN_RESIDENCY_OK'}elseif($Mode -eq 'WaterCheck'){'EDEN_POND_CHECK_OK'}else{'EDEN_GAME_VIEWS_OK'}
     if ($GameDuel) { $opts+='-EdenGameDuel'; $success='EDEN_GAME_DUEL_OK' }
+    if ($Mode -eq 'LightCheck') { $success='EDEN_SUBJECT_OK' }
     if ($DuelApproach -and $AsyncEncounter) { $opts+='-LogCmds="LogGGYGONiagaraPreparation Verbose"' }
     if ($AsyncEncounter) { $opts+='-EdenAsyncEncounter' }
     if ($CancelPreload) { $opts+='-EdenCancelPreload' }
@@ -211,6 +215,9 @@ if ($Mode -eq 'Build') {
     if ($Mode -eq 'CrownShadows') {
         $opts+='-EdenCrownShadows'
         $success='EDEN_CROWN_SHADOWS_OK'
+    } elseif ($GradeOnly) {
+        $opts+='-EdenGradeOnly'
+        $success='EDEN_GRADE_OK'
     } else { $success='EDEN_LIGHTING_OK' }
 } else {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
@@ -289,7 +296,7 @@ if (($LoadingThread -or $EdenProfile) -and !(Select-String -LiteralPath $log -Si
 # 编辑器会临时修补用途，独立游戏则可能回退到默认材质。两种都不能作为正式材质通过。
 $usageIssue='M_Eden_.*(needed to set usage flag|missing usage flag|Default Material will be used)|Failed to compile Material .*M_Eden_'
 if (Select-String -LiteralPath $log -Pattern $usageIssue -Quiet) { throw "星庭材质用途缺失或编译失败，查看 $log" }
-if ($Mode -in @('Residency','WaterCheck') -and (Select-String -LiteralPath $log -SimpleMatch ': Error:' -Quiet)) {
+if ($Mode -in @('Residency','WaterCheck','LightCheck') -and (Select-String -LiteralPath $log -SimpleMatch ': Error:' -Quiet)) {
     throw "驻留已测完，运行或退出仍有错误，查看 $log"
 }
 if ($Mode -in @('FieldView','ReedView','LilyView','FirView') -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_FIELD_VIEW_OK' -Quiet)) {

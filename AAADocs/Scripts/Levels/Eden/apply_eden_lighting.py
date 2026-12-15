@@ -10,7 +10,7 @@ import unreal as ue
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eden_blueprints import AS, ROOT, need
-from eden_lighting import configure_lighting
+from eden_lighting import configure_lighting, configure_shadows
 from eden_pcg import GRAPH, WIND_MESHES, WIND_STOP_CM
 
 LEVEL = ROOT + "/L_Eden"
@@ -75,7 +75,9 @@ def apply():
     if "-EdenCrownShadows" in ue.SystemLibrary.get_command_line().split():
         apply_crown_shadows(world)
         return
-    graph = need(AS.load_asset(GRAPH), GRAPH)
+    grade_only = "-EdenGradeOnly" in ue.SystemLibrary.get_command_line().split()
+    if not grade_only:
+        graph = need(AS.load_asset(GRAPH), GRAPH)
     saving = ue.EditorLoadingAndSavingUtils
     for package in [*saving.get_dirty_map_packages(), *saving.get_dirty_content_packages()]:
         need(package.get_name() not in (LEVEL, GRAPH), "检测到已有修改 " + package.get_name())
@@ -87,8 +89,19 @@ def apply():
         need(len(matches) == 1, f"需要唯一的 {label}，实际 {len(matches)}")
         return matches[0]
 
-    moon = by_label(ue.DirectionalLight, "月光")
     pp = by_label(ue.PostProcessVolume, "夜景曝光与柔光")
+    if grade_only:
+        fog = by_label(ue.ExponentialHeightFog, "山谷薄雾")
+        need(all(a.get_outermost().get_name() == LEVEL for a in (pp, fog)), "夜景体积或薄雾不在主关卡")
+        mist = need(fog.get_component_by_class(ue.ExponentialHeightFogComponent), "没有山谷薄雾组件")
+        changed = configure_shadows(mist, pp)
+        need(not configure_shadows(mist, pp), "调整后夜景参数读回不符")
+        if changed:
+            need(saving.save_map(world, LEVEL), "主关卡保存失败")
+        ue.log(f"EDEN_GRADE_OK map={changed}")
+        return
+
+    moon = by_label(ue.DirectionalLight, "月光")
     wind = wind_entries(graph)
     field = "world_position_offset_disable_distance"
     map_changed = configure_lighting(moon, pp)
