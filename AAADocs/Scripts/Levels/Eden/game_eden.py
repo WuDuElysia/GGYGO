@@ -1,5 +1,5 @@
 """@file game_eden.py
-@brief 独立 -game 的星庭镜位复测。只切本进程的取景相机，正式玩家留在出生点。
+@brief 独立 -game 的星庭镜位复测。仅临时实战会让正式玩家离开出生点。
 """
 
 import os
@@ -246,6 +246,11 @@ def survey():
     pawn = pc.get_controlled_pawn()
     assert pawn.get_class().get_name() == "BP_PC_Pyrios_C", pawn
     assert abs(pawn.get_actor_location().x - FIRST_X) < 200, pawn.get_actor_location()
+    if "-EdenGameDuel" in ue.SystemLibrary.get_command_line().split():
+        from eden_encounter import GameDuel
+
+        yield from GameDuel().run(world, pc, pawn, spawn_view)
+        return
     if OUT.name.startswith("WaterCheck_"):
         yield from inspect_pond(world, pc, GS.get_streaming_level(world, GARDEN), command)
         return

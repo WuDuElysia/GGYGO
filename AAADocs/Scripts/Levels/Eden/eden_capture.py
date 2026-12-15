@@ -483,13 +483,116 @@ def verify_presentation(log, game):
         raise ValueError("原生窗口预热没有观测到预期的 D3D12 提交")
 
 
+def verify_duel_inputs(log):
+    """独立窗口只走两段 W 和一次 E。记录键、实际扣血和收势，禁止用镜位代替角色到场。"""
+    keys = re.findall(r"EDEN_VIEWPORT_KEY (\w+) down=(True|False) pid=(\d+)", log)
+    expected = [(key, state) for key in "WWE" for state in ("True", "False")]
+    if [(k, v) for k, v, _ in keys] != expected or len({p for _, _, p in keys}) != 1:
+        raise ValueError("窗口按键来源或按下释放次数异常")
+    initial, = re.findall(r"EDEN_DUEL_BEGIN .* hp=\([\d.]+, ([\d.]+)\)", log)
+    after, = re.findall(r"EDEN_IMPACT t=[\d.]+ player=AM_Pyrios_Attack_Special_01 boss=\S+ hp=([\d.]+)", log)
+    if not 0 <= float(after) < float(initial) or "EDEN_GAME_RECOVERED player=-" not in log:
+        raise ValueError("普通 E 没有实中或收势未结束")
+    if "-EdenAsyncEncounter" in log:
+        names = ("EDEN_BOSS_LOAD_BEGIN", "EDEN_BOSS_REQUEST", "EDEN_BOSS_CALLBACK", "EDEN_BOSS_LOADED",
+                 "EDEN_DUEL_SPAWN", "EDEN_IMPACT", "EDEN_BOSS_RELEASE requested")
+        if any(log.count(x) != 1 for x in names) or sorted(names, key=log.index) != list(names):
+            raise ValueError("缺少按需请求、完成回调、生成或交还")
+    elif "EDEN_BOSS_REQUEST" in log or "EDEN_BOSS_RELEASE" in log:
+        raise ValueError("同步对照出现了异步请求")
+
+
+def approach_report(folder, log, path):
+    """从白光落点到首次交手连续统计。用引擎帧号对齐，空场、资源准备和所有长帧都留在总样本。"""
+    active = not folder.name.startswith("DuelStill_")
+    if f"EDEN_ENV grass={active} leaves={active} " not in log:
+        raise ValueError("战斗草地与落叶状态不匹配")
+    if "-EdenShortSlice" in log and not (
+        log.index("EDEN_LOAD_SLICE ms=2.00") < log.index("EDEN_BOSS_LOAD_BEGIN")
+        < log.index("EDEN_BOSS_LOADED") < log.index("EDEN_SLICE_RESTORED ms=")
+        < log.index("EDEN_FLAME_SUBMIT")
+    ):
+        raise ValueError("未核实独立测试的加载时间片及恢复")
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        table = list(csv.reader(source))
+    header, rows = table[0], table[1:-2]
+    if table[-2][:len(header)] != header or table[-1][:2] != ["[HasHeaderRowAtEnd]", "1"]:
+        raise ValueError("进场帧表缺少完整列头或结束标志")
+
+    def frame(name):
+        number, = re.findall(r"EDEN_"+name+r"[^\n]*?frame=(\d+)", log)
+        return int(number)
+
+    begin = frame("APPROACH_BEGIN")
+    arrived, spawn, hit, end = [frame(name)-begin for name in ("APPROACH_ARRIVED", "DUEL_SPAWN", "IMPACT", "APPROACH_END")]
+    if not (0 < arrived < spawn < hit < end == len(rows) and end-hit >= FRAMES):
+        raise ValueError(f"进场计时缺帧或实战未覆盖 {arrived} {spawn} {hit} {end} {len(rows)}")
+    if not (log.index("EDEN_GAME_ASCENT ") < log.index("EDEN_GAME_GATE ") < log.index("EDEN_APPROACH_BEGIN")
+            < log.index("EDEN_GAME_ARENA ") < log.index("EDEN_DUEL_SPAWN") < log.index("EDEN_DUEL_PRESS")
+            < log.index("EDEN_IMPACT ") < log.index("EDEN_APPROACH_END") < log.index("EDEN_DUEL_POST_CAPTURE ")):
+        raise ValueError("进场顺序不全")
+    load = frame("BOSS_LOAD_BEGIN") - begin
+    ready = None
+    if "-EdenAsyncEncounter" in log:
+        ready = frame("APPROACH_READY") - begin
+        if not (0 <= load < ready < arrived and log.index("EDEN_BOSS_CALLBACK") < log.index("EDEN_FLAME_START")
+                < log.index("EDEN_FLAME_READY") < log.index("EDEN_APPROACH_READY")):
+            raise ValueError("进场结束前定义或材质尚未就绪")
+    elif not arrived <= load < spawn or "EDEN_FLAME_SUBMIT" in log:
+        raise ValueError("同步对照必须到场才读取")
+    with (folder / "Opening_Cross.png").open("rb") as png:
+        png.seek(16)
+        if struct.unpack(">II", png.read(8)) != (1920, 1080):
+            raise ValueError("首战画幅错误")
+
+    def values(key):
+        i = header.index(key)
+        result = [float(r[i]) for r in rows]
+        if not all(map(math.isfinite, result)):
+            raise ValueError(key)
+        return result
+
+    xs = values("View/PosX")
+    if min(xs[:arrived]) > 500 or max(xs[:arrived]) < 4800:
+        raise ValueError("未经过光门至战区的移动段")
+    for axis, target in zip("XYZ", DUEL_SHOT[0]):
+        if any(abs(x-target) >= 1 for x in values("View/Pos"+axis)[spawn:]):
+            raise ValueError("首战镜位改变")
+    pitch, yaw = map(math.radians, DUEL_SHOT[1])
+    forward = math.cos(pitch)*math.cos(yaw), math.cos(pitch)*math.sin(yaw), math.sin(pitch)
+    for axis, target in zip("XYZ", forward):
+        if any(abs(x-target) >= .001 for x in values("View/Forward"+axis)[spawn:]):
+            raise ValueError("首战镜头朝向改变")
+    ft, gt, rt, gpu = (values(k) for k in ("FrameTime", "GameThreadTime", "RenderThreadTime", "GPUTime"))
+    if min(ft) <= 0 or min(gpu) <= 0:
+        raise ValueError("帧表缺少帧时间或 GPU 计时")
+    lead = f"{sum(ft[ready:arrived])*.001:.3f}" if ready is not None else "-"
+    out = [f"load={load} arrival={arrived} spawn={spawn} hit={hit} end={end} lead_s={lead} "
+           f"process_peak_MiB={max(values('PhysicalUsedMB')):.2f}",
+           "Phase n sum_ms median_ms p95_ms max_ms over33 over50 gt_max rt_max gpu_median"]
+    for tag, i, j in (("Approach", 0, arrived), ("AtArena", arrived, spawn),
+                      ("Fight", spawn, end), ("Total", 0, end)):
+        times = sorted(ft[i:j])
+        out.append(f"{tag} {len(times)} {sum(times):.2f} {median(times):.2f} "
+                   f"{times[math.ceil(len(times)*.95)-1]:.2f} {times[-1]:.2f} "
+                   f"{sum(t>1000/30 for t in times)} {sum(t>50 for t in times)} "
+                   f"{max(gt[i:j]):.2f} {max(rt[i:j]):.2f} {median(gpu[i:j]):.2f}")
+    return "\n".join(out)+"\n"
+
+
 def summarize(folder):
     log = (folder / "editor.log").read_text(encoding="utf-8-sig", errors="replace")
     duel = folder.name.startswith(("Duel_", "DuelStill_"))
     game = folder.name.startswith("Game_")
+    game_duel = duel and "-EdenGameDuel" in log
     markers = ("EDEN_GAME_MODE ", "EDEN_DUEL_OK") if duel else ("EDEN_MEASURE_OK", "EDEN_WALK_OK")
     if "EDEN_PRESENT " in log:
-        verify_presentation(log, game)
+        verify_presentation(log, game or game_duel)
+    if game_duel:
+        verify_duel_inputs(log)
+        markers = ("EDEN_GAME_MODE ", "EDEN_GAME_READY ", "EDEN_PRESENT offscreen=False", "EDEN_GAME_DUEL_OK")
+        if ": Error:" in log or "Log file closed" not in log:
+            raise ValueError("独立游戏首战发生错误或未正常退出")
     if game:
         markers = ("EDEN_GAME_MODE ", "EDEN_GAME_READY ", "EDEN_GAME_VIEWS_OK")
         if ": Error:" in log.partition("EDEN_GAME_VIEWS_OK")[0]:
@@ -498,6 +601,8 @@ def summarize(folder):
         if marker not in log:
             raise ValueError(f"本轮缺少 {marker}")
     root = folder.parent / "Session/Saved/Profiling/CSV"
+    if game_duel and "-EdenDuelApproach" in log:
+        return approach_report(folder, log, root / (folder.name + "_Approach.csv"))
     if game and "EDEN_COLLECTION_START " in log:
         return collection_report(root / (folder.name + "_Continuous.csv"), log)
     result = ["Shot FrameMedian_ms FrameP95_ms FrameMax_ms GameMedian_ms GPUMedian_ms ProcessPeak_MB Frames Over50ms"]
@@ -576,18 +681,27 @@ def summarize(folder):
                     < log.index("EDEN_IMPACT ") < end < log.index("EDEN_DUEL_POST_CAPTURE ")):
                 raise ValueError("首轮采样没有完整覆盖生成、按键和命中")
         modes = {}
+        start = "LogCsvProfiler: Display: Capture Starting"
+        stop = "LogCsvProfiler: Display: Capture Stop requested"
+        lead = log
+        if game_duel:
+            if not (opening and log.index("EDEN_GAME_ASCENT ") < log.index("EDEN_GAME_GATE ")
+                    < log.index("EDEN_GAME_ARENA ") < log.index(start) < log.index("EDEN_BOSS_LOAD_BEGIN")
+                    < log.index("EDEN_BOSS_LOADED ") < log.index(stop) < log.index("_Load_Cross.csv")
+                    < log.index("_Ready_Cross.csv")):
+                raise ValueError("独立游戏未按正式路线到场或计时未覆盖定义加载")
+            modes["Load"] = ("Cross",)
+            lead = log.partition("_Load_Cross.csv")[2]
         if "-EdenPrepareOpening" in log:
-            if not (log.index("LogCsvProfiler: Display: Capture Starting") < log.index("EDEN_FLAME_SUBMIT")
-                    < log.index("EDEN_FLAME_START") < log.index("EDEN_FLAME_READY")
-                    < log.index("LogCsvProfiler: Display: Capture Stop requested")
-                    < log.index("_Prepare_Cross.csv") < log.index("_Ready_Cross.csv")):
+            if not (lead.index(start) < lead.index("EDEN_FLAME_SUBMIT")
+                    < lead.index("EDEN_FLAME_START") < lead.index("EDEN_FLAME_READY")
+                    < lead.index(stop) < lead.index("_Prepare_Cross.csv") < lead.index("_Ready_Cross.csv")):
                 raise ValueError("准备记录未覆盖剑焰材质就绪")
             modes["Prepare"] = ("Cross",)
         elif "-EdenWaitOpening" in log:
             if "EDEN_FLAME_SUBMIT" in log or not (
-                log.index("LogCsvProfiler: Display: Capture Starting") < log.index("EDEN_DUEL_IDLE")
-                < log.index("LogCsvProfiler: Display: Capture Stop requested")
-                < log.index("_Idle_Cross.csv") < log.index("_Ready_Cross.csv")
+                lead.index(start) < lead.index("EDEN_DUEL_IDLE")
+                < lead.index(stop) < lead.index("_Idle_Cross.csv") < lead.index("_Ready_Cross.csv")
             ):
                 raise ValueError("等帧对照应只记录空场")
             modes["Idle"] = ("Cross",)

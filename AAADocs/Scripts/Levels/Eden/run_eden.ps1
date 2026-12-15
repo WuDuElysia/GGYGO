@@ -8,6 +8,10 @@ param(
     [switch]$InspectBanks,
     [switch]$InspectCaustics,
     [switch]$DuelOpening,
+    [switch]$GameDuel,
+    [switch]$AsyncEncounter,
+    [switch]$DuelApproach,
+    [switch]$ShortSlice,
     [switch]$TraceOpening,
     [ValidateSet('Idle','Flame')][string]$OpeningLead,
     [switch]$RefreshPondMask,
@@ -63,6 +67,13 @@ if ($Mode -eq 'Study') {
 $project=Join-Path $root 'GGYGO.uproject'
 if ((Get-Content -Raw -LiteralPath $project | ConvertFrom-Json).EngineAssociation -ne '5.9') { throw '仅限 5.9 工程' }
 $duel=$Mode -in @('Duel','DuelStill')
+if ($AsyncEncounter -and !$GameDuel) { throw '遭遇异步对照仅用于独立游戏首战' }
+if ($DuelApproach -and (!$GameDuel -or $OpeningLead -or $TraceOpening)) { throw '连续进场需要独立游戏，不能混用分段准备和跟踪' }
+if ($ShortSlice -and (!$DuelApproach -or !$AsyncEncounter)) { throw '加载时间片对照只用于连续异步进场' }
+if ($GameDuel) {
+    if (!$duel -or !$SwapChain) { throw '独立游戏首战需要 Duel 或 DuelStill 与原生窗口' }
+    $DuelOpening=$true
+}
 $measure=$duel -or $Mode -in @('Measure','Wade','Environment','CrownCost','Pond','Detail','Botany','Forest','Diagnose','Shadows','Timing','Pacing','Queue','Route')
 $map=Join-Path $root 'Content/Map/Eden/L_Eden.umap'
 if ($Mode -eq 'Build' -and (Test-Path -LiteralPath $map)) { throw '星庭地图已经存在，拒绝覆盖' }
@@ -137,7 +148,7 @@ if ($Mode -eq 'Build') {
     $opts+=@('-ini:Engine:[ConsoleVariables]:Interchange.FeatureFlags.Import.FBX=0',
         ('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/build_eden.py"'))
     $success='EDEN_MAP_OK'
-} elseif ($Mode -in @('Game','Residency','WaterCheck')) {
+} elseif ($GameDuel -or $Mode -in @('Game','Residency','WaterCheck')) {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('/Game/Map/Eden/L_Eden','-game','-ResX=1920','-ResY=1080','-windowed','-ForceRes',
         '-csvGpuStats','-NoVSync','-NoScreenMessages',
@@ -145,6 +156,10 @@ if ($Mode -eq 'Build') {
     if ($InspectBanks) { $opts+='-EdenInspectBanks' }
     if ($InspectCaustics) { $opts+='-EdenInspectCaustics' }
     $success=if ($BoundaryTurns){'EDEN_BOUNDARY_OK'}elseif ($Mode -eq 'Residency'){'EDEN_RESIDENCY_OK'}elseif($Mode -eq 'WaterCheck'){'EDEN_POND_CHECK_OK'}else{'EDEN_GAME_VIEWS_OK'}
+    if ($GameDuel) { $opts+='-EdenGameDuel'; $success='EDEN_GAME_DUEL_OK' }
+    if ($AsyncEncounter) { $opts+='-EdenAsyncEncounter' }
+    if ($DuelApproach) { $opts+='-EdenDuelApproach' }
+    if ($ShortSlice) { $opts+='-EdenShortSlice' }
 } elseif ($Mode -in @('Load','Entry')) {
     if ($Mode -eq 'Entry') {
         $env:GGYGO_EDEN_PRECACHE_KB=$PrecacheKB
