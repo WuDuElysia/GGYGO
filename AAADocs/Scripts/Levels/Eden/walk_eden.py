@@ -131,36 +131,18 @@ def inspect_surfaces(world=None):
 
 
 def inspect_crown(world):
-    """以独立世界的真实 Actor 为准，逐簇核实与高模摆放相同的变换和无碰撞设置。"""
-    from math import degrees
-    from eden_crown import bowers
+    """独立实例逐簇核对与 Blender 共用的布局，单独的旧叶簇不得再次出现。"""
+    import eden_canopy_instances
 
-    crowns = {}
-    branches = 0
+    branches = []
     for actor in GS.get_all_actors_of_class(world, ue.StaticMeshActor):
-        component = actor.static_mesh_component
-        mesh = component.get_editor_property('static_mesh')
-        if not mesh or mesh.get_name() not in ('SM_CrownBower', 'SM_CrownBranches'):
-            continue
-        assert component.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION
-        assert component.get_material(0).get_name() == 'M_Eden_HighCanopy'
-        if mesh.get_name() == 'SM_CrownBranches':
-            branches += 1
-        else:
-            label = actor.get_actor_label()
-            assert label not in crowns, label
-            crowns[label] = actor
-
-    layout = list(bowers())
-    assert branches == 1 and len(crowns) == len(layout), (branches, len(crowns))
-    for index, (x,y,z,a,sx,sy,sz) in enumerate(layout):
-        actor = crowns['层冠_%03d' % (index+1)]
-        delta = actor.get_actor_location() - ue.Vector(100*(126+x),100*(2+y),100*z)
-        assert max(abs(delta.x), abs(delta.y), abs(delta.z)) < .1, (index, delta)
-        scale = actor.get_actor_scale3d()
-        assert max(abs(scale.x-sx), abs(scale.y-sy), abs(scale.z-sz)) < .001
-        assert abs((actor.get_actor_rotation().yaw-degrees(a)+180)%360-180) < .001
-    ue.log('EDEN_CROWN_LAYOUT count=%d' % len(crowns))
+        mesh = actor.static_mesh_component.get_editor_property("static_mesh")
+        if mesh:
+            assert mesh.get_name() != "SM_CrownBower", actor.get_path_name()
+            if mesh.get_name() == "SM_CrownBranches":
+                branches.append(actor)
+    host, = branches
+    eden_canopy_instances.inspect(host)
 
 
 def inspect_leaf_fall(world):

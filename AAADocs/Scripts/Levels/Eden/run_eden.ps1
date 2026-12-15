@@ -28,7 +28,7 @@ param(
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '../../../..')).Path
 if ($FarOnly -and $Mode -ne 'FieldView') { throw '最远层标色只适用于 FieldView' }
-if ($SwapChain -and $Mode -notin @('Game','Residency')) { throw '交换链对照只适用于独立 Game' }
+if ($SwapChain -and $Mode -notin @('Game','Residency','Route','Duel','DuelStill')) { throw '交换链对照只用于独立游戏、试走或临时战斗' }
 if ($GrassCost -and ($Mode -ne 'Game' -or $CollectionStudy)) { throw '野草对照只用于独立游戏固定镜位' }
 if ($CollectionStudy -and $Mode -notin @('Game','Route','Residency')) { throw '回收对照仅限独立取景、分区往返及路线试走' }
 if ($WadeMotion -and $Mode -ne 'Wade') { throw '涉水录像仅适用于 Wade' }
@@ -75,7 +75,7 @@ $opts=@(('"'+$project+'"'),'-unattended','-NoEpicPortal','-NoSplash','-NoLiveCod
     ('-UserDir="'+$root+'/Saved/Codex/Eden/Session"'),('-AbsLog="'+$log+'"'),'-d3d12',
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.EditorLoadingSavingSettings]:LoadLevelAtStartup=None',
     '-ini:EditorPerProjectUserSettings:[/Script/UnrealEd.EditorLoadingSavingSettings]:bAutoSaveEnable=False')
-# 默认使用离屏纹理。交换链实测会创建原生游戏窗口，只在独立测试桌面选择。
+# 默认使用离屏纹理。交换链实测必须在独立测试桌面上运行。
 if (!$SwapChain) { $opts+='-RenderOffScreen' }
 if ($GrassCost) { $opts+='-EdenGrassCost' }
 if ($CollectionStudy) {
@@ -188,7 +188,16 @@ if ($Mode -eq 'Build') {
         ('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/'+$walkScript+'"'))
     $success=if($duel){'EDEN_DUEL_OK'}else{'EDEN_WALK_OK'}
 }
-$own=Start-Process -FilePath $bin -ArgumentList $opts -WorkingDirectory $root -WindowStyle Hidden -PassThru
+$preview=$null
+if ($SwapChain) {
+    if (!('EdenPreview' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'EdenPreview.cs') }
+    $preview=[EdenPreview]::new()
+    $opts+='-EdenPrivateDesktop'
+    try { $own=$preview.StartEditor($Engine,($opts -join ' '),$root) }
+    catch { $preview.Dispose(); throw }
+} else {
+    $own=Start-Process -FilePath $bin -ArgumentList $opts -WorkingDirectory $root -WindowStyle Hidden -PassThru
+}
 Write-Output "UE PID $($own.Id) $log"
 if ($Mode -eq 'Entry') {
     $memoryLog=Join-Path $out 'process.log'
@@ -228,6 +237,7 @@ if ($measure -or $Mode -in @('Game','Residency')) {
     }
 }
 $own.WaitForExit()
+if ($preview) { $preview.Dispose() }
 if ($own.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch $success -Quiet)) { throw "未通过，查看 $log" }
 if ($Mode -in @('Residency','WaterCheck') -and (Select-String -LiteralPath $log -SimpleMatch ': Error:' -Quiet)) {
     throw "驻留已测完，运行或退出仍有错误，查看 $log"

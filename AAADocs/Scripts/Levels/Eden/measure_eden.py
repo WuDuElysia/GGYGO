@@ -252,6 +252,8 @@ def lily_distances(world, views):
 
 class Measure(Walk):
     def begin_play(self, world):
+        self.offscreen = "-renderoffscreen" in ue.SystemLibrary.get_command_line().lower().split()
+        self.present_frames = 0
         # EditorRequestBeginPlay 固定使用活动面板，会忽略浮窗尺寸。显式请求独立的游戏视口。
         settings = ue.get_default_object(ue.load_class(None, "/Script/UnrealEd.LevelEditorPlaySettings"))
         # 本机 5.9 离屏浮窗的实际读回比指定客户区多两行，仍以 PNG 的 1080 行为准。
@@ -381,6 +383,17 @@ class Measure(Walk):
 
     def update(self):
         super().update()
+        if self.stage == "Start" and self.input_ready_logged and self.present_frames < 13:
+            # 只取开场热身期。后续登阶、战斗和固定镜位都关闭事件日志。
+            world = self.editor.get_game_world()
+            if self.present_frames == 0:
+                ue.log(f"EDEN_PRESENT offscreen={self.offscreen}")
+                command(world, "D3D12.LogViewportEvents 1")
+            elif self.present_frames == 12:
+                command(world, "D3D12.LogViewportEvents 0")
+            self.present_frames += 1
+        if self.stage == "Ascent" and self.present_frames < 13:
+            raise RuntimeError("登阶前 D3D12 提交核对未完成")
         if self.stage == "Measure":
             next(self.step)
 

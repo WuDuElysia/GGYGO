@@ -25,23 +25,33 @@ def memory():
     return tuple(round(data[i] / 2**20, 1) for i in (2, 1, 9))
 
 
-def record(world, tag, elapsed):
+def record(world, tag, elapsed, visible):
+    import eden_canopy_instances
+
     meshes = []
     for key in (*PROBES, "Meadow", "PrismStep"):
         if ue.find_object(None, f"/Game/Map/Eden/Meshes/SM_{key}.SM_{key}"):
             meshes.append(key)
     actors = {}
+    instances = 0
     for actor in GS.get_all_actors_of_class(world, ue.StaticMeshActor):
-        mesh = actor.get_component_by_class(ue.StaticMeshComponent).get_editor_property("static_mesh")
+        mesh = actor.static_mesh_component.get_editor_property("static_mesh")
         if mesh:
             name = mesh.get_name().removeprefix("SM_")
             actors[name] = actors.get(name, 0) + 1
+            if name == "CrownBranches":
+                instances = eden_canopy_instances.inspect(actor)
     current, peak, private = memory()
     ue.log(f"EDEN_RESIDENT {tag} utc={datetime.now(timezone.utc).isoformat()} elapsed={elapsed:.3f} "
            f"workingMiB={current} peakMiB={peak} privateMiB={private} loaded={','.join(meshes)} "
-           f"actors={[(k, actors.get(k, 0)) for k in PROBES]}")
+           f"actors={[(k, actors.get(k, 0)) for k in PROBES]} crown_instances={instances}")
     assert "Meadow" in meshes and "PrismStep" in meshes
-    return len(set(PROBES).intersection(meshes)), sum(actors.get(k, 0) for k in PROBES)
+    assert not actors.get("CrownBower"), "旧叶簇仍在单独绘制"
+    assert actors.get("CrownBranches", 0) == int(visible) and instances == (111 if visible else 0), tag
+    for name in PROBES:
+        if name != "CrownBower":
+            assert actors.get(name, 0) == int(visible), (tag, name, actors.get(name, 0))
+    return len(set(PROBES).intersection(meshes))
 
 
 def check_floor(world, tag, show, loaded):
@@ -221,11 +231,10 @@ def visit(world, pc, spawn_view, command, out):
             ue.log(f"EDEN_PLANTS_VISIBLE {tag} ready={plants_ready:.3f}s lag={plants_ready-ready:.3f}s")
         if tag == "Revisit":
             sample_plants(world, out)
-        loaded, actors = record(world, tag, now-start)
+        loaded = record(world, tag, now-start, visible)
         check_floor(world, tag, visible, inside)
         check_pond(world, tag, visible, inside)
         main, reference = check_ecology(world, tag, visible, inside, main, reference, out)
-        assert actors == (len(PROBES) - 1 + 111 if visible else 0), (tag, actors)
         if inside or tag == "Start":
             assert loaded == (len(PROBES) if inside else 0), (tag, loaded)
         if tag == "Leave":
@@ -233,7 +242,7 @@ def visit(world, pc, spawn_view, command, out):
             command("obj gc")
             for _ in range(45):
                 yield
-            assert record(world, "Collected", time.perf_counter()-start) == (0, 0)
+            assert record(world, "Collected", time.perf_counter()-start, False) == 0
             check_floor(world, 'Collected', False, False)
             check_pond(world, 'Collected', False, False)
             check_ecology(world, "Collected", False, False, main, reference, out)

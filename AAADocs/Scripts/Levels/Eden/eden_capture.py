@@ -457,22 +457,30 @@ def verify_wading(folder, log):
         previous = float(elapsed)
 
 
+def verify_presentation(log, game):
+    """独立游戏有游戏窗口，浮窗 PIE 另有编辑器窗口。仅核对开始取景前的 D3D12 事件。"""
+    end = "EDEN_GAME_VIEW " if game else "EDEN_ROUTE Ascent "
+    warmup = log.partition("EDEN_PRESENT ")[2].partition(end)[0]
+    events, enabled, remaining = warmup.partition('D3D12.LogViewportEvents = "1"')
+    samples, disabled, _ = remaining.partition('D3D12.LogViewportEvents = "0"')
+    if not (enabled and disabled):
+        raise ValueError("D3D12 预热未完成提交跟踪")
+    views = set(re.findall(r"RHIEndDrawingViewport \(Viewport (0x[\da-fA-F]+): BackBuffer 0x[\da-fA-F]+", samples))
+    if events.startswith("offscreen=True"):
+        if views:
+            raise ValueError("离屏测试出现了交换链提交")
+    elif not events.startswith("offscreen=False") or len(views) < (1 if game else 2):
+        raise ValueError("原生窗口预热没有观测到预期的 D3D12 提交")
+
+
 def summarize(folder):
     log = (folder / "editor.log").read_text(encoding="utf-8-sig", errors="replace")
     duel = folder.name.startswith(("Duel_", "DuelStill_"))
     game = folder.name.startswith("Game_")
     markers = ("EDEN_GAME_MODE ", "EDEN_DUEL_OK") if duel else ("EDEN_MEASURE_OK", "EDEN_WALK_OK")
+    if "EDEN_PRESENT " in log:
+        verify_presentation(log, game)
     if game:
-        if "EDEN_PRESENT " in log:
-            warmup = log.partition("EDEN_PRESENT ")[2].partition("EDEN_GAME_VIEW ")[0]
-            events, enabled, remaining = warmup.partition('D3D12.LogViewportEvents = "1"')
-            samples, disabled, _ = remaining.partition('D3D12.LogViewportEvents = "0"')
-            if not (enabled and disabled):
-                raise ValueError("D3D12 预热未完成提交跟踪")
-            submitted = "RHIEndDrawingViewport (Viewport " in samples
-            expected = "offscreen=False" if submitted else "offscreen=True"
-            if not events.startswith(expected):
-                raise ValueError("D3D12 预热提交记录与本轮显示路径不符")
         markers = ("EDEN_GAME_MODE ", "EDEN_GAME_READY ", "EDEN_GAME_VIEWS_OK")
         if ": Error:" in log.partition("EDEN_GAME_VIEWS_OK")[0]:
             raise ValueError("独立游戏采样前或采样中报错")

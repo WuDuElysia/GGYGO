@@ -20,7 +20,7 @@ import eden_conifers as conifers
 import eden_leaf_fall as leaves
 import eden_relief as relief
 from eden_blueprints import AS, ROOT, gate_blueprint, need, step_blueprint
-from eden_crown import bowers
+import eden_canopy_instances
 from eden_pcg import (
     FLORA, FLORA_LODS, WIND_MESHES, bind_field_material, check_flora_lods, field_slots,
     check_plant_uv, import_plant_lod, make_flora_lods, make_graph, place_ecology,
@@ -760,14 +760,9 @@ class Garden:
         )
 
     def place_crown(self):
-        """大枝沿原来的枝尖续接。共用叶簇，各自保留独立的三维变换和剔除边界。"""
-        self.place('CrownBranches', '神树外枝', (0, 0, 0), 'Tree')
-        for index, (x, y, z, yaw, sx, sy, sz) in enumerate(bowers()):
-            actor = self.place(
-                'CrownBower', '层冠_%03d' % (index+1), ((126+x)*100, (2+y)*100, z*100), 'Tree/Canopy'
-            )
-            actor.set_actor_rotation(ue.Rotator(yaw=math.degrees(yaw)), False)
-            actor.set_actor_scale3d(ue.Vector(sx, sy, sz))
+        """大枝沿原来的枝尖续接，整组叶簇随外枝流送。"""
+        host = self.place('CrownBranches', '神树外枝', (0, 0, 0), 'Tree')
+        eden_canopy_instances.create(host, self.meshes['CrownBower'])
 
     def layout(self, steps, exit_gate):
         for k, name, group in [

@@ -11,6 +11,7 @@ import unreal as ue
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eden_blueprints import ROOT, need
 from eden_level_mode import GARDEN, LEVEL
+import eden_canopy_instances
 
 GS = ue.GameplayStatics
 PROPS = {
@@ -29,7 +30,7 @@ def targets(world):
     result = []
     counts = Counter()
     for actor in GS.get_all_actors_of_class(world, ue.StaticMeshActor):
-        comp = actor.get_component_by_class(ue.StaticMeshComponent)
+        comp = actor.static_mesh_component
         mesh = comp.get_editor_property("static_mesh")
         if not mesh:
             continue
@@ -37,6 +38,8 @@ def targets(world):
         if name not in PROPS or mesh.get_outermost().get_name() != f"{ROOT}/Meshes/SM_{name}":
             continue
         need(comp.get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION, "必须保留碰撞 " + name)
+        if name == "CrownBranches":
+            eden_canopy_instances.inspect(actor)
         counts[name] += 1
         result.append(actor)
     for actor in GS.get_all_actors_of_class(world, ue.NiagaraActor):
@@ -45,8 +48,9 @@ def targets(world):
             counts["LeafFall"] += 1
             result.append(actor)
     ue.log(f"EDEN_LAYER_ACTORS {counts}")
-    expected = Counter({key: 1 for key in PROPS})
-    expected.update(CrownBower=110, LeafFall=1)
+    # 叶簇不是单独的 Actor，发现任何旧叶簇都应拒绝重复显示。
+    expected = Counter({key: 1 for key in PROPS if key != "CrownBower"})
+    expected["LeafFall"] = 1
     need(counts == expected, f"庭园景物名单有变化，缺少 {expected-counts}，多出 {counts-expected}")
     return result
 
@@ -235,10 +239,13 @@ def migrate(world):
     levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
     stream = GS.get_streaming_level(world, GARDEN)
     if stream:
+        grouped = eden_canopy_instances.migrate(world, stream)
         inspect(world, stream)
+        if grouped:
+            need(levels.save_current_level(), "无法保存庭园外冠")
         changed = move_floor(world, stream)
         changed = move_plants(world, stream) or changed
-        return remove_fixed_glints(world, stream) or changed
+        return remove_fixed_glints(world, stream) or changed or grouped
     need(not ue.EditorAssetLibrary.does_asset_exist(GARDEN), "子关卡已存在但未接入主关卡，拒绝覆盖")
     batch = targets(world)
     need(all(a.get_outermost().get_name() == LEVEL for a in batch), "存在其它关卡的同名景物")
