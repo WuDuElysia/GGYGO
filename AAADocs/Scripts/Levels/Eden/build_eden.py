@@ -243,6 +243,7 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
     if key == 'Water':
         cover = soil.load_texture_set(import_one, save, {
             'T_EdenPondShade': soil.TC.TC_GRAYSCALE, 'T_EdenTreeline': soil.TC.TC_MASKS,
+            'T_EdenCaustics': soil.TC.TC_GRAYSCALE,
         })
     if key == 'Turf':
         ground = soil.load_textures(import_one, save)
@@ -305,7 +306,8 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
         return mat
     if key == 'Water':
         water.connect_water(mat, volume, sky, stars, import_one('T_EdenShore', False),
-                            cover['T_EdenPondShade'], cover['T_EdenTreeline'], expr, link, apply)
+                            cover['T_EdenPondShade'], cover['T_EdenTreeline'], cover['T_EdenCaustics'],
+                            expr, link, apply)
         ue.SystemLibrary.execute_console_command(
             ue.get_editor_subsystem(ue.UnrealEditorSubsystem).get_editor_world(), 'Editor.AsyncAssetCompilationFinishAll'
         )

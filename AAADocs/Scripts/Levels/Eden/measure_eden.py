@@ -12,6 +12,7 @@ import unreal as ue
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eden_capture import (
     CANOPY_PANS,
+    SHORE_PANS,
     CROWN_MODES,
     CROWN_SHOTS,
     ENVIRONMENT_MODES,
@@ -332,7 +333,8 @@ class Measure(Walk):
                 if self.pond_motion:
                     return dict(FOREST_SHOTS, Lily=POND_SHOTS["Lily"], Mirror=POND_SHOTS["Mirror"])
                 return FOREST_SHOTS
-            return dict(POND_SHOTS, **BANK_SHOTS) if self.pond_motion else POND_SHOTS
+            self.shore_pan = "-EdenShorePan" in ue.SystemLibrary.get_command_line().split()
+            return dict(POND_SHOTS, **BANK_SHOTS) if self.pond_motion or self.shore_pan else POND_SHOTS
         if OUT.name.startswith("Botany_"):
             return BOTANY_SHOTS
         if OUT.name.startswith("Detail_"):
@@ -404,11 +406,9 @@ class Measure(Walk):
         setting(world, "t.MaxFPS", 0)
         ue.log("EDEN_POND_MOTION_OK")
 
-    def record_motion(self, world, pc, *, botany=False):
+    def record_motion(self, world, pc, label, pans, count):
         """性能采样后横移或拉远实拍，逐帧核实相机实际轨迹。镜头都在独立测试世界中。"""
-        pans = {"Flowers0088": None} if botany else CANOPY_PANS
-        count = 120 if botany else 60
-        label = "Botany" if botany else "Canopy"
+        botany = label == "Botany"
         setting(world, "t.MaxFPS", 24)
         camera = GS.get_player_camera_manager(world, 0)
         for name, span in pans.items():
@@ -688,10 +688,12 @@ class Measure(Walk):
         ue.log("EDEN_MEASURE_OK")
         if OUT.name.startswith(("Pond_", "Route_", "Forest_")) and self.pond_motion:
             yield from self.record_water(world, pc)
+        if OUT.name.startswith("Pond_") and self.shore_pan:
+            yield from self.record_motion(world, pc, "Shore", SHORE_PANS, 96)
         if OUT.name.startswith("Route_") and self.canopy_motion:
-            yield from self.record_motion(world, pc)
+            yield from self.record_motion(world, pc, "Canopy", CANOPY_PANS, 60)
         if OUT.name.startswith("Botany_") and "-EdenBotanyMotion" in ue.SystemLibrary.get_command_line().split():
-            yield from self.record_motion(world, pc, botany=True)
+            yield from self.record_motion(world, pc, "Botany", {"Flowers0088": None}, 120)
         pc.set_view_target_with_blend(body, 0.0)
         self.mark(ctx, "ToShore")
         yield

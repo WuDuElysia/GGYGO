@@ -69,6 +69,25 @@ def check_floor(world, tag, show, loaded):
         assert not soil and count == 0, tag
 
 
+def check_pond(world, tag, show, loaded):
+    """只查当前世界的水面和按分区流送的纹理对象，离场到回收之间允许短暂驻留。"""
+    keys = ("T_EdenShore", "T_EdenPondShade", "T_EdenTreeline", "T_EdenCaustics")
+    found = [key for key in keys if ue.find_object(None, f"/Game/Map/Eden/Textures/{key}.{key}")]
+    water = ue.find_object(None, "/Game/Map/Eden/Materials/M_Eden_Water.M_Eden_Water")
+    mesh = ue.find_object(None, "/Game/Map/Eden/Meshes/SM_Springs.SM_Springs")
+    views = [actor.static_mesh_component for actor in GS.get_all_actors_of_class(world, ue.StaticMeshActor)
+             if mesh and actor.static_mesh_component.get_editor_property("static_mesh") == mesh
+             and actor.static_mesh_component.is_visible()]
+    ue.log(f"EDEN_POND_RESIDENT {tag} drawn={len(views)} material={bool(water)} textures={found}")
+    assert len(views) == int(show), tag
+    if show:
+        assert water and views[0].get_material(0) == water, tag
+    if loaded:
+        assert mesh and water and len(found) == len(keys), (tag, found)
+    elif tag in ("Start", "Collected"):
+        assert not (mesh or water or found), (tag, found)
+
+
 def population_ready(world):
     """显示边界只计生成完成时间，逐株比较留在计时结束后。"""
     for volume in GS.get_all_actors_of_class(world, ue.PCGVolume):
@@ -204,6 +223,7 @@ def visit(world, pc, spawn_view, command, out):
             sample_plants(world, out)
         loaded, actors = record(world, tag, now-start)
         check_floor(world, tag, visible, inside)
+        check_pond(world, tag, visible, inside)
         main, reference = check_ecology(world, tag, visible, inside, main, reference, out)
         assert actors == (len(PROBES) - 1 + 111 if visible else 0), (tag, actors)
         if inside or tag == "Start":
@@ -215,6 +235,7 @@ def visit(world, pc, spawn_view, command, out):
                 yield
             assert record(world, "Collected", time.perf_counter()-start) == (0, 0)
             check_floor(world, 'Collected', False, False)
+            check_pond(world, 'Collected', False, False)
             check_ecology(world, "Collected", False, False, main, reference, out)
         command(f'Shot -nosuffix filename="{(out / (tag + ".png")).as_posix()}"')
         for _ in range(12):

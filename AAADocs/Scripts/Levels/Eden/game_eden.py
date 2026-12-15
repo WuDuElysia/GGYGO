@@ -129,6 +129,23 @@ def diagnose_bank(world, command):
     yield "Restored"
 
 
+def isolate_caustics(world):
+    """在暂停帧只关闭池底焦散，恢复同一个水材质。相机、风、遮挡和反射都保留。"""
+    (pond,) = [a.static_mesh_component for a in GS.get_all_actors_of_class(world, ue.StaticMeshActor)
+               if a.static_mesh_component.get_editor_property("static_mesh")
+               and a.static_mesh_component.get_editor_property("static_mesh").get_path_name()
+               == "/Game/Map/Eden/Meshes/SM_Springs.SM_Springs"]
+    parent = pond.get_material(0)
+    assert parent.get_path_name() == "/Game/Map/Eden/Materials/M_Eden_Water.M_Eden_Water"
+    override = pond.create_dynamic_material_instance(0, parent)
+    try:
+        override.set_scalar_parameter_value("FocusGain", 0.)
+        yield "NoCaustics"
+    finally:
+        pond.set_material(0, parent)
+    yield "Restored"
+
+
 def inspect_pond(world, pc, stream, command):
     """用同一时刻的水面分辨旧碎光三角片。只切换测试游戏世界中的显示状态。"""
     from eden_capture import BANK_SHOTS, POND_SHOTS
@@ -137,7 +154,9 @@ def inspect_pond(world, pc, stream, command):
     # 南池最西侧香蒲、两片水面交界和东池睡莲。镜位不混入六镜性能样本。
     shots = {key: POND_SHOTS[key] for key in ("Shallows", "Lily", "Petals", "Mirror", "Lagoon")}
     shots.update(BANK_SHOTS)
-    inspect = "-EdenInspectBanks" in ue.SystemLibrary.get_command_line().split()
+    options = ue.SystemLibrary.get_command_line().split()
+    inspect = "-EdenInspectBanks" in options
+    focus = "-EdenInspectCaustics" in options
     for name, shot in shots.items():
         if inspect and name != "Confluence":
             continue
@@ -158,9 +177,9 @@ def inspect_pond(world, pc, stream, command):
             yield
         frozen = GS.get_time_seconds(world)
         samples = ("Legacy", "Surface", "Restore") if old else ("Surface",)
-        if inspect:
+        if inspect or focus:
             from itertools import chain
-            samples = chain(samples, diagnose_bank(world, command))
+            samples = chain(samples, diagnose_bank(world, command) if inspect else isolate_caustics(world))
         for suffix in samples:
             if old:
                 old[0].set_actor_hidden_in_game(suffix == "Surface")

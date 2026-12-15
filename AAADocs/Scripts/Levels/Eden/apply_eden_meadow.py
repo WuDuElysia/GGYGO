@@ -128,12 +128,15 @@ def apply():
         return
     if OUT.name.startswith("Field_"):
         return apply_field()
-    # 默认沿用已有纹理。仅在显式要求时重导水生植物的距离场。
+    # 默认只用已入库的水面贴图。显式刷新才允许从离线源图导入。
     sky = stars = None
     if OUT.name.startswith("Water_"):
         targets = ("Water",)
+        options = ue.SystemLibrary.get_command_line().split()
         paths = ["Textures/T_EdenSky", "Textures/T_EdenStars", "Textures/T_EdenShore",
                  "Textures/T_EdenPondShade", "Textures/T_EdenTreeline"]
+        if "-EdenRefreshCaustics" not in options:
+            paths.append("Textures/T_EdenCaustics")
         result = "EDEN_WATER_OK"
     elif OUT.name.startswith("Landmarks_"):
         targets = ("Bark", "Mist")
@@ -165,7 +168,7 @@ def apply():
         from eden_breeze import FIELD
         from eden_pond_contact import wire_contacts
 
-        if "-EdenRefreshTreeline" in ue.SystemLibrary.get_command_line().split():
+        if "-EdenRefreshTreeline" in options:
             from build_eden import SOURCE, import_one
 
             with (SOURCE / "T_EdenTreeline.png").open("rb") as source:
@@ -179,16 +182,23 @@ def apply():
             need(size.x == 4096 and size.y == 512, "林带图集尺寸不符")
             save(trees)
             ue.log(f"EDEN_TREELINE {trees.get_path_name()} {size}")
-        if "-EdenRefreshPondMask" in ue.SystemLibrary.get_command_line().split():
-            from build_eden import import_one
+        # 植被遮光和水下焦散都是独立的 2048² 线性单通道图。只更新指定的源图。
+        for option, name, marker in (("-EdenRefreshPondMask", "T_EdenPondShade", "EDEN_POND_MASK"),
+                                     ("-EdenRefreshCaustics", "T_EdenCaustics", "EDEN_CAUSTICS")):
+            if option not in options:
+                continue
+            from build_eden import SOURCE, import_one
 
-            tex = import_one("T_EdenPondShade", False, update_texture=True, defer_save=True)
+            with (SOURCE / (name + ".png")).open("rb") as source:
+                header = source.read(26)
+            need(header[16:26] == bytes.fromhex("00000800 00000800 08 00"), name + " 需要 2048×2048 灰度图")
+            tex = import_one(name, False, update_texture=True, defer_save=True)
             tex.set_editor_properties(dict(compression_settings=ue.TextureCompressionSettings.TC_GRAYSCALE, srgb=False))
             ue.SystemLibrary.execute_console_command(editor.get_editor_world(), "Editor.AsyncAssetCompilationFinishAll")
             size = tex.blueprint_get_built_texture_size()
-            need(size.x == 2048 and size.y == 2048, "水生植物距离场尺寸不符")
+            need(size.x == 2048 and size.y == 2048, name + " 生成尺寸不符")
             save(tex)
-            ue.log(f"EDEN_POND_MASK {tex.get_path_name()} {size}")
+            ue.log(f"{marker} {tex.get_path_name()} {size}")
         breeze = need(AS.load_asset(FIELD), FIELD)
         changed = wire_contacts(breeze)
         if changed:

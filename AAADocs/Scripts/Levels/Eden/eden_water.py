@@ -118,23 +118,39 @@ return normalize(float3(grad*WaveStrength*patches+Ripple.xy,1.));
 """
 
 # 底色缩放进入 Single Layer Water 的 ColorScaleBehindWater，仅对透过水面看到的水底生效。
-# 把折射前的视线落点投回世界空间。两组速度不同的波面曲率形成明暗网纹。
+# 用屏幕深度差把视线延伸到池底，世界空间寻址。8×8 帧逐格采样，避免整张图集插值串帧。
 BED = """
-float range = length(Pos-Eye)*.01;
-float focus = saturate(1.-smoothstep(4.,max(4.1,FocusDistance),range));
-float2 floorPos = (Pos.xy - normalize(Eye-Pos).xy * min(160.,Thickness))*.01;
-float2 u = floorPos*float2(6.05,7.24);
-float t = Clock*.72;
-float2 bend = sin(u.yx*.74+float2(-.86,1.33)*t)+.46*cos(u*.92-t+sin(u.yx*1.41));
-float2 s = u + .89*bend + sin(u.yx*.26 + float2(1.,-.81)*t);
-float3 curvature = sin(float3(s.x, .52*s.x+.86*s.y, .56*s.x-.83*s.y)+float3(.94,-.64,1.22)*t);
-float2 j = 1. + float2(curvature.x,0.) + float2(.3,.74)*(curvature.y+curvature.z);
-float d = j.x*j.y - .19*(curvature.y-curvature.z)*(curvature.y-curvature.z);
-float w = max(.052,.67*fwidth(d));
-float light = (1.-smoothstep(0.,.26+w,abs(d)))*(.13/(.075+w));
-float grain = .65+.35*sin(.37*u.x-.21*u.y+bend.y+t);
-float3 bed = float3(.79,1.46,1.68)+float3(1.77,3.52,4.22)*FocusGain*focus*light*grain;
-return bed*lerp(1.,float3(.25,.34,.44),Cover);
+float3 view = Eye - Pos;
+float3 through = view * (Thickness / max(1.,SurfaceZ));
+float2 floorCM = Pos.xy - through.xy;
+float rangeM = length(view)*.01;
+float depth = smoothstep(1.6,14.,through.z);
+float weight = depth * (1.-smoothstep(4., max(4.1,FocusDistance), rangeM));
+float scaleCM = max(1.,CellScale);
+float pixel = length(fwidth(floorCM)) * (240. / scaleCM);
+weight *= 1.-smoothstep(1.8,5.5,pixel);
+float3 shade = lerp(1.,float3(.25,.34,.44), Cover);
+float3 bed = float3(.79,1.46,1.68);
+[branch] if (weight > .001 && FocusGain > 0.)
+{
+    // 两组斜向长波改变局部间距，减弱五米外相同亮纹的重复。
+    float2 q = floorCM*.01;
+    float2 warp = sin(q.yx*1.27 + float2(.47,-.53)*q + float2(.37,-.45)*Clock);
+    float spread = .78 + .22*cos(dot(q,float2(1.73,-.79))+.61*Clock);
+    float2 tile = (8.+240.*frac((floorCM+warp*9.)/scaleCM))/256.;
+    float cursor = frac(Clock*(20./64.))*64.;
+    float a = floor(cursor);
+    float b = a+1. < 64. ? a+1. : 0.;
+    float2 uv0 = (float2(fmod(a,8.),floor(a*.125)) + tile)*.125;
+    float2 uv1 = (float2(fmod(b,8.),floor(b*.125)) + tile)*.125;
+    // 每侧八像素周期护边，只在护边仍覆盖过滤足迹的范围采样。
+    float mip = clamp(log2(max(1.,pixel)),0.,2.);
+    float startLight = Texture2DSampleLevel(Caustic,CausticSampler,uv0,mip).r;
+    float endLight = Texture2DSampleLevel(Caustic,CausticSampler,uv1,mip).r;
+    float flux = lerp(startLight,endLight,frac(cursor));
+    bed += float3(2.8,4.58,4.85)*FocusGain*weight*flux*spread;
+}
+return bed*shade;
 """
 
 # 水面特写收敛方向光高光。低视角与中远景保留原有树影，不影响其他场景或全局反射。
@@ -288,7 +304,7 @@ return crestLight + bank + rim + (gleam+transmitted)*lerp(1.,float3(.24,.34,.42)
 """
 
 
-def connect_water(mat, volume, sky, stars, shore, pad_shade, trees, expr, link, apply):
+def connect_water(mat, volume, sky, stars, shore, pad_shade, trees, caustic, expr, link, apply):
     """池底透光交给 UE 水体通道，材质实例可分组调整吸收、散射、焦散、风和倒影。"""
     mat.set_editor_properties(dict(
         shading_model=ue.MaterialShadingModel.MSM_SINGLE_LAYER_WATER,
@@ -345,9 +361,10 @@ def connect_water(mat, volume, sky, stars, shore, pad_shade, trees, expr, link, 
     profile = custom("池岸到深水的浓度", "return saturate((Slope.y-.026)/.264);",
                      dict(Slope=expr(ue.MaterialExpressionTextureCoordinate, -2700, 1170, coordinate_index=1)),
                      -2100, 1170, CM.CMOT_FLOAT1)
+    surface_z = expr(ue.MaterialExpressionPixelDepth, -2260, -685)
     depth = custom("实际水下光程（厘米）", "return max(0.,Bottom-SurfaceZ);", dict(
         Bottom=expr(ue.MaterialExpressionSceneDepthWithoutWater, -2260, -570),
-        SurfaceZ=expr(ue.MaterialExpressionPixelDepth, -2260, -685)), -1580, -605, CM.CMOT_FLOAT1)
+        SurfaceZ=surface_z), -1580, -605, CM.CMOT_FLOAT1)
     # 同一份线性遮光值驱动倒影和水下透光。先于最短的浮叶剔除距离消隐。
     coords = custom("南北池分区", UV, dict(Pos=common["Pos"]), -2240, -2390, CM.CMOT_FLOAT2)
     mask = expr(ue.MaterialExpressionTextureSample, -1800, -2400, texture=pad_shade,
@@ -376,9 +393,13 @@ def connect_water(mat, volume, sky, stars, shore, pad_shade, trees, expr, link, 
         SkyMap=expr(ue.MaterialExpressionTextureObject, -1850, -1420, texture=sky),
         Stars=expr(ue.MaterialExpressionTextureObject, -1850, -1770, texture=stars)), -910, -990)
     apply(glow, MP.MP_EMISSIVE_COLOR)
-    bed = custom("焦散 · 只调制水下场景", BED, dict(
-        **common, Thickness=depth, Cover=cover, FocusDistance=scalar("FocusDistance", "03 浅滩", 19., 45., 1770),
-        FocusGain=scalar("FocusGain", "03 浅滩", 1.59, 3., 1970)), -1260, 1760)
+    bed = custom("池底焦散 · 64 帧折射光强", BED, dict(
+        **common, SurfaceZ=surface_z, Thickness=depth, Cover=cover,
+        Caustic=expr(ue.MaterialExpressionTextureObject, -1960, 1850, texture=caustic,
+                     sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE),
+        CellScale=scalar("CausticsScaleCM", "03 浅滩", 550., 1200., 2730),
+        FocusDistance=scalar("FocusDistance", "03 浅滩", 19., 45., 1770),
+        FocusGain=scalar("FocusGain", "03 浅滩", 8., 12., 1970)), -1260, 1760)
     # 近岸散射转交树冠透光图的部分同时计入吸收项，使两项之和及池底透射距离保持不变。
     direct = custom("保留实时散射", "return Scatter*(1.-.94*Soft);",
                     dict(Scatter=scatter, Soft=soft), -560, 970)
@@ -430,7 +451,17 @@ def inspect_water(mat):
         assert soft in ED.get_inputs_for_material_expression(mat, node), node
     assert bed.get_editor_property("code").replace("\r\n", "\n").strip() == BED.strip()
     textures = {tex.get_name() for tex in ED.get_material_used_textures(mat)}
-    assert textures == {"T_EdenSky", "T_EdenStars", "T_EdenShore", "T_EdenPondShade", "T_EdenTreeline"}, textures
+    assert textures == {"T_EdenSky", "T_EdenStars", "T_EdenShore", "T_EdenPondShade",
+                        "T_EdenTreeline", "T_EdenCaustics"}, textures
+    (atlas,) = [n for n in ED.get_inputs_for_material_expression(mat, bed)
+                if isinstance(n, ue.MaterialExpressionTextureObject)]
+    texture = atlas.get_editor_property("texture")
+    assert texture.get_name() == "T_EdenCaustics" and not texture.get_editor_property("srgb")
+    assert texture.get_editor_property("compression_settings") == ue.TextureCompressionSettings.TC_GRAYSCALE
+    assert not texture.get_editor_property("never_stream")
+    assert texture.get_editor_property("mip_gen_settings") != ue.TextureMipGenSettings.TMGS_NO_MIPMAPS
+    size = texture.blueprint_get_built_texture_size()
+    assert size.x == 2048 and size.y == 2048, size
     (cover,) = [x for x in ED.get_inputs_for_material_expression(mat, glow)
                 if isinstance(x, ue.MaterialExpressionCustom) and x in ED.get_inputs_for_material_expression(mat, bed)
                 and "Shade.r" in x.get_editor_property("code")]

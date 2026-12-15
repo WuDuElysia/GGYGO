@@ -89,6 +89,8 @@ ENVIRONMENT_MODES = {
 }
 CROWN_SHOTS = dict(**ENVIRONMENT_SHOTS, Roots=((10200, 420, 190), (-12, 4), 63))
 CANOPY_PANS = {"Arena": 216., "Roots": -154., "Bough": 126.}
+# 每镜四秒，至少跨过一次 3.2 秒的焦散循环。沿世界 Y 轴横移，取景视角不变。
+SHORE_PANS = {"Shallows": 176., "Confluence": -130., "Mirror": 285.}
 CROWN_MODES = {
     mode: tuple(CROWN_SHOTS) for mode in ("Live", "Inner", "Both", "Vines", "Repeat")
 }
@@ -399,18 +401,19 @@ def verify_botany_pan(folder, log):
         last = float(elapsed)
 
 
-def verify_canopy_pans(folder, log):
-    samples = re.findall(r"EDEN_CANOPY_FRAME (\w+) ([\d.]+) y=([-\d.]+)", log)
-    if len(samples) != 60 * len(CANOPY_PANS) or "EDEN_CANOPY_MOTION_OK" not in log:
-        raise ValueError("神树横移实拍不完整")
+def verify_pans(folder, log, label, pans, shots, count):
+    """逐帧核对实际相机轨迹、时序和画幅。标记与镜位表来自同一种取景模式。"""
+    samples = re.findall(rf"EDEN_{label.upper()}_FRAME (\w+) ([\d.]+) y=([-\d.]+)", log)
+    if len(samples) != count * len(pans) or f"EDEN_{label.upper()}_MOTION_OK" not in log:
+        raise ValueError(f"{label} 横移实拍不完整")
     frames = iter(samples)
-    for name, span in CANOPY_PANS.items():
+    for name, span in pans.items():
         last = 0.
-        for i in range(60):
+        for i in range(count):
             tag, elapsed, y = next(frames)
-            fraction = i / 59.
-            expected = CROWN_SHOTS[name][0][1] + span * fraction**2 * (3. - 2. * fraction)
-            if tag != f"Canopy_{name}_{i:03d}" or float(elapsed) <= last or abs(float(y) - expected) >= 1:
+            fraction = i / (count - 1)
+            expected = shots[name][0][1] + span * fraction**2 * (3. - 2. * fraction)
+            if tag != f"{label}_{name}_{i:03d}" or float(elapsed) <= last or abs(float(y) - expected) >= 1:
                 raise ValueError(f"{name} 第 {i} 帧的时间或取景不符")
             with (folder / (tag + ".png")).open("rb") as png:
                 png.seek(16)
@@ -478,6 +481,8 @@ def summarize(folder):
         modes, views = GAME_MODES, GAME_SHOTS
     if folder.name.startswith("Pond_"):
         modes, views = POND_MODES, POND_SHOTS
+        if "-EdenShorePan" in log or "EDEN_SHORE_FRAME " in log:
+            verify_pans(folder, log, "Shore", SHORE_PANS, {**POND_SHOTS, **BANK_SHOTS}, 96)
     if folder.name.startswith("Forest_"):
         modes, views = FOREST_MODES, FOREST_SHOTS
     if folder.name.startswith("Botany_"):
@@ -556,7 +561,7 @@ def summarize(folder):
             result.append(format_metrics(tag, metrics))
     if folder.name.startswith("Route_"):
         if "-EdenCanopyMotion" in log or "EDEN_CANOPY_FRAME " in log:
-            verify_canopy_pans(folder, log)
+            verify_pans(folder, log, "Canopy", CANOPY_PANS, CROWN_SHOTS, 60)
         for name in ROUTE_SECTIONS:
             # 旧版未采集登阶预载区，重读旧 CSV 时不将其计为已覆盖。
             if name == "Ascent" and "EDEN_GARDEN_STREAM " not in log:

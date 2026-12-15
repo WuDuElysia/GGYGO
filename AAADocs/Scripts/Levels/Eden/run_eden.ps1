@@ -3,11 +3,14 @@
 param(
     [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Wade','Environment','CrownCost','Pond','Detail','Botany','Forest','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','WaterCheck','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','PlantUV','Sward','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','GardenBake','Firs','FirShade','Banks','WaterPlants','LilyShade','Reeds','ReedView','LilyView','FirView')][string]$Mode,
     [switch]$PondMotion,
+    [switch]$ShorePan,
     [switch]$InspectBanks,
+    [switch]$InspectCaustics,
     [switch]$DuelOpening,
     [switch]$TraceOpening,
     [ValidateSet('Idle','Flame')][string]$OpeningLead,
     [switch]$RefreshPondMask,
+    [switch]$RefreshCaustics,
     [switch]$RefreshTreeline,
     [switch]$CanopyMotion,
     [switch]$BotanyMotion,
@@ -29,10 +32,12 @@ if ($WadeMotion -and $Mode -ne 'Wade') { throw '涉水录像仅适用于 Wade' }
 if ($BotanyMotion -and $Mode -ne 'Botany') { throw '草甸拉远实拍需单独使用 Botany' }
 if ($CanopyMotion -and ($Mode -ne 'Route' -or $PondMotion)) { throw '树冠实拍需单独使用 Route' }
 if ($PondMotion -and $Mode -notin @('Pond','Route','Forest')) { throw '连续水面读回只适用于 Pond、Route 和 Forest' }
+if ($ShorePan -and ($Mode -ne 'Pond' -or $PondMotion)) { throw '池岸横移需单独使用 Pond' }
 if ($PrecacheKB -ge 0 -and $Mode -ne 'Entry') { throw '预读量对照仅供 Entry 使用' }
 if ($SyncHeader -ge 0 -and $Mode -notin @('Entry','Duel')) { throw '读包头对照仅供 Entry 和 Duel 使用' }
 if ($PrecacheKB -gt 0 -and $SyncHeader -ne 0) { throw '测试异步预读量时必须加 -SyncHeader 0' }
 if ($InspectBanks -and $Mode -ne 'WaterCheck') { throw '南池交界拆分只用于 WaterCheck' }
+if ($InspectCaustics -and ($Mode -ne 'WaterCheck' -or $InspectBanks)) { throw '同帧焦散对照单独使用 WaterCheck' }
 if ($Mode -eq 'Study') {
     $out=Join-Path $root ('Saved/Codex/Eden/Study_'+(Get-Date -Format yyyyMMdd_HHmmssfff))
     New-Item -ItemType Directory -Path $out | Out-Null
@@ -80,6 +85,7 @@ if ($WadeMotion) { $opts+='-EdenWadeMotion' }
 if ($CanopyMotion) { $opts+='-EdenCanopyMotion' }
 if ($BotanyMotion) { $opts+='-EdenBotanyMotion' }
 if ($PondMotion) { $opts+='-EdenPondMotion' }
+if ($ShorePan) { $opts+='-EdenShorePan' }
 if ($OpeningLead) {
     if (!$duel) { throw '开战前材质准备或等帧对照仅用于临时战斗' }
     $DuelOpening=$true
@@ -98,6 +104,10 @@ if ($RefreshTreeline) {
     if ($Mode -ne 'Water') { throw '只有水面制作可重导林带透光图' }
     $opts+='-EdenRefreshTreeline'
 }
+if ($RefreshCaustics) {
+    if ($Mode -ne 'Water') { throw '焦散图只随水面制作' }
+    $opts+='-EdenRefreshCaustics'
+}
 if ($RefreshPondMask) {
     if ($Mode -ne 'Water') { throw '只有水面制作可重导浮叶和香蒲的距离场' }
     $opts+='-EdenRefreshPondMask'
@@ -115,6 +125,7 @@ if ($Mode -eq 'Build') {
         '-csvGpuStats','-NoVSync','-NoScreenMessages',
         ('-ExecutePythonScript="'+$PSScriptRoot.Replace('\','/')+'/game_eden.py"'))
     if ($InspectBanks) { $opts+='-EdenInspectBanks' }
+    if ($InspectCaustics) { $opts+='-EdenInspectCaustics' }
     $success=if ($Mode -eq 'Residency'){'EDEN_RESIDENCY_OK'}elseif($Mode -eq 'WaterCheck'){'EDEN_POND_CHECK_OK'}else{'EDEN_GAME_VIEWS_OK'}
 } elseif ($Mode -in @('Load','Entry')) {
     if ($Mode -eq 'Entry') {
@@ -223,6 +234,9 @@ if ($BotanyMotion -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_BOTA
 }
 if ($CanopyMotion -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_CANOPY_MOTION_OK' -Quiet)) {
     throw "树冠连续读回未完成，查看 $log"
+}
+if ($ShorePan -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_SHORE_MOTION_OK' -Quiet)) {
+    throw "池岸横移未完成，查看 $log"
 }
 if ($PondMotion -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_POND_MOTION_OK' -Quiet)) {
     throw "水面连续读回未完成，查看 $log"
