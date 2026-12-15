@@ -1,9 +1,10 @@
 # @file run_eden.ps1
 # @brief 星庭离线样件、UE 5.9 副本制作或独立单人试走，永不接管已打开的编辑器。
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Wade','Environment','CrownCost','Pond','Detail','Botany','Forest','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','WaterCheck','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','PlantUV','Sward','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','GardenBake','Firs','FirShade','Banks','WaterPlants','LilyShade','Reeds','ReedView','LilyView','FirView')][string]$Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Wade','Environment','CrownCost','Pond','Detail','Botany','Forest','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','WaterCheck','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','PlantUV','Sward','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','GardenBake','Firs','FirShade','Banks','Foreshore','WaterPlants','LilyShade','Reeds','ReedView','LilyView','FirView')][string]$Mode,
     [switch]$PondMotion,
     [switch]$ShorePan,
+    [switch]$ForeshorePan,
     [switch]$InspectBanks,
     [switch]$InspectCaustics,
     [switch]$DuelOpening,
@@ -33,6 +34,7 @@ if ($BotanyMotion -and $Mode -ne 'Botany') { throw '草甸拉远实拍需单独�
 if ($CanopyMotion -and ($Mode -ne 'Route' -or $PondMotion)) { throw '树冠实拍需单独使用 Route' }
 if ($PondMotion -and $Mode -notin @('Pond','Route','Forest')) { throw '连续水面读回只适用于 Pond、Route 和 Forest' }
 if ($ShorePan -and ($Mode -ne 'Pond' -or $PondMotion)) { throw '池岸横移需单独使用 Pond' }
+if ($ForeshorePan -and ($Mode -ne 'Pond' -or $PondMotion -or $ShorePan)) { throw '湿岸录像需单独使用 Pond' }
 if ($PrecacheKB -ge 0 -and $Mode -ne 'Entry') { throw '预读量对照仅供 Entry 使用' }
 if ($SyncHeader -ge 0 -and $Mode -notin @('Entry','Duel')) { throw '读包头对照仅供 Entry 和 Duel 使用' }
 if ($PrecacheKB -gt 0 -and $SyncHeader -ne 0) { throw '测试异步预读量时必须加 -SyncHeader 0' }
@@ -86,6 +88,7 @@ if ($CanopyMotion) { $opts+='-EdenCanopyMotion' }
 if ($BotanyMotion) { $opts+='-EdenBotanyMotion' }
 if ($PondMotion) { $opts+='-EdenPondMotion' }
 if ($ShorePan) { $opts+='-EdenShorePan' }
+if ($ForeshorePan) { $opts+='-EdenForeshorePan' }
 if ($OpeningLead) {
     if (!$duel) { throw '开战前材质准备或等帧对照仅用于临时战斗' }
     $DuelOpening=$true
@@ -136,11 +139,11 @@ if ($Mode -eq 'Build') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/profile_eden_load.py"'))
     $success=if($Mode -eq 'Entry'){'EDEN_ENTRY_OK'}else{'EDEN_LOAD_OK'}
-} elseif ($Mode -in @('Ground','Field','PlantUV','Sward','Landmarks','Water','Firs','FirShade','Reeds','Banks','WaterPlants','LilyShade')) {
-    if ($Mode -in @('Reeds','Banks','WaterPlants','Firs')) { $opts+='-ini:Engine:[ConsoleVariables]:Interchange.FeatureFlags.Import.FBX=0' }
+} elseif ($Mode -in @('Ground','Field','PlantUV','Sward','Landmarks','Water','Firs','FirShade','Reeds','Banks','Foreshore','WaterPlants','LilyShade')) {
+    if ($Mode -in @('Reeds','Banks','Foreshore','WaterPlants','Firs')) { $opts+='-ini:Engine:[ConsoleVariables]:Interchange.FeatureFlags.Import.FBX=0' }
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/apply_eden_meadow.py"'))
-    $success=if($Mode -eq 'Banks'){'EDEN_BANKS_OK'}elseif($Mode -in @('Firs','FirShade')){'EDEN_FIRS_OK'}elseif($Mode -in @('WaterPlants','LilyShade')){'EDEN_WATERPLANTS_OK'}elseif($Mode -eq 'Reeds'){'EDEN_REEDS_OK'}elseif($Mode -eq 'PlantUV'){'EDEN_PLANT_UV_OK'}elseif($Mode -eq 'Sward'){'EDEN_SWARD_OK'}elseif($Mode -eq 'Field'){'EDEN_FIELD_OK'}elseif($Mode -eq 'Water'){'EDEN_WATER_OK'}elseif($Mode -eq 'Landmarks'){'EDEN_LANDMARKS_OK'}else{'EDEN_GROUND_OK'}
+    $success=if($Mode -eq 'Foreshore'){'EDEN_FORESHORE_OK'}elseif($Mode -eq 'Banks'){'EDEN_BANKS_OK'}elseif($Mode -in @('Firs','FirShade')){'EDEN_FIRS_OK'}elseif($Mode -in @('WaterPlants','LilyShade')){'EDEN_WATERPLANTS_OK'}elseif($Mode -eq 'Reeds'){'EDEN_REEDS_OK'}elseif($Mode -eq 'PlantUV'){'EDEN_PLANT_UV_OK'}elseif($Mode -eq 'Sward'){'EDEN_SWARD_OK'}elseif($Mode -eq 'Field'){'EDEN_FIELD_OK'}elseif($Mode -eq 'Water'){'EDEN_WATER_OK'}elseif($Mode -eq 'Landmarks'){'EDEN_LANDMARKS_OK'}else{'EDEN_GROUND_OK'}
 } elseif ($Mode -eq 'GardenBake') {
     $bin=Join-Path $Engine 'Engine/Binaries/Win64/UnrealEditor.exe'
     $opts+=@('-ResX=1280','-ResY=720',('-ExecCmds="py '+$PSScriptRoot.Replace('\','/')+'/bake_eden_ecology.py"'))
@@ -237,6 +240,9 @@ if ($CanopyMotion -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_CANO
 }
 if ($ShorePan -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_SHORE_MOTION_OK' -Quiet)) {
     throw "池岸横移未完成，查看 $log"
+}
+if ($ForeshorePan -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_FORESHORE_MOTION_OK' -Quiet)) {
+    throw "湿岸录像未完成，查看 $log"
 }
 if ($PondMotion -and !(Select-String -LiteralPath $log -SimpleMatch 'EDEN_POND_MOTION_OK' -Quiet)) {
     throw "水面连续读回未完成，查看 $log"

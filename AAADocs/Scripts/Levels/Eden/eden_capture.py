@@ -65,6 +65,15 @@ BANK_SHOTS = {
     "Confluence": ((8800, -6470, 135), (-41, -39), 70),
     "East": ((11340, -7260, 110), (-33, -132), 69),
 }
+# 从水面回看草根，独立游戏和连续取景共用相机参数。只在取景时启用。
+FORESHORE_SHOTS = {
+    "Sedge": ((6415, 5186, 36), (-19, -99), 68),
+    "Shoal": ((5960, 5310, 158), (-27, -38), 72),
+    "Silt": ((3210, -4910, 84), (-24, 99), 68),
+    "Inlet": ((11620, -7265, 89), (-21, -103), 72),
+}
+FORESHORE_PANS = {"Shoal": 194., "Silt": -125., "Sedge": 111.}
+FORESHORE_FRAMES = 64
 # 睡莲使用同一朵花的三个距离。独立游戏的六个镜位不变。
 POND_SHOTS.update(
     Lily=((6160, 5395, 116), (-29, -47), 68),
@@ -483,6 +492,8 @@ def summarize(folder):
         modes, views = POND_MODES, POND_SHOTS
         if "-EdenShorePan" in log or "EDEN_SHORE_FRAME " in log:
             verify_pans(folder, log, "Shore", SHORE_PANS, {**POND_SHOTS, **BANK_SHOTS}, 96)
+        if "-EdenForeshorePan" in log or "EDEN_FORESHORE_FRAME " in log:
+            verify_pans(folder, log, "Foreshore", FORESHORE_PANS, FORESHORE_SHOTS, FORESHORE_FRAMES)
     if folder.name.startswith("Forest_"):
         modes, views = FOREST_MODES, FOREST_SHOTS
     if folder.name.startswith("Botany_"):

@@ -148,7 +148,7 @@ def isolate_caustics(world):
 
 def inspect_pond(world, pc, stream, command):
     """用同一时刻的水面分辨旧碎光三角片。只切换测试游戏世界中的显示状态。"""
-    from eden_capture import BANK_SHOTS, POND_SHOTS
+    from eden_capture import BANK_SHOTS, FORESHORE_SHOTS, POND_SHOTS
 
     view = GS.get_player_camera_manager(world, 0)
     # 南池最西侧香蒲、两片水面交界和东池睡莲。镜位不混入六镜性能样本。
@@ -157,6 +157,9 @@ def inspect_pond(world, pc, stream, command):
     options = ue.SystemLibrary.get_command_line().split()
     inspect = "-EdenInspectBanks" in options
     focus = "-EdenInspectCaustics" in options
+    if not (inspect or focus):
+        # 朝岸坡回看。水底光纹的单层对照及六镜帧时间不包含这组近景。
+        shots.update(FORESHORE_SHOTS)
     for name, shot in shots.items():
         if inspect and name != "Confluence":
             continue

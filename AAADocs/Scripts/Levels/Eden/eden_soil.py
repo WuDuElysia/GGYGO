@@ -101,8 +101,12 @@ Cavity = lerp(1.,ao,.91);
 float rough = dot(float4(LoamARH.g,ShingleARH.g,PetalsARH.g,SodARH.g),w);
 SurfaceRoughness = clamp(rough*(1.-.34*damp)+.08*(1.-fade),lerp(.68,.28,wet),.98);
 SpecularLevel = lerp(.075,.37,wet);
-// 关闭动态间接光后只给干地增加低强度的漫反射补色。保留原扫描的暗缝，池岸和小径不抬亮。
+// 干地补天光。湿岸沿水位叠一层偏青的漫反射补色，用扫描高度分开砾石和泥缝。
 GrassBounce = colour * float3(.82,1.,.92) * (GladeFill * glade * Cavity * (.6+.4*turf));
+float bank = wet * (1.-road) * smoothstep(-.33,-.12,WorldPos.z*.01) * (1.-smoothstep(.03,.18,WorldPos.z*.01));
+float mineral = smoothstep(-.51,.49,h.y+.2*wash);
+float3 shoreTint = lerp(float3(.041,.068,.052),float3(.121,.145,.109),mineral);
+GrassBounce += (colour*.56+shoreTint) * (ShoreFill*bank*Cavity*(.64+.45*ao));
 return colour;
 """
 
@@ -161,6 +165,7 @@ return mul(float2x2({c},{-s},{s},{c}),p)/max(.1,Meters);"""
     for i, (name, value, lo, hi) in enumerate((
         ('CoverBias', 0., -.45, .45), ('Moisture', 1., 0., 1.5),
         ('Tone', 1.16, .3, 2.), ('Relief', .93, 0., 2.), ('GladeFill', .172, 0., .4),
+        ('ShoreFill', .178, 0., .4),
     )):
         fields[name] = (parameter(name, '00 地表分区', value, lo, hi, -785, 1280 + i * 165), '')
     blend = custom('按高度混合泥土、碎石、落瓣和低草', -410, -100, BLEND.replace('$NORMALS', ' +\n    '.join(normals)),

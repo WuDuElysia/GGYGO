@@ -58,6 +58,22 @@ def inspect_surfaces(world=None):
     fill = ue.MaterialEditingLibrary.get_material_default_scalar_parameter_value(soil, 'GladeFill')
     assert 0 < fill <= .4, fill
     ue.log(f'EDEN_SURFACE Turf textures={len(textures)} GladeFill={fill:.3f}')
+    shore = ue.MaterialEditingLibrary.get_material_default_scalar_parameter_value(soil, 'ShoreFill')
+    bank = ue.load_asset(ROOT + '/Meshes/SM_Banks')
+    layers = [bank.get_material(i) for i in range(len(bank.get_editor_property('static_materials')))]
+    assert layers == [ue.load_asset(ROOT+'/Materials/M_Eden_Rock'), soil, ue.load_asset(ROOT+'/Materials/M_Eden_Rosette')]
+    assert bank.get_editor_property('nanite_settings').get_editor_property('enabled')
+    assert 0 < shore <= .4 and bank.get_num_sections(0) == 3
+    grass = ue.load_asset(ROOT + '/Meshes/SM_WildGrass')
+    assert grass.get_num_sections(0) == 1 and not grass.get_editor_property('nanite_settings').get_editor_property('enabled')
+    assert grass.get_material(0) == ue.load_asset(ROOT+'/Materials/M_Eden_Reeds')
+    if world:
+        actors = ue.GameplayStatics.get_all_actors_of_class(world, ue.StaticMeshActor)
+        for mesh, materials in ((bank, layers), (grass, [grass.get_material(0)])):
+            parts = [a.static_mesh_component for a in actors if a.static_mesh_component.get_editor_property('static_mesh') == mesh]
+            assert len(parts) == 1 and parts[0].get_collision_enabled() == ue.CollisionEnabled.NO_COLLISION
+            assert [parts[0].get_material(i) for i in range(len(materials))] == materials
+    ue.log(f'EDEN_WETBANK Nanite ShoreFill={shore:.3f} layers={[mat.get_name() for mat in layers]}')
 
     field = ue.load_asset(ROOT + '/Materials/M_Eden_Silkgrass_Field')
     assert field and not ue.MaterialEditingLibrary.get_material_used_textures(field)

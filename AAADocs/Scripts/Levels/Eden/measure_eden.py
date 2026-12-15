@@ -13,6 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eden_capture import (
     CANOPY_PANS,
     SHORE_PANS,
+    FORESHORE_SHOTS,
+    FORESHORE_PANS,
+    FORESHORE_FRAMES,
     CROWN_MODES,
     CROWN_SHOTS,
     ENVIRONMENT_MODES,
@@ -334,6 +337,9 @@ class Measure(Walk):
                     return dict(FOREST_SHOTS, Lily=POND_SHOTS["Lily"], Mirror=POND_SHOTS["Mirror"])
                 return FOREST_SHOTS
             self.shore_pan = "-EdenShorePan" in ue.SystemLibrary.get_command_line().split()
+            self.foreshore_pan = "-EdenForeshorePan" in ue.SystemLibrary.get_command_line().split()
+            if self.foreshore_pan:
+                return dict(POND_SHOTS, **FORESHORE_SHOTS)
             return dict(POND_SHOTS, **BANK_SHOTS) if self.pond_motion or self.shore_pan else POND_SHOTS
         if OUT.name.startswith("Botany_"):
             return BOTANY_SHOTS
@@ -690,6 +696,8 @@ class Measure(Walk):
             yield from self.record_water(world, pc)
         if OUT.name.startswith("Pond_") and self.shore_pan:
             yield from self.record_motion(world, pc, "Shore", SHORE_PANS, 96)
+        if OUT.name.startswith("Pond_") and self.foreshore_pan:
+            yield from self.record_motion(world, pc, "Foreshore", FORESHORE_PANS, FORESHORE_FRAMES)
         if OUT.name.startswith("Route_") and self.canopy_motion:
             yield from self.record_motion(world, pc, "Canopy", CANOPY_PANS, 60)
         if OUT.name.startswith("Botany_") and "-EdenBotanyMotion" in ue.SystemLibrary.get_command_line().split():

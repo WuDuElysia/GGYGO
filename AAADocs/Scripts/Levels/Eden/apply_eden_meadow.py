@@ -61,6 +61,18 @@ def apply():
         # 导入时已经逐档读回渲染数据，下一次独立检查用正式关卡冷读。
         ue.log("EDEN_FIRS_OK")
         return
+    if OUT.name.startswith("Foreshore_"):
+        from build_eden import CHANNEL, import_one
+        from eden_waterplants import import_foreshore
+
+        bank = import_foreshore(import_one, "SM_Banks", CHANNEL["Banks"])
+        grass = import_foreshore(import_one, "SM_WildGrass", CHANNEL["WildGrass"])
+        make_material("Turf", None, None, None, rebuild=True)
+        ue.SystemLibrary.execute_console_command(editor.get_editor_world(), "Editor.AsyncAssetCompilationFinishAll")
+        save(bank)
+        save(grass)
+        ue.log("EDEN_FORESHORE_OK")
+        return
     if OUT.name.startswith("Banks_"):
         from build_eden import SOURCE, import_one
         from eden_waterplants import import_banks

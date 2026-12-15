@@ -139,6 +139,30 @@ def make_plant(key, source, import_one, make_material, save, *, update=False):
     return mesh
 
 
+def import_foreshore(import_one, key, slots):
+    """更新庭园的无碰撞岸石与旧野草。保留各自原有的 Nanite 选择。"""
+    need(key in ("SM_Banks", "SM_WildGrass"), "湿岸制作不接受其他网格")
+    nanite = key == "SM_Banks"
+    old = need(AS.load_asset(ROOT+"/Meshes/"+key), key)
+    palette = [need(AS.load_asset(ROOT+"/Materials/M_Eden_"+tag), tag) for tag in slots]
+    old_slots = [old.get_material(i) for i in range(len(old.get_editor_property("static_materials")))]
+    need(old_slots in (palette[:1], palette), key+" 有自定义材质，保留现场")
+    need(old.get_editor_property("nanite_settings").get_editor_property("enabled") == nanite, key+" 原 Nanite 设置有变化")
+    center, extent = old.get_bounds().origin, old.get_bounds().box_extent
+    mesh = import_one(key, True, update_mesh=True)
+    names = [str(slot.get_editor_property("material_slot_name")) for slot in mesh.get_editor_property("static_materials")]
+    ue.log(f"EDEN_FORESHORE_SLOTS {key} {names}")
+    need(names == slots, key+" 湿岸 FBX 材质顺序不符")
+    for index, material in enumerate(palette):
+        mesh.set_material(index, material)
+    bounds = mesh.get_bounds()
+    need((bounds.origin-center).length() < 15. and (bounds.box_extent-extent).length() < 15.,
+         key+" 网格范围超出预期")
+    need(mesh.get_editor_property("nanite_settings").get_editor_property("enabled") == nanite, key+" Nanite 设置变化")
+    need(mesh.get_num_sections(0) == len(slots), "湿岸网格分段缺失")
+    return mesh
+
+
 def import_banks(source, import_one, save):
     """只替换水面和花丛网格，保留关卡实例、碰撞设置、独立睡莲和原材质。"""
     surfaces = {"Springs": "Water", "Rosettes": "Rosette", "Starlilies": "PetalStars"}

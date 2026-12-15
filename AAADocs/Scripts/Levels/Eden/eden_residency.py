@@ -14,7 +14,7 @@ from eden_planting import LAYERS
 PLANTS = {name for layer in LAYERS.values() for name in layer[-1]}
 
 GS = ue.GameplayStatics
-PROBES = ("Heartwood", "BlushingCrown", "CrownBower", "Moonfield", "WildGrass", "Rosettes", "Springs")
+PROBES = ("Heartwood", "BlushingCrown", "CrownBower", "Moonfield", "WildGrass", "Rosettes", "Springs", "Banks")
 
 
 def memory():
