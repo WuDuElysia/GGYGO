@@ -144,7 +144,7 @@ def boundary_report(folder):
     ]
 
 
-def compare(before, after):
+def compare(before, after, meadow_bake=None):
     if before.resolve() == after.resolve():
         raise ValueError("请提供两轮不同的分区实测")
     if "-EdenBoundaryTurns" in (before / "editor.log").read_text(encoding="utf-8-sig", errors="replace"):
@@ -158,17 +158,34 @@ def compare(before, after):
         return
     prior = (before / "placements.csv").read_bytes()
     count = prior.count(b"\n") - 1
-    if count <= 0 or prior != (after / "placements.csv").read_bytes():
+    current = (after / "placements.csv").read_bytes()
+    if count <= 0 or current.count(b"\n") < 2:
+        raise ValueError("缺少布置实测")
+    match = f"matched_placements={count}"
+    if meadow_bake:
+        # 草花位置有意改变，两轮实机分别逐株对齐已验证烘焙的前后布局。
+        bake = (meadow_bake / "editor.log").read_text(encoding="utf-8-sig", errors="replace")
+        if "EDEN_MEADOW_POSITIONS " not in bake or "EDEN_BAKE_OK " not in bake:
+            raise ValueError("草花制作缺少位置核验或保存结果")
+        if prior != (meadow_bake / "before.csv").read_bytes() or current != (meadow_bake / "placements.csv").read_bytes():
+            raise ValueError("实机布置与对应版本的草花烘焙结果不同")
+        match = f"matched_before={count} matched_after={len(current.splitlines())-1} bake={meadow_bake.name}"
+    elif prior != current:
         raise ValueError("物种或世界变换不同，请先核对布置")
     first, old = metrics(before)
     second, new = metrics(after)
     if first != second:
         raise ValueError("两次取景的交换链模式不一致")
-    result = "\n".join([f"matched_placements={count}", *old, *new]) + "\n"
+    result = "\n".join([match, *old, *new]) + "\n"
     (after / "streaming.log").write_text(result, encoding="utf-8")
     print(result, end="")
 
 
 if __name__ == "__main__":
-    previous, current = sys.argv[1:]
-    compare(Path(previous), Path(current))
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("before", type=Path)
+    parser.add_argument("after", type=Path)
+    parser.add_argument("--meadow-bake", type=Path, help="正式草花重排的 UE 制作记录")
+    args = parser.parse_args()
+    compare(args.before, args.after, args.meadow_bake)

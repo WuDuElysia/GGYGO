@@ -11,7 +11,8 @@ from pathlib import Path
 import unreal as ue
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from eden_capture import FRAMES, GAME_MODES, GAME_SHOTS, GRASS_MODES, GRASS_SHOTS, LEAF_MODES, LEAF_SHOTS
+from eden_capture import (DETAIL_MODES, DETAIL_SHOTS, FRAMES, GAME_MODES, GAME_SHOTS,
+                          GRASS_MODES, GRASS_SHOTS, LEAF_MODES, LEAF_SHOTS)
 from eden_route import FIRST_X
 from eden_level_mode import GARDEN
 
@@ -258,6 +259,8 @@ def survey():
     pawn = pc.get_controlled_pawn()
     assert pawn.get_class().get_name() == "BP_PC_Pyrios_C", pawn
     assert abs(pawn.get_actor_location().x - FIRST_X) < 200, pawn.get_actor_location()
+    from eden_lighting import inspect_moon
+    inspect_moon(world, pawn)
     if OUT.name.startswith("LightCheck_"):
         from eden_subject import inspect_subject
 
@@ -282,6 +285,8 @@ def survey():
     views, modes = (GRASS_SHOTS, GRASS_MODES) if isolate else (GAME_SHOTS, GAME_MODES)
     if "-EdenLeafViews" in ue.SystemLibrary.get_command_line().split():
         views, modes = LEAF_SHOTS, LEAF_MODES
+    if "-EdenDetailViews" in ue.SystemLibrary.get_command_line().split():
+        views, modes = DETAIL_SHOTS, DETAIL_MODES
     cameras = {name: spawn_view(world, shot) for name, shot in views.items()}
     if any(p.startswith("-EdenCollection=") for p in ue.SystemLibrary.get_command_line().split()):
         yield from follow_collection(world, pc, cameras, stream, command)

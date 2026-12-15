@@ -13,28 +13,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eden_route import BEHIND, COUNT, FIRST_X, FIRST_Z, RISE, STRIDE, VISIBLE
 
 from eden_level_mode import GARDEN, LEVEL
+from eden_lighting import inspect_moon
 
 OUT = Path(os.environ['GGYGO_EDEN_OUTPUT'])
 GS = ue.GameplayStatics
 INPUT = ue.GGYGOPlayerInputBridgeLibrary
-
-
-def inspect_moon(world, body):
-    """确认角色蓝图已绑定本关主灯，并检查当前覆盖全场的后处理方法。"""
-    from eden_lighting import KEY_LIGHT_TAG, lighting_methods
-
-    moon, = GS.get_all_actors_with_tag(world, KEY_LIGHT_TAG)
-    assert isinstance(moon, ue.DirectionalLight), moon
-    render, = body.get_components_by_class(ue.GGYGOCharacterRenderComponent)
-    assert render.get_editor_property('key_light') == moon and render.is_active(), render
-    volume, = [v for v in GS.get_all_actors_of_class(world, ue.PostProcessVolume)
-               if v.get_editor_property('unbound') and v.get_editor_property('enabled')]
-    assert volume.get_editor_property('blend_weight') == 1, volume
-    settings = volume.get_editor_property('settings')
-    for key, value in lighting_methods().items():
-        assert settings.get_editor_property('override_' + key), key
-        assert settings.get_editor_property(key) == value, key
-    ue.log(f'EDEN_MOON {render.get_path_name()} bound={moon.get_path_name()} methods={lighting_methods()}')
 
 
 def inspect_wild_grass(mesh):

@@ -173,7 +173,8 @@ class Tree:
         bend = direction(r(0.0, math.tau)) * 0.46
 
         def stem(t):
-            return UP * (height * t - 0.35) + bend * t * t
+            sway = (1.14*t*t-.38*math.sin(math.pi*t)) if self.species == 0 else -.93*t**3
+            return UP * (height * t - 0.35) + bend * sway
 
         self.trunk(stem, height)
         tiers = (20, 16)[self.species]
@@ -184,7 +185,14 @@ class Tree:
                 angle = j * 2.39996 + math.tau * b / count + r(-0.28, 0.28)
                 pos = stem(0.122 + 0.864 * f + r(-0.029, 0.029))
                 length = (0.19 + (2.36, 2.59)[self.species] * (1.0 - f) ** 0.72) * r(0.73, 1.24)
+                # 冷杉枝轮分层并偏向背风面，云杉下冠外展。近中远档共用同一枝条轴线。
+                flank = math.cos(angle - 1.1 - .8*f)
+                if self.species == 0:
+                    length *= (.76+.21*flank) * (.93+.13*math.cos(2.7*j))
+                else:
+                    length *= (1.0+.14*flank) * (.92+.16*math.sin(2.1*j+.8*flank))
                 slope = r(-0.28, 0.09) + 0.24 * f + 0.3 * f**6
+                slope += (.13 if self.species == 0 else -.23) * (1.-f)
                 fold = r(0.52, 0.97)
                 light = (0.76 + 0.4 * f) * r(0.75, 1.19)
                 tile = rng.randrange(6)

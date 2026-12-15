@@ -6,8 +6,9 @@ import unreal as ue
 from eden_blueprints import need
 
 # 位置和光源半径使用厘米。点光保留局部衰减，避免整片草场正面补光。
+HEARTWOOD_INTENSITY = 545.0
 POOLS = [
-    ('心木', (11730, -310, 820), 2580, 877, (1, 0.46, 0.176), 96),
+    ('心木', (11730, -310, 820), 2580, HEARTWOOD_INTENSITY, (1, 0.46, 0.176), 96),
     ('花穗', (10010, 840, 2140), 3570, 792, (1, 0.73, 0.38), 180),
     ('根际冷光', (12400, 1480, 490), 2140, 280, (0.18, 0.65, 1), 115),
     ('池光', (4000, -5600, 600), 2450, 340, (0.10, 0.72, 1), 104),
@@ -69,6 +70,22 @@ def lighting_methods():
         'dynamic_global_illumination_method': ue.DynamicGlobalIlluminationMethod.NONE,
         'reflection_method': ue.ReflectionMethod.SCREEN_SPACE,
     }
+
+
+def inspect_moon(world, body):
+    """确认角色蓝图已绑定本关主灯，并检查当前覆盖全场的后处理方法。"""
+    moon, = ue.GameplayStatics.get_all_actors_with_tag(world, KEY_LIGHT_TAG)
+    assert isinstance(moon, ue.DirectionalLight), moon
+    render, = body.get_components_by_class(ue.GGYGOCharacterRenderComponent)
+    assert render.get_editor_property('key_light') == moon and render.is_active(), render
+    volume, = [v for v in ue.GameplayStatics.get_all_actors_of_class(world, ue.PostProcessVolume)
+               if v.get_editor_property('unbound') and v.get_editor_property('enabled')]
+    assert volume.get_editor_property('blend_weight') == 1, volume
+    settings = volume.get_editor_property('settings')
+    for key, value in lighting_methods().items():
+        assert settings.get_editor_property('override_' + key), key
+        assert settings.get_editor_property(key) == value, key
+    ue.log(f'EDEN_MOON {render.get_path_name()} bound={moon.get_path_name()} methods={lighting_methods()}')
 
 
 def configure_lighting(moon, pp):

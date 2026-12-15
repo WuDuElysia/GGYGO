@@ -162,19 +162,19 @@ def check_ecology(world, tag, show, inside, main, reference, out):
     return main, reference
 
 
-def sample_plants(world, out):
+def sample_plants(world, out, name="placements.csv"):
     """计时结束后导出实际世界变换。批次和组件顺序不参与布局比较。"""
     volume, = GS.get_all_actors_of_class(world, ue.PCGVolume)
     rows = []
     for group in volume.get_components_by_class(ue.InstancedStaticMeshComponent):
-        name = group.get_editor_property("static_mesh").get_name()
+        mesh = group.get_editor_property("static_mesh").get_name()
         for i in range(group.get_instance_count()):
             item = group.get_instance_transform(i, world_space=True)
             p, q, s = item.translation, item.rotation, item.scale3d
-            rows.append(f"{name},{p.x:.3f},{p.y:.3f},{p.z:.3f},{q.x:.6f},{q.y:.6f},{q.z:.6f},{q.w:.6f},"
+            rows.append(f"{mesh},{p.x:.3f},{p.y:.3f},{p.z:.3f},{q.x:.6f},{q.y:.6f},{q.z:.6f},{q.w:.6f},"
                         f"{s.x:.6f},{s.y:.6f},{s.z:.6f}")
-    (out / "placements.csv").write_text("Mesh,X,Y,Z,Qx,Qy,Qz,Qw,Sx,Sy,Sz\n" + "\n".join(sorted(rows)) + "\n",
-                                         encoding="utf8")
+    (out / name).write_text("Mesh,X,Y,Z,Qx,Qy,Qz,Qw,Sx,Sy,Sz\n" + "\n".join(sorted(rows)) + "\n",
+                            encoding="utf8")
 
 
 def boundary_turns(world, pc, stream, spawn_view, command, out):
@@ -317,6 +317,9 @@ def visit(world, pc, spawn_view, command, out):
         if tag == "Revisit":
             sample_plants(world, out)
         loaded = record(world, tag, now-start, visible)
+        # 远山是阶梯也能看到的常驻轮廓；在采样以外读取实际 mip，保留起点、池岸和退出对照。
+        if tag in ("Start", "Pond", "Leave", "Revisit"):
+            command("InvestigateTexture T_EdenMassifs")
         check_floor(world, tag, visible, inside)
         check_pond(world, tag, visible, inside)
         main, reference = check_ecology(world, tag, visible, inside, main, reference, out)

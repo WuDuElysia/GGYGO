@@ -106,7 +106,14 @@ def inspect_landmarks():
         assert mat == ue.load_asset(f"{ROOT}/Materials/M_Eden_{key}"), mesh
         node = ed.get_material_property_input_node(mat, prop)
         if key == "Mist":
-            assert {t.get_name() for t in ed.get_material_used_textures(mat)} == {"T_EdenGneiss_BC", "T_EdenGneiss_N"}
+            from build_eden import check_massifs
+
+            atlas, = ed.get_material_used_textures(mat)
+            check_massifs(atlas)
+            terrain = ue.load_asset(f"{ROOT}/Meshes/SM_Spires")
+            assert terrain.get_editor_property("nanite_settings").get_editor_property("enabled")
+            assert terrain.get_num_sections(0) == 1
+            assert ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem).get_num_uv_channels(terrain, 0) == 1
             assert isinstance(node, ue.MaterialExpressionMultiply), node
             (node,) = [pin for pin in ed.get_inputs_for_material_expression(mat, node) if pin]
         assert isinstance(node, ue.MaterialExpressionCustom), node
@@ -668,6 +675,7 @@ class Measure(Walk):
                     command(world, "InvestigateTexture T_EdenWillow")
                 if OUT.name.startswith("Detail_") and name in ("Ridge", "Shore"):
                     command(world, "InvestigateTexture T_EdenGneiss")
+                    command(world, "InvestigateTexture T_EdenMassifs")
                 for _ in range(30):
                     yield
                 # 读回和内存查询在测量区间外。每个镜头单独写 UE 内置 CSV，避免将 Slate Tick 算作 GPU 耗时。

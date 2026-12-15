@@ -28,7 +28,8 @@ from eden_route import (
 
 ROOT = Path(__file__).resolve().parents[4] / 'Saved/Codex/Eden'
 OUT = ROOT / 'FBX'
-from eden_highland import prism_engraving, ridges, short_meadow, waterlily
+from eden_highland import prism_engraving, short_meadow, waterlily
+from eden_massifs import ridges
 from eden_arbor import buttress, crown_leaf, export_cage, grow_canopy, map_tree, sculpt_wood
 from eden_crown import preview_bowers, sculpt_bower, sculpt_branches
 from eden_botany import bake_venation, leaf_uv
@@ -564,17 +565,19 @@ def export_part(obj):
     obj.select_set(False)
 
 
-def export_crown():
-    """只更新共用叶簇及其三处静态倒影。原整树只读，按同一组枝条和地形求交。"""
+def export_landmarks(crown):
+    """只导出选中的网格。双方的池心倒影都使用当前的远山和叶簇。"""
     if not bpy.app.background:
         raise RuntimeError('请在独立的 Blender 后台制作')
     bower = sculpt_bower(Part('SM_CrownBower', 'Blossom'))
     if len(bower.data.uv_layers) != 3 or bower.data.validate(verbose=True):
         raise ValueError('新叶簇拓扑或叶脉通道异常')
     bpy.ops.object.select_all(action='DESELECT')
-    export_part(bower)
-    required = ['SM_' + k for k in ('Heartwood', 'BlushingCrown', 'CrownBranches', 'Spires',
-                                    'Banks', 'Rosettes', 'Apples')]
+    spires = ridges(Part('SM_Spires', 'Mist'), None if crown else OUT)
+    if len(spires.data.uv_layers) != 1 or spires.data.validate(verbose=True):
+        raise ValueError('山坡拓扑或环形展开异常')
+    export_part(bower if crown else spires)
+    required = ['SM_' + k for k in ('Heartwood', 'BlushingCrown', 'CrownBranches', 'Banks', 'Rosettes', 'Apples')]
     with bpy.data.libraries.load(str(ROOT / 'Eden_Arbor.blend')) as (src, dst):
         if not set(required).issubset(src.objects):
             raise ValueError('原场景缺少烘焙所需的投影网格')
@@ -583,11 +586,14 @@ def export_crown():
         scene.collection.objects.link(obj)
     preview_bowers(bower)
     bake_ponds(PONDS, OUT)
-    print('EDEN_BOWER_READY', len(bower.data.vertices), len(bower.data.loop_triangles), flush=True)
+    if crown:
+        print('EDEN_BOWER_READY', len(bower.data.vertices), len(bower.data.loop_triangles), flush=True)
+    else:
+        print('EDEN_SPIRES_READY', len(spires.data.vertices), len(spires.data.loop_triangles), flush=True)
 
 
-if '--only-crown' in sys.argv:
-    export_crown()
+if '--only-crown' in sys.argv or '--only-spires' in sys.argv:
+    export_landmarks('--only-crown' in sys.argv)
     sys.exit(0)
 
 
@@ -1240,9 +1246,7 @@ from eden_shore import weather_rocks
 weather_rocks(scene.objects['SM_Banks'].data, shore_count, shore_stride)
 
 # 山脊以不同海拔和着色形成空气透视，溪谷外缘用针叶林收边。
-forest = Part('SM_Spires', 'Mist')
-ridges(forest, fbm)
-forest.finish(True)
+ridges(Part('SM_Spires', 'Mist'), OUT if '--export' in sys.argv else None)
 regions = soil_regions(OUT / 'T_EdenSoilRegions.png' if '--export' in sys.argv else None)
 moonfield(Part, scene.objects['SM_Meadow'].data, regions)
 
@@ -1281,6 +1285,9 @@ if '--export' in sys.argv:
 from eden_flora import make_flora
 
 make_flora(Part, scene, beach, OUT, '--export' in sys.argv)
+if '--export' in sys.argv:
+    from study_eden_meadow import prepare_planting
+    prepare_planting(OUT, OUT / 'EdenMeadow.csv')
 
 
 def light(name, kind, loc, color, power, size):

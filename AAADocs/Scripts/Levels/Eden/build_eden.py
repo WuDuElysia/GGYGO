@@ -259,6 +259,33 @@ def progress_collection():
     return obj
 
 
+def massifs_texture(update=False):
+    """读取远山的线性遮罩，保持完整 mip 链，沿 U 循环采样接缝。"""
+    name = 'T_EdenMassifs'
+    fresh = not AS.does_asset_exist(ROOT + '/Textures/' + name)
+    atlas = import_one(name, False, update_texture=update, defer_save=True)
+    tc = ue.TextureCompressionSettings.TC_BC7
+    if fresh or update:
+        atlas.set_editor_properties(dict(compression_settings=tc, srgb=False))
+    check_massifs(atlas)
+    if fresh or update:
+        save(atlas)
+    return atlas
+
+
+def check_massifs(atlas):
+    """只核对关卡实际绑定的纹理，不导入或保存。"""
+    need(atlas.get_path_name() == ROOT + '/Textures/T_EdenMassifs.T_EdenMassifs', '远山图集绑定不符')
+    size = atlas.blueprint_get_built_texture_size()
+    need(size.x == 8192 and size.y == 1024, '远山图集尺寸不符 ' + str(size))
+    need(not atlas.get_editor_property('srgb')
+         and atlas.get_editor_property('compression_settings') == ue.TextureCompressionSettings.TC_BC7,
+         '远山需要线性 BC7 遮罩')
+    need(not atlas.get_editor_property('never_stream')
+         and atlas.get_editor_property('mip_gen_settings') != ue.TextureMipGenSettings.TMGS_NO_MIPMAPS,
+         '远山图集需要流送与 mip 分级')
+
+
 def make_material(key, sky, stars, progress, *, rebuild=False):
     dest = ROOT + '/Materials'
     name = 'M_Eden_' + key
@@ -281,9 +308,7 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
     if key == 'Turf':
         ground = soil.load_textures(import_one, save)
     if key == 'Mist':
-        cliff = soil.load_texture_set(import_one, save, {
-            f'T_EdenGneiss_{channel}': relief.CHANNELS[channel][0] for channel in ('BC', 'N')
-        })
+        atlas = massifs_texture()
     if not field and key in (*relief.SCANS, 'Silkgrass', 'Rosette', 'Blossom'):
         textures = relief.textures_for(key, import_one, save)
     if exists:
@@ -356,7 +381,21 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
         save(mat)
         return mat
 
-    if key == 'Firmament':
+    if key == 'Mist':
+        terms = {
+            'Relief': (expr(ue.MaterialExpressionTextureSample, -920, 0, texture=atlas,
+                            sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR), 'RGB'),
+            'Altitude': (expr(ue.MaterialExpressionWorldPosition, -920, 320), ''),
+        }
+        for index, (label, tint) in enumerate([
+            ('ShadowTint', (.015, .025, .069)), ('SunTint', (.109, .142, .237)),
+            ('SnowTint', (.405, .495, .615)),
+        ]):
+            terms[label] = (expr(ue.MaterialExpressionVectorParameter, -920, 510+index*180,
+                                 parameter_name=label, group='山坡与积雪',
+                                 default_value=ue.LinearColor(*tint, 1.)), '')
+        code = surfaces.RIDGE
+    elif key == 'Firmament':
         base = expr(ue.MaterialExpressionTextureSample, -870, -240, texture=sky)
         starsrc = expr(ue.MaterialExpressionTextureSample, -870, 150, texture=stars)
         uv = expr(ue.MaterialExpressionTextureCoordinate, -840, 550)
@@ -411,7 +450,6 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
             'Fire',
             'PetalStars',
             'Cloudbank',
-            'Mist',
             'Orchard',
             'Iridescence',
             'Marble',
@@ -443,22 +481,6 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
             code += surfaces.CANOPY if key == 'Blossom' else surfaces.STEMS
             if key == 'Rosette':
                 code += surfaces.ROSETTE
-        elif key == 'Mist':
-            for index, (pin, channel) in enumerate((('Cliff', 'BC'), ('Fracture', 'N'))):
-                tex = cliff['T_EdenGneiss_' + channel]
-                terms[pin] = (
-                    expr(
-                        ue.MaterialExpressionTextureObjectParameter,
-                        -1230,
-                        850 + index * 300,
-                        parameter_name=tex.get_name(),
-                        texture=tex,
-                        sampler_type=relief.CHANNELS[channel][1],
-                        group='山脊与积雪',
-                    ),
-                    '',
-                )
-            code += surfaces.RIDGE
         elif key == 'Cloudbank':
             terms['CloudNormal'] = (expr(ue.MaterialExpressionPixelNormalWS, -860, 1090), '')
             terms['Route'] = (

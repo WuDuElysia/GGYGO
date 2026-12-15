@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from statistics import median
 
-from eden_capture import GAME_SHOTS, LEAF_SHOTS, summarize
+from eden_capture import DETAIL_SHOTS, GAME_SHOTS, LEAF_SHOTS, summarize
 
 
 def read_run(folder):
@@ -21,6 +21,8 @@ def read_run(folder):
         raise ValueError(f"场景材质回退、临时修补或运行报错，不能作为对照 {folder}")
     summarize(folder)
     shots = LEAF_SHOTS if "-EdenLeafViews" in log else GAME_SHOTS
+    if "-EdenDetailViews" in log:
+        shots = DETAIL_SHOTS
     views = re.findall(r"EDEN_GAME_VIEW (\w+) fov=([\d.]+) ", log)
     expected = [(f"{mode}_{key}", float(shots[key][2]))
                 for mode, keys in (("Level", shots), ("Revisit", reversed(shots))) for key in keys]

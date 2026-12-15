@@ -1,36 +1,17 @@
-"""庭院的局部材质表达式。建图时写入材质，运行时没有文件或 Python 依赖。"""
+"""@file eden_surfaces.py
+@brief 庭院的局部材质表达式。建图时写入材质，运行时没有文件或 Python 依赖。
+"""
 
-# 距离雾负责山谷的近层空气，岩脊的积雪和坡面随自身法线变化。
-# 三圈山体沿用插值法线和顶点色。把岸石的裂隙放大到山体尺度，沿两侧岩壁投影。
-# 世界空间采样含径向变化，相邻山峰不会因前后重叠而出现相同的积雪边缘。
+# 环形展开使用一份无平铺烘焙图。山坡局部受光、留雪与远近三层分别存在 RGB。
 RIDGE = """
-float2 radial = p.xy-float2(62.,0.);
-float depth = smoothstep(146.,216.,length(radial));
-float3 n = normalize(Parameters.TangentToWorld[2]);
-float3 inward = normalize(float3(-radial,90.));
-n *= dot(n,inward)<0. ? -1. : 1.;
-float blend = smoothstep(.34,.87,abs(inward.x));
-float2 faceX = float2(.015*p.y+.007*p.x-.006*p.z,-.011*p.z+.003*p.y+.004*p.x);
-float2 faceY = float2(.016*p.x-.009*p.y+.004*p.z,-.012*p.z-.004*p.x+.003*p.y);
-float3 pigment = lerp(Texture2DSample(Cliff,CliffSampler,faceY).rgb,
-                      Texture2DSample(Cliff,CliffSampler,faceX).rgb,blend);
-float2 bevel = lerp(Texture2DSample(Fracture,FractureSampler,faceY).rg,
-                    Texture2DSample(Fracture,FractureSampler,faceX).rg,blend)*2.-1.;
-float seam = saturate((.164-dot(pigment,float3(.28,.62,.10)))*8.7);
-float rise = clamp(bevel.x*1.1-bevel.y*2.3,-.55,.55);
-float3 moon = float3(.72,-.48,.50);
-float lit = smoothstep(-.38,.89,dot(n,moon)+rise*.62);
-float shade = saturate(col.b*1.15+.43*lit-.25*seam+.12*rise);
-float3 night = lerp(float3(.016,.025,.071),float3(.063,.082,.160),shade);
-float3 faces = lerp(float3(.040,.051,.126),float3(.123,.166,.266),shade);
-float3 rockColor=lerp(night,faces,depth)*(.90+.26*rise+.21*lit-.14*seam);
-float snowLine = p.z+8.*n.z+11.*rise-15.*seam;
-float cap = smoothstep(24.,46.,snowLine)*smoothstep(.24,.97,n.z+rise+.21*col.b-.26*seam);
-float3 snowColor = lerp(float3(.103,.144,.241),float3(.263,.316,.442),lit);
-rockColor=lerp(rockColor,snowColor,cap*(.45+.47*shade));
-float floorMist = 1.-smoothstep(-1.,22.+depth*11.,p.z+1.6*rise);
-float3 haze = lerp(float3(.092,.128,.227),float3(.189,.211,.333),depth);
-col=lerp(rockColor,haze,.07+.16*depth+.47*floorMist);
+float lit = smoothstep(.12,.88,Relief.r);
+float layer = saturate((Relief.b-.13)*1.47);
+float fog = 1.-smoothstep(1.,22.+layer*11.,Altitude.z*.01);
+float3 rock = lerp(ShadowTint.rgb,SunTint.rgb,lit);
+float3 snow = lerp(SnowTint.rgb*float3(.40,.49,.64),SnowTint.rgb,lit);
+float3 face = lerp(rock, snow, Relief.g);
+float3 air = lerp(float3(.082,.110,.206),float3(.176,.211,.358),layer);
+return lerp(face,air,saturate(.036+.345*layer+.43*fog));
 """
 
 ROSETTE = """

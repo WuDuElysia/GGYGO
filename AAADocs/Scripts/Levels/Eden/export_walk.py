@@ -154,7 +154,7 @@ def walk():
         'Ripples', 'Banks', 'Rosettes', 'WildGrass', 'Starlilies', 'Fireflies', 'Spires', 'Moonfield',
     }
     assert parts == expected, parts ^ expected
-    with (root / 'FBX/EdenPlanting.csv').open(encoding='utf8', newline='') as f:
+    with (root / 'FBX/EdenMeadow.csv').open(encoding='utf8', newline='') as f:
         for row in csv.DictReader(f):
             if float(row['Density']) < 0.32:
                 continue

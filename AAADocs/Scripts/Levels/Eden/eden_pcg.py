@@ -27,7 +27,7 @@ FLORA = {
 def read_candidates(source):
     """候选点按厘米存入资产。运行及打包均不读外部 CSV。"""
     rows = {kind: [] for kind in LAYERS}
-    read_points(source / 'EdenPlanting.csv', rows)
+    read_points(source / 'EdenMeadow.csv', rows)
     read_points(source / 'WaterPlants/WaterPlants.csv', rows)
     return rows
 
@@ -35,6 +35,9 @@ def read_candidates(source):
 def read_points(path, rows):
     with path.open(encoding='utf8', newline='') as f:
         for row in csv.DictReader(f):
+            need(row['Layer'] in LAYERS, '点表包含未知层 ' + row['Layer'])
+            if row['Layer'] not in rows:
+                continue
             x, y, z, density = (float(row[k]) for k in ('X', 'Y', 'Z', 'Density'))
             if row['Layer'] not in INNER_LAYERS:
                 need(math.hypot(x - 6200, y) >= 4599.9, '外围候选点侵入战斗区')

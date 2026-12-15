@@ -92,40 +92,6 @@ def silver_fir(part, rng, slender):
         )
 
 
-def ridges(mesh, fbm):
-    """沿山体坡度计算残雪、岩壁受光和沟壑颜色，远层降低对比度。"""
-    n = 1512
-    for layer in range(3):
-        prev = []
-        for j in range(43):
-            t = j / 42
-            ring = []
-            for i in range(n):
-                angle = i * tau / n
-                x, y = cos(angle), sin(angle)
-                mass = fbm(x * 4.2 + layer * 8.2, y * 4.2, 5)
-                ridge = fbm(x * 18 + layer * 3 + t * 0.9, y * 18 + t * 0.36, 5)
-                crack = fbm(x * 66 - t * 2, y * 66 + layer, 3)
-                valley = 0.64 + 0.36 * min(1, abs(y) * 2.8)
-                elevation = (15 + layer * 12.5 + mass * 22 + 10 * ridge + crack * 2.3) * valley
-                u = abs(ridge + crack * 0.15)
-                radius = 116 + layer * 31 + t * 43 + mass * 8 + ridge * 11 + crack * 2.0
-                altitude = -5.5 + (max(7, elevation) - 5.4 * u) * t**1.35
-                p = V((62, 0, 0)) + polar(angle, radius, altitude)
-                shade = fbm(x * 24 + 0.24, y * 24 + t * 0.77 + layer * 2.94, 4)
-                shadow = (0.011, 0.024, 0.064)
-                blue = (0.085, 0.185, 0.255)
-                c = mix(shadow, blue, 0.29 * layer + 0.22 * shade - 0.33 * u + 0.14 * crack)
-                snow = (altitude - 24 - 6 * shade - 2 * crack - 7 * u) * 0.123
-                c = mix(c, (0.30, 0.49, 0.58), max(0, snow) * (0.66 + 0.62 * ridge))
-                c = tint(c, 0.78 + 0.38 * ridge + 0.31 * crack + 0.13 * math.sin(27 * x))
-                ring.append(mesh.pt(p, c))
-            if prev:
-                for i in range(n):
-                    mesh.face(prev[i - 1], ring[i - 1], ring[i], prev[i])
-            prev = ring
-
-
 def waterlily(pads, blossom, q, seed):
     """圆盾形起伏叶缘、开缝和放射叶脉。三轮花瓣各有自己的曲率。"""
     rng = random.Random(seed)

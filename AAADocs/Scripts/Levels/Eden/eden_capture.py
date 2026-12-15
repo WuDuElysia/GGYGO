@@ -186,7 +186,7 @@ ENVIRONMENT_STATS = {
 }
 
 
-def read_capture(path, shot=None, *, section=None, environment=False):
+def read_capture(path, shot=None, *, section=None, environment=False, tails=None):
     """UE 会在采样中追加统计列，尾部完整列头须保留起始列序。"""
     with path.open(encoding="utf-8-sig", newline="") as source:
         lines = list(csv.reader(source))
@@ -230,6 +230,13 @@ def read_capture(path, shot=None, *, section=None, environment=False):
     gpu = values("GPUTime")
     if frame[0] <= 0 or min(gpu) <= 0:
         raise ValueError(f"{path.name} 缺有效帧时间或 GPU 计时")
+    if tails is not None:
+        # 每次只收集本次机位已经核对过的帧。移动段和定点段分别汇总。
+        columns = ("FrameTime", "GameThreadTime", "RenderThreadTime", "GPUTime", "PhysicalUsedMB",
+                   "GPUMem/LocalUsedMB", "TextureStreaming/StreamingPool")
+        optional = {"RenderThreadTime", "GPUMem/LocalUsedMB", "TextureStreaming/StreamingPool"}
+        series = [([None] * len(rows) if k in optional and k not in lines[0] else values(k)) for k in columns]
+        tails.extend(zip(*series))
     # 使用最近秩，保留首次进入视角时的长帧。
     metrics = (
         median(frame),
@@ -253,6 +260,20 @@ def read_capture(path, shot=None, *, section=None, environment=False):
         else:
             extra.append(value if value > 0 else "N/A")
     return metrics + tuple(extra)
+
+
+def tail_metrics(tag, samples):
+    ft, gt, rt, gpu, ram, vram, pool = zip(*samples)
+
+    def nearest(data, fraction):
+        return sorted(data)[math.ceil(len(data) * fraction) - 1]
+
+    rt_p95 = "N/A" if None in rt else f"{nearest(rt, .95):.4f}"
+    local_peak = "N/A" if None in vram else f"{max(vram):.1f}"
+    pool_peak = "N/A" if None in pool else f"{max(pool):.1f}"
+    return (f"{tag} {len(ft)} {median(ft):.2f} {nearest(ft, .95):.2f} {nearest(ft, .99):.2f} "
+            f"{max(ft):.2f} {sum(x > 50 for x in ft)} {nearest(gt, .95):.2f} "
+            f"{rt_p95} {nearest(gpu, .95):.2f} {max(ram):.1f} {local_peak} {pool_peak}")
 
 
 def format_metrics(tag, metrics):
@@ -660,7 +681,7 @@ def summarize(folder):
         modes, views = BOTANY_MODES, BOTANY_SHOTS
         if "-EdenBotanyMotion" in log or "EDEN_BOTANY_FRAME " in log:
             verify_botany_pan(folder, log)
-    if folder.name.startswith("Detail_"):
+    if folder.name.startswith("Detail_") or (game and "-EdenDetailViews" in log):
         modes = DETAIL_MODES
         views = DETAIL_SHOTS
     if folder.name.startswith("Diagnose_"):
@@ -743,6 +764,10 @@ def summarize(folder):
         if "EDEN_IMPACT " not in log:
             raise ValueError("未取得命中时刻")
     grass_gpu = {}
+    tails = game or folder.name.startswith(("Detail_", "Route_"))
+    fixed_frames, moving_frames = [], []
+    tail_report = ["Shot Frames Median_ms P95_ms P99_ms Max_ms Over50 GT_P95_ms RT_raw_P95_ms "
+                   "GPU_P95_ms ProcessPeak_MB GPU_LocalPeak_MB StreamingPoolPeak_MB"]
     for mode, names in modes.items():
         for name in names:
             tag = mode + "_" + name
@@ -750,9 +775,12 @@ def summarize(folder):
                 png.seek(16)
                 if struct.unpack(">II", png.read(8)) != (1920, 1080):
                     raise ValueError(f"{tag} 画幅异常")
-            metrics = read_capture(
-                root / (folder.name + "_" + tag + ".csv"), DUEL_SHOT if duel else views[name], environment=environment
-            )
+            frames = [] if tails else None
+            metrics = read_capture(root / (folder.name + "_" + tag + ".csv"), DUEL_SHOT if duel else views[name],
+                                   environment=environment, tails=frames)
+            if frames:
+                tail_report.append(tail_metrics(tag, frames))
+                fixed_frames.extend(frames)
             result.append(format_metrics(tag, metrics))
             if grass:
                 grass_gpu[mode, name] = metrics[4]
@@ -777,8 +805,16 @@ def summarize(folder):
             tag = "Move_" + name
             if f"EDEN_SECTION {name} end " not in log:
                 raise ValueError(f"{name} 未穿过终点")
-            metrics = read_capture(root / (folder.name + "_" + tag + ".csv"), section=name)
+            frames = []
+            metrics = read_capture(root / (folder.name + "_" + tag + ".csv"), section=name, tails=frames)
             result.append(format_metrics(tag, metrics))
+            tail_report.append(tail_metrics(tag, frames))
+            moving_frames.extend(frames)
+    if fixed_frames:
+        tail_report.append(tail_metrics("FixedViews", fixed_frames))
+        if moving_frames:
+            tail_report.append(tail_metrics("MovingRoute", moving_frames))
+        (folder / "frame_tails.log").write_text("\n".join(tail_report) + "\n", encoding="utf8")
     return "\n".join(result) + "\n"
 
 

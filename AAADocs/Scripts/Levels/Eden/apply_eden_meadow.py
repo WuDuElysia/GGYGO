@@ -70,11 +70,48 @@ def refresh_bower(world):
     ue.log(f"EDEN_BOWER_RELOAD {name} mesh={mesh.get_bounds()} shore={size}")
 
 
+def refresh_spires(world):
+    """定向换入三层远山与对应的池心静态倒影，不接触庭园布局和水面材质。"""
+    from build_eden import SOURCE, import_one, massifs_texture
+
+    mesh = need(AS.load_asset(ROOT + "/Meshes/SM_Spires"), "缺少远山")
+    old = need(AS.load_asset(ROOT + "/Materials/M_Eden_Mist"), "缺少远山材质")
+    need(len(mesh.get_editor_property("static_materials")) == 1 and mesh.get_material(0) == old, "远山材质槽不符")
+    need(AS.does_asset_exist(ROOT + "/Textures/T_EdenShore"), "缺少池心静态倒影")
+    for name, expected in [("T_EdenMassifs", (8192, 1024)), ("T_EdenShore", (1024, 1024))]:
+        with (SOURCE / (name + ".png")).open("rb") as image:
+            header = image.read(26)
+        need((int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")) == expected,
+             name + " 尺寸异常")
+    mesh = import_one("SM_Spires", True, update_mesh=True)
+    system = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+    need(system.get_num_uv_channels(mesh, 0) == 1, "需要单层环形 UV 的远山")
+    need(mesh.get_editor_property("nanite_settings").get_editor_property("enabled"), "远山未启用 Nanite")
+    extent = mesh.get_bounds().box_extent
+    need(17000 < extent.x < 25000 and 17000 < extent.y < 25000 and 2800 < extent.z < 4300, "远山范围异常")
+    need(len(mesh.get_editor_property("static_materials")) == 1 and mesh.get_num_sections(0) == 1, "山体分段异常")
+    shore = import_one("T_EdenShore", False, update_texture=True, defer_save=True)
+    size = shore.blueprint_get_built_texture_size()
+    need(size.x == size.y == 1024 and shore.get_editor_property("srgb"), "池心倒影格式不符")
+    atlas = massifs_texture(update=True)
+    material = make_material("Mist", None, None, None, rebuild=True)
+    mesh.set_material(0, material)
+    ue.SystemLibrary.execute_console_command(world, "Editor.AsyncAssetCompilationFinishAll")
+    need(mesh.get_material(0) == material and list(ue.MaterialEditingLibrary.get_material_used_textures(material)) == [atlas],
+         "山体没有使用独立图集")
+    save(mesh)
+    save(shore)
+    ue.log(f"EDEN_SPIRES_OK extent={extent} atlas={atlas.get_path_name()} shore={size}")
+
+
 def apply():
     editor = ue.get_editor_subsystem(ue.UnrealEditorSubsystem)
     need(not editor.get_game_world(), "不能在 PIE 中制作")
     dirty = {p.get_name() for p in ue.EditorLoadingAndSavingUtils.get_dirty_content_packages()}
     need(not any(p.startswith(ROOT + "/") for p in dirty), "星庭已有未保存内容")
+    if OUT.name.startswith("Spires_"):
+        refresh_spires(editor.get_editor_world())
+        return
     if OUT.name.startswith("WildGrass_"):
         from build_eden import grade_wild_grass
         from walk_eden import inspect_wild_grass
@@ -205,8 +242,7 @@ def apply():
             "Textures/T_EdenWillow_BC",
             "Textures/T_EdenWillow_ARM",
             "Textures/T_EdenWillow_N",
-            "Textures/T_EdenGneiss_BC",
-            "Textures/T_EdenGneiss_N",
+            "Textures/T_EdenMassifs",
         ]
         result = "EDEN_LANDMARKS_OK"
     elif OUT.name.startswith("Ground_"):

@@ -8,6 +8,7 @@ import random
 import sys
 from collections import Counter
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import bpy
 import numpy as np
@@ -29,7 +30,7 @@ def load_regions(source):
     return image, pixels[::-1]
 
 
-def compare(rows, candidate, out):
+def compare(rows, candidate):
     """核对预算、场外零改动、根部与图层对应关系。"""
 
     def active(data):
@@ -57,10 +58,6 @@ def compare(rows, candidate, out):
                 raise ValueError(f"越过草场样件范围 {new}")
         if new["Layer"] == "Lilies" and xyz(new) not in roots:
             raise ValueError(f"花簇没有对应的草根 {new}")
-    with (out / "EdenPlanting.csv").open("x", encoding="utf8", newline="") as f:
-        writer = csv.DictWriter(f, rows[0].keys())
-        writer.writeheader()
-        writer.writerows(candidate)
     print(
         f"EDEN_STUDY Sward {before['Sward']} -> {after['Sward']} Lilies {before['Lilies']} -> {after['Lilies']} other layers unchanged",
         flush=True,
@@ -288,13 +285,25 @@ def setup():
     return scene
 
 
-def run(source, out):
-    scene = setup()
+def prepare_planting(source, path):
+    """按实际烘焙的地表分区生成正式点表，保留原始点表用于重新制作和对照。"""
     with (source / "EdenPlanting.csv").open(encoding="utf8", newline="") as f:
         rows = list(csv.DictReader(f))
     mask, regions = load_regions(source)
     candidate = study_planting(rows, regions)
-    compare(rows, candidate, out)
+    compare(rows, candidate)
+    with NamedTemporaryFile(mode="w", encoding="utf8", newline="", dir=path.parent, delete=False) as f:
+        temporary = Path(f.name)
+        writer = csv.DictWriter(f, rows[0].keys())
+        writer.writeheader()
+        writer.writerows(candidate)
+    temporary.replace(path)
+    return mask, rows, candidate
+
+
+def run(source, out):
+    scene = setup()
+    mask, rows, candidate = prepare_planting(source, out / "EdenPlanting.csv")
     meshes = {layer: prototype(source, next(iter(LAYERS[layer][-1]))) for layer in sorted(INNER_LAYERS)}
     prototype(source, "Moonfield")
     layered = dict(meshes, Sward=layered_grass(meshes["Sward"]))
@@ -323,4 +332,7 @@ def run(source, out):
 
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[4] / "Saved/Codex/Eden"
-    run(root / "FBX", Path(sys.argv[sys.argv.index("--") + 1]).resolve())
+    if "--planting-only" in sys.argv:
+        prepare_planting(root / "FBX", root / "FBX/EdenMeadow.csv")
+    else:
+        run(root / "FBX", Path(sys.argv[sys.argv.index("--") + 1]).resolve())

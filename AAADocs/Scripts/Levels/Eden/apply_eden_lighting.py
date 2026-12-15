@@ -10,7 +10,7 @@ import unreal as ue
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eden_blueprints import AS, ROOT, need
-from eden_lighting import configure_lighting, configure_shadows
+from eden_lighting import HEARTWOOD_INTENSITY, configure_lighting, configure_shadows
 from eden_pcg import GRAPH, WIND_MESHES, WIND_STOP_CM
 
 LEVEL = ROOT + "/L_Eden"
@@ -94,7 +94,19 @@ def apply():
         fog = by_label(ue.ExponentialHeightFog, "山谷薄雾")
         need(all(a.get_outermost().get_name() == LEVEL for a in (pp, fog)), "夜景体积或薄雾不在主关卡")
         mist = need(fog.get_component_by_class(ue.ExponentialHeightFogComponent), "没有山谷薄雾组件")
+        heart = by_label(ue.PointLight, "心木")
+        need(heart.get_outermost().get_name() == LEVEL, "心木补光已移出主关卡")
+        lamp = heart.light_component
+        power = lamp.get_editor_property("intensity")
+        need(power in (877.0, HEARTWOOD_INTENSITY), f"心木补光已有独立调整 {power}")
         changed = configure_shadows(mist, pp)
+        if power != HEARTWOOD_INTENSITY:
+            heart.modify()
+            lamp.modify()
+            lamp.set_intensity(HEARTWOOD_INTENSITY)
+            changed = True
+        need(lamp.get_editor_property("intensity") == HEARTWOOD_INTENSITY, "心木补光未写入")
+        ue.log(f"EDEN_HEART_LIGHT {power} -> {HEARTWOOD_INTENSITY}")
         need(not configure_shadows(mist, pp), "调整后夜景参数读回不符")
         if changed:
             need(saving.save_map(world, LEVEL), "主关卡保存失败")
