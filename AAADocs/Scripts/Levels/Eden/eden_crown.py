@@ -62,17 +62,53 @@ def crown_layout():
     yield (-41, 80, 34, -.11, 1.22, 1.31, 1.23)
 
 
+# 一片叶共用两枚脉心，叶缘由四对叶肩收尖。参数同时定义网格位置和高模叶脉图上的采样点。
+SHOULDERS = ((.14, .48), (.36, .93), (.59, .97), (.81, .58))
+BLADE_UV = ((.5, 0.), (.5, 1.)) + tuple(
+    (.5 + sign * .34 * size, t) for sign in (-1, 1) for t, size in SHOULDERS
+) + ((.5, .34), (.5, .66))
+
+
+def bower_leaf(part, root, axis, wing, pigment, length, up):
+    """叶柄和尖端保持原位置。两翼沿中脉卷曲，曲率和扭角由叶序决定，不改变枝梢的随机序列。"""
+    part.leaf_count += 1
+    twist = sin(part.leaf_count * 2.39996)
+    curl = cos(part.leaf_count * 1.117)
+    arch = .072 + .043 * curl
+
+    def point(t, side, gain):
+        bend = 4. * t * (1. - t)
+        hollow = abs(side) * (.116 + .046 * twist * side)
+        roll = (.088 * curl + .16 * twist * (t - .5)) * side
+        position = root + t * axis + (side + .126 * twist * bend) * wing
+        position += up * (length * (bend * arch - hollow + roll))
+        return part.pt(position, tuple(gain * v for v in pigment))
+
+    base = point(0., 0., .46)
+    point(1., 0., 1.29)
+    for sign in (-1, 1):
+        for t, span in SHOULDERS:
+            u = t + sign * (.021 * twist + .016 * curl * (1. - t))
+            breadth = span * (1. + .06 * sign * twist + .13 * curl * (.5 - u))
+            point(u, sign * breadth, (.52 + .72*u) * (1. + sign * .073))
+    point(.34, 0., .91)
+    point(.66, 0., 1.08)
+    for a, b, c in ((0,2,10), (2,3,10), (3,4,10), (10,4,11), (4,5,11), (5,1,11)):
+        part.face(base+a, base+b, base+c)
+        # 对侧要保持同一正面。叶柄、尖端和中脉共用顶点。
+        part.face(*(base + (v+4 if 2 <= v <= 5 else v) for v in (c,b,a)))
+
+
 def sculpt_bower(part):
     """在隆起的冠面和下缘分别生长叶束。叶尖沿各自的坡面向外下垂。"""
     from mathutils import Vector
-
-    from eden_arbor import crown_leaf
 
     rng = Random(10453)
     rand = rng.uniform
     tau = 2*pi
     up = Vector((0, 0, 1))
     part.leaf_count = 0
+    part.leaf_chart = BLADE_UV
     stems = []
 
     def radial(a, length, height=0.):
@@ -112,7 +148,7 @@ def sculpt_bower(part):
                 width = (up.cross(direction)*rand(.23,.41)+up*rand(-.16,.16))*length
                 tone = max(.0,min(1., brightness+.057*(tip.z-center.z)+rand(-.16,.19)))
                 pigment = (.006+.051*tone**2, .096+.506*tone, .031+.124*tone)
-                crown_leaf(part, start, forward, width, pigment, length*.14)
+                bower_leaf(part, start, forward, width, pigment, length, up)
 
     for points, radii, sides in stems:
         part.tube(points, radii, (.068,.034,.015), sides)

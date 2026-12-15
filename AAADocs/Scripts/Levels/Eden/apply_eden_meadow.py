@@ -42,6 +42,34 @@ def apply_field():
     ue.log(f"EDEN_FIELD_OK changed={changed}")
 
 
+def refresh_bower(world):
+    """在正式图之外更新一个共用叶簇和三个池心共用的倒影图，不重建关卡或水面。"""
+    from build_eden import SOURCE, import_one
+
+    name = "SM_CrownBower"
+    old = need(AS.load_asset(ROOT+"/Meshes/"+name), "缺少外冠叶簇")
+    mat = need(AS.load_asset(ROOT+"/Materials/M_Eden_HighCanopy"), "缺少外冠材质")
+    need(len(old.get_editor_property("static_materials")) == 1 and old.get_material(0) == mat, "叶簇材质槽有变化")
+    before = old.get_bounds()
+    need(AS.does_asset_exist(ROOT+"/Textures/T_EdenShore"), "缺少原静态倒影")
+    with (SOURCE/"T_EdenShore.png").open("rb") as image:
+        need(image.read(26)[16:] == bytes.fromhex("00000400 00000400 08 06"), "需要 1024 方形 RGBA 倒影图")
+    mesh = import_one(name, True, update_mesh=True)
+    after = mesh.get_bounds()
+    need((before.origin-after.origin).length() < 20. and (before.box_extent-after.box_extent).length() < 20.,
+         "叶簇局部包围盒变化超过 20 厘米，请检查 FBX 的原点和单位")
+    need(len(mesh.get_editor_property("static_materials")) == 1, "外冠只应有一个材质槽")
+    mesh.set_material(0, mat)
+    shore = import_one("T_EdenShore", False, update_texture=True, defer_save=True)
+    ue.SystemLibrary.execute_console_command(world, "Editor.AsyncAssetCompilationFinishAll")
+    size = shore.blueprint_get_built_texture_size()
+    need(size.x == size.y == 1024 and shore.get_editor_property("srgb"), "倒影尺寸或色彩空间错误")
+    need(mesh.get_num_sections(0) == 1 and mesh.get_material(0) == mat, "外冠缺少正式材质")
+    save(mesh)
+    save(shore)
+    ue.log(f"EDEN_BOWER_RELOAD {name} mesh={mesh.get_bounds()} shore={size}")
+
+
 def apply():
     editor = ue.get_editor_subsystem(ue.UnrealEditorSubsystem)
     need(not editor.get_game_world(), "不能在 PIE 中制作")
@@ -157,7 +185,11 @@ def apply():
         return apply_field()
     # 默认只用已入库的水面贴图。显式刷新才允许从离线源图导入。
     sky = stars = None
-    if OUT.name.startswith("Water_"):
+    if OUT.name.startswith("CrownShade_"):
+        targets = ("HighCanopy", "Blossom")
+        paths = ["Textures/T_EdenVenation", "Textures/T_EdenVenation_N", "Textures/T_EdenLamina"]
+        result = "EDEN_CROWN_SHADE_OK"
+    elif OUT.name.startswith("Water_"):
         targets = ("Water",)
         options = ue.SystemLibrary.get_command_line().split()
         paths = ["Textures/T_EdenSky", "Textures/T_EdenStars", "Textures/T_EdenShore",
@@ -187,7 +219,7 @@ def apply():
         ]
         result = "EDEN_GROUND_OK"
     else:
-        raise ValueError("请使用 Water、Ground、Field 或 Landmarks 制作入口")
+        raise ValueError("未识别星庭材质制作入口 " + OUT.name)
     paths += [f"Materials/M_Eden_{name}" for name in targets]
     for path in paths:
         need(AS.does_asset_exist(ROOT + "/" + path), "缺少现有星庭资产 " + path)
@@ -234,6 +266,8 @@ def apply():
         sky, stars = [need(AS.load_asset(ROOT + "/" + p), p) for p in paths[:2]]
     for name in targets:
         make_material(name, sky, stars, None, rebuild=True)
+    if OUT.name.startswith("CrownShade_") and "-EdenRefreshBower" in ue.SystemLibrary.get_command_line().split():
+        refresh_bower(editor.get_editor_world())
     # 独立制作进程没有加载关卡。把全场检查需要的材质先载入，避免读到异步纹理的占位尺寸。
     surfaces = ("Turf", "Silkgrass", "Bark", "Blossom", "HighCanopy", "Rock", "Rosette")
     for key in surfaces:

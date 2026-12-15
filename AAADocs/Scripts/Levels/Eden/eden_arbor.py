@@ -300,10 +300,11 @@ def map_tree(part, mesh, indices):
     uv = np.empty((len(indices), 2), 'f')
     data.foreach_get('uv', uv.ravel())
     # 左上图块为阔叶，另留空白处给飞落的小叶片。
-    coords = np.array([(.5,0.),(.5,1.),(.211,.29),(.166,.64),(.837,.32),(.806,.67)], 'f')
+    simple = ((.5,0.),(.5,1.),(.211,.29),(.166,.64),(.837,.32),(.806,.67))
+    coords = np.array(getattr(part, 'leaf_chart', simple), 'f')
     coords = coords*.46875+.015625
     coords[:,1] = 1.-coords[:,1]
-    chart = indices < 6*part.leaf_count
-    uv[chart] = coords[indices[chart]%6]
+    chart = indices < len(coords)*part.leaf_count
+    uv[chart] = coords[indices[chart]%len(coords)]
     uv[~chart] = (.75,.25)+.11*np.sin(uv[~chart])
     data.foreach_set('uv', uv.ravel())

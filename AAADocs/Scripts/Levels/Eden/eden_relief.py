@@ -217,6 +217,7 @@ def connect_scan(key, mat, textures, gain, expr, link, apply):
 LEAF = """
 float2 gradientX=ddx(Chart), gradientY=ddy(Chart);
 float falloff = 1.-smoothstep($FADE_METERS,length(WorldPos-Eye)*.01);
+$FOOTPRINT
 float3 ink = float3(0.,.5,0.);
 float2 slope = 0.;
 [branch] if (falloff > 0.) {
@@ -249,6 +250,11 @@ def connect_leaf(key, mat, textures, expr, link, apply):
     # 近景随叶片的弯曲方向受光。降低双面草叶侧向分量，远景回到整片草甸的向上法线。
     base = 'normalize(lerp(float3(0.,0.,1.),float3(n.xy,abs(n.z)),.42*falloff))' if grass else 'n'
     code = LEAF.replace('$BASE', base).replace('$ROUGH', '.81' if grass else '.66')
-    distance, strength = ('11.,44.', '.81') if key == 'Blossom' else ('2.6,11.', '1.14')
-    code = code.replace('$FADE_METERS', distance).replace('$NORMAL_GAIN', strength)
+    # 树叶只占 UV0 左上格，侧立时先淡出窄到难辨的脉纹，枝条不消耗叶脉采样。
+    footprint = '''
+float footprint = max(dot(gradientX,gradientX),dot(gradientY,gradientY));
+falloff *= (all(Chart>=0.) && all(Chart<.5)) ? 1.-smoothstep(.00032,.0036,footprint) : 0.;
+''' if key == 'Blossom' else ''
+    distance, strength = ('18.,54.', '.91') if key == 'Blossom' else ('2.6,11.', '1.14')
+    code = code.replace('$FADE_METERS', distance).replace('$NORMAL_GAIN', strength).replace('$FOOTPRINT', footprint)
     return connect_surface(nodes, '叶脉、卷边和烘焙法线', code, expr, link, apply, False)

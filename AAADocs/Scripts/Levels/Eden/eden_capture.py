@@ -59,6 +59,16 @@ POND_SHOTS = {
     "Lagoon": ((2430, -5540, 930), (-26, -35), 71),
 }
 GAME_SHOTS = {**POND_SHOTS, "Bough": SHOTS["Bough"]}
+# 树下原位变焦、仰看内冠、林缘透光及草场轮廓。对照只使用关卡内的成品树。
+LEAF_SHOTS = {
+    "Arena": SHOTS["Arena"],
+    "Bough": SHOTS["Bough"],
+    "Veins": ((9850, -430, 460), (31, -16), 20),
+    "Underside": ((9220, -1680, 510), (57, 16), 39),
+    "Fringe": ((5680, -1, 255), (4, -24), 32),
+    "Silhouette": ((1160, 2100, 235), (20, -10), 95),
+}
+LEAF_MODES = {"Level": tuple(LEAF_SHOTS), "Revisit": tuple(reversed(LEAF_SHOTS))}
 # 南岸局部检查和录像共用坐标，不计入六镜以及池塘往返帧时间统计。
 BANK_SHOTS = {
     "West": ((-1510, -7440, 133), (-36, -174), 67),
@@ -518,10 +528,17 @@ def summarize(folder):
     if folder.name.startswith("Diagnose_"):
         modes = DIAGNOSTICS
     grass = game and "-EdenGrassCost" in log
-    environment = folder.name.startswith(("Environment_", "CrownCost_")) or duel or grass
+    leaves = game and "-EdenLeafViews" in log
+    environment = folder.name.startswith(("Environment_", "CrownCost_")) or duel or grass or leaves
     if environment:
         result[0] += " " + " ".join(ENVIRONMENT_STATS)
-    if grass:
+    if leaves:
+        views, modes = LEAF_SHOTS, LEAF_MODES
+        for mode, names in modes.items():
+            for name in names:
+                if log.count(f"EDEN_GAME_VIEW {mode}_{name} ") != 1:
+                    raise ValueError(f"叶片机位读回缺失 {mode}_{name}")
+    elif grass:
         views, modes = GRASS_SHOTS, GRASS_MODES
         for mode, names in modes.items():
             for name in names:

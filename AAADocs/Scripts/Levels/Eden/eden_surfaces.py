@@ -108,15 +108,25 @@ float clear=smoothstep(.28,.83,lightness+.34*dapple+.22*crown);
 float transmission=back*clear*(.22+crown*.31+rim*.35);
 col+=float3(.35,.58,.090)*transmission;
 col+=float3(.69,.84,.39)*contour*(.12+.62*clear)*(.42+.58*crown);
-// 叠叶暗处偏青，受光薄边偏暖，近处的主脉和侧脉来自叶片烘焙。
-float canopyLight=saturate(.38*dapple+.42*crown+.24*topBand);
-col *= lerp(float3(.55,.97,.91),float3(1.12,1.12,.62),canopyLight);
-col *= 1.+.83*Etch.g-.16*Etch.r;
-col += float3(.129,.202,.044)*Etch.r*(.46+.61*canopyLight);
-col += float3(.219,.245,.077)*Etch.b*(.25+.63*canopyLight);
-col += float3(.009,.042,.026)*(.44+.56*dapple);
-// 新树冠网格把承托叶扇的小枝合并到同一个槽，小枝保留木色。
-if(C0.x>C0.y) col=float3(C0.x,C0.y,C1.x)*(.66+.44*litBand);
+// 枝和叶同槽。小枝不读叶缘，沿用木色，给背光面留一点反射天光。
+if (C0.x>C0.y) {
+    col=float3(C0.x,C0.y,C1.x)*(.72+.44*litBand+.17*dapple);
+} else {
+    // 低频明暗沿叶簇成片变化，叶根偏冷，薄叶尖偏暖。远处仍保留同一色块。
+    float tip=saturate((BladeUV.y-.015625)/.46875);
+    float leafPatch=.5+.25*sin(dot(p,float3(.195,.128,.23)))+.25*cos(dot(p,float3(-.28,.217,.14)));
+    float pool=smoothstep(.21,.86,.54*leafPatch+.29*dapple+.17*litBand);
+    float daylight=saturate(.44*pool+.34*crown+.13*topBand+.18*tip);
+    float3 shade=lerp(float3(.60,.90,1.09),float3(1.35,1.04,.54),daylight);
+    col=col*shade*(.72+.29*pool+.28*tip);
+    col+=lerp(float3(.009,.026,.024),float3(.095,.117,.018),pool*tip)*(.7+.42*rim);
+    // 明脉两边压暗，叶缘透光。纹理的屏幕导数控制细节淡出，避免远处抖动。
+    float vein=saturate(Etch.r);
+    float leafEdge=saturate(Etch.b);
+    col*=max(.46,1.+1.28*Etch.g-.33*vein);
+    col+=RibTint.rgb*(.57+.51*daylight)*vein;
+    col+=float3(.116,.157,.043)*leafEdge*(.39+.65*pool);
+}
 """
 )
 

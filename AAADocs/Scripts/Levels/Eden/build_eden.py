@@ -127,6 +127,18 @@ def grade_wild_grass(mesh):
     return True
 
 
+def preserve_crown_area(mesh):
+    """外冠的独立叶片在远处简化时保持覆盖。其它网格沿用各自的分级设置。"""
+    sm = ue.get_editor_subsystem(ue.StaticMeshEditorSubsystem)
+    settings = sm.get_nanite_settings(mesh)
+    need(settings.get_editor_property("enabled"), "叶簇应使用 Nanite")
+    target = ue.NaniteShapePreservation.PRESERVE_AREA
+    if settings.get_editor_property("shape_preservation") != target:
+        settings.set_editor_property("shape_preservation", target)
+        mesh.modify()
+        sm.set_nanite_settings(mesh, settings, True)
+
+
 def import_one(name, mesh, *, update_mesh=False, update_texture=False, defer_save=False):
     key = name.removeprefix('SM_')
     if key in FLORA:
@@ -195,6 +207,8 @@ def import_one(name, mesh, *, update_mesh=False, update_texture=False, defer_sav
     need(item, '未能导入 ' + name + ' ' + str([o.get_path_name() for o in objects]))
     if mesh:
         bounds = item.get_bounds()
+        if name == 'SM_CrownBower':
+            preserve_crown_area(item)
         ue.log('EDEN_MESH ' + name + ' ' + str(bounds.origin) + ' ' + str(bounds.box_extent))
         if name == 'SM_WildGrass':
             grade_wild_grass(item)
@@ -285,7 +299,7 @@ def make_material(key, sky, stars, progress, *, rebuild=False):
         ), '缺少单层水输出')
     if any(key in CHANNEL[k] for k in NANITE):
         ED.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_NANITE, True)
-    if key in FLORA.values() or key in reeds.MATERIALS or key in pond_flora.MATERIALS:
+    if high_canopy or key in FLORA.values() or key in reeds.MATERIALS or key in pond_flora.MATERIALS:
         ED.set_base_material_usage(mat, ue.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES, True)
     mat.set_editor_property('two_sided', key != 'Cloudbank')
     lit = key in reeds.MATERIALS or key in ('Rock', 'Reeds', 'Rosette', 'Turf', 'Moonflower', 'Silkgrass', 'Water', 'Blossom', 'Bark', 'Orchard', 'Conifer')
@@ -422,6 +436,10 @@ ascent+=float3(1.6,1.14,1.)*beam*smoothstep(.76,1.,s)*smoothstep(-.25,.7,-Look.z
         elif key in ('Reeds', 'Blossom', 'Rosette'):
             terms['LeafNormal'] = (expr(ue.MaterialExpressionPixelNormalWS, -860, 880), '')
             terms['LeafView'] = (expr(ue.MaterialExpressionCameraVectorWS, -860, 1070), '')
+            if key == 'Blossom':
+                terms['BladeUV'] = (expr(ue.MaterialExpressionTextureCoordinate, -840, 1280, coordinate_index=0), '')
+                terms['RibTint'] = (expr(ue.MaterialExpressionVectorParameter, -840, 1460, parameter_name='RibTint',
+                                         default_value=ue.LinearColor(.215, .296, .078, 1.), group='叶面细节'), '')
             code += surfaces.CANOPY if key == 'Blossom' else surfaces.STEMS
             if key == 'Rosette':
                 code += surfaces.ROSETTE

@@ -11,7 +11,7 @@ from pathlib import Path
 import unreal as ue
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from eden_capture import FRAMES, GAME_MODES, GAME_SHOTS, GRASS_MODES, GRASS_SHOTS
+from eden_capture import FRAMES, GAME_MODES, GAME_SHOTS, GRASS_MODES, GRASS_SHOTS, LEAF_MODES, LEAF_SHOTS
 from eden_route import FIRST_X
 from eden_level_mode import GARDEN
 
@@ -258,6 +258,8 @@ def survey():
     assert stream, "星庭缺少庭园子关卡"
     isolate = "-EdenGrassCost" in ue.SystemLibrary.get_command_line().split()
     views, modes = (GRASS_SHOTS, GRASS_MODES) if isolate else (GAME_SHOTS, GAME_MODES)
+    if "-EdenLeafViews" in ue.SystemLibrary.get_command_line().split():
+        views, modes = LEAF_SHOTS, LEAF_MODES
     cameras = {name: spawn_view(world, shot) for name, shot in views.items()}
     if any(p.startswith("-EdenCollection=") for p in ue.SystemLibrary.get_command_line().split()):
         yield from follow_collection(world, pc, cameras, stream, command)
@@ -293,6 +295,9 @@ def survey():
                 ue.log(f"EDEN_WILD_GRASS {tag} visible={grass.is_visible()} mesh={mesh.get_path_name()}")
             position, _, fov = views[name]
             assert (view.get_camera_location() - ue.Vector(*position)).length() < 1, tag
+            pitch, yaw = views[name][1]
+            rot = view.get_camera_rotation()
+            assert abs(rot.pitch - pitch) < .01 and abs(rot.yaw - yaw) < .01, (tag, rot)
             assert abs(view.get_fov_angle() - fov) < 0.01, tag
             ue.log(f"EDEN_GAME_VIEW {tag} fov={fov} pawn={pawn.get_actor_location()}")
             command(f'Shot -nosuffix filename="{(OUT / (tag + ".png")).as_posix()}"')

@@ -104,6 +104,11 @@ def inspect_surfaces(world=None):
             path = ROOT+'/Meshes/'+(name if '/' in name else 'SM_'+name)
             mesh = ue.load_asset(path)
             assert mesh and material and mesh.get_material(0) == material, (path, key)
+            if name == "CrownBower":
+                settings = mesh.get_editor_property("nanite_settings")
+                assert settings.get_editor_property("enabled")
+                assert settings.get_editor_property("shape_preservation") == ue.NaniteShapePreservation.PRESERVE_AREA
+                ue.log(f"EDEN_BOWER_NANITE {path} PreserveArea")
             if key == 'Silkgrass':
                 slots = field_slots(mesh, material, field)
                 assert slots == [0, 1, 1], (path, slots)
@@ -111,8 +116,17 @@ def inspect_surfaces(world=None):
         expected = {'T_EdenVenation': TC.TC_MASKS, 'T_EdenVenation_N': TC.TC_NORMALMAP}
         if key == 'Blossom':
             expected['T_EdenLamina'] = TC.TC_MASKS
+        if key in ('Blossom', 'HighCanopy'):
+            from eden_surfaces import CANOPY
+            library = ue.MaterialEditingLibrary
+            node = library.get_material_property_input_node(material, ue.MaterialProperty.MP_BASE_COLOR)
+            assert CANOPY.strip() in node.get_editor_property('code').replace('\r\n', '\n'), key
+            tint = library.get_material_default_vector_parameter_value(material, 'RibTint')
+            assert min(tint.r, tint.g, tint.b) > 0, (key, tint)
         if key == 'HighCanopy':
             assert material.get_editor_property('blend_mode') == ue.BlendMode.BLEND_OPAQUE
+            for usage in (ue.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES, ue.MaterialUsage.MATUSAGE_NANITE):
+                assert ue.MaterialEditingLibrary.has_material_usage(material, usage), (key, usage)
         if key in SCANS:
             expected = {f'T_Eden{SCANS[key]}_{suffix}': spec[0] for suffix, spec in CHANNELS.items()}
         if key == 'Bark':

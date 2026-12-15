@@ -547,6 +547,50 @@ class Part:
         self.face(a, b, v)
 
 
+def export_part(obj):
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.export_scene.fbx(
+        filepath=str(OUT / (obj.name + '.fbx')),
+        use_selection=True,
+        object_types={'MESH'},
+        apply_unit_scale=True,
+        axis_forward='Y',
+        axis_up='Z',
+        mesh_smooth_type='FACE',
+        bake_anim=False,
+        colors_type='NONE',
+    )
+    obj.select_set(False)
+
+
+def export_crown():
+    """只更新共用叶簇及其三处静态倒影。原整树只读，按同一组枝条和地形求交。"""
+    if not bpy.app.background:
+        raise RuntimeError('请在独立的 Blender 后台制作')
+    bower = sculpt_bower(Part('SM_CrownBower', 'Blossom'))
+    if len(bower.data.uv_layers) != 3 or bower.data.validate(verbose=True):
+        raise ValueError('新叶簇拓扑或叶脉通道异常')
+    bpy.ops.object.select_all(action='DESELECT')
+    export_part(bower)
+    required = ['SM_' + k for k in ('Heartwood', 'BlushingCrown', 'CrownBranches', 'Spires',
+                                    'Banks', 'Rosettes', 'Apples')]
+    with bpy.data.libraries.load(str(ROOT / 'Eden_Arbor.blend')) as (src, dst):
+        if not set(required).issubset(src.objects):
+            raise ValueError('原场景缺少烘焙所需的投影网格')
+        dst.objects = required
+    for obj in dst.objects:
+        scene.collection.objects.link(obj)
+    preview_bowers(bower)
+    bake_ponds(PONDS, OUT)
+    print('EDEN_BOWER_READY', len(bower.data.vertices), len(bower.data.loop_triangles), flush=True)
+
+
+if '--only-crown' in sys.argv:
+    export_crown()
+    sys.exit(0)
+
+
 # 天球的接缝在后方。反向法线使玩家位于内侧。
 sky = Part('SM_Sky', 'Firmament')
 for j in range(81):
@@ -1222,20 +1266,7 @@ def export_meshes():
             'SM_Starlilies',
         }:
             continue
-        obj.select_set(True)
-        bpy.context.view_layer.objects.active = obj
-        bpy.ops.export_scene.fbx(
-            filepath=str(OUT / (obj.name + '.fbx')),
-            use_selection=True,
-            object_types={'MESH'},
-            apply_unit_scale=True,
-            axis_forward='Y',
-            axis_up='Z',
-            mesh_smooth_type='FACE',
-            bake_anim=False,
-            colors_type='NONE',
-        )
-        obj.select_set(False)
+        export_part(obj)
 
 
 if '--export' in sys.argv:
