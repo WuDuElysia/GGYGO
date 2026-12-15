@@ -10,7 +10,7 @@
 
 | 需求 | 负责人 | 状态 | 需求记录 |
 | --- | --- | --- | --- |
-| 伊甸星庭与动态玻璃阶梯 | Codex 统筹 | NTE 场景优化进行中。南池树影已柔化，四镜实拍与临时首战通过。剑焰提前准备仅在对照场验证，开战和池岸长帧待处理。[提交](https://github.com/WuDuElysia/GGYGO/commit/193b1c82528b45925b5a037d1d53ef11883649d5) | [伊甸星庭](../需求文档/伊甸星庭.md#林带透光与首场交战) |
+| 伊甸星庭与动态玻璃阶梯 | Codex 统筹 | NTE 场景优化进行中。丝草与百合三档已制作，六镜往返及连续拉远通过。首战及池岸长帧仍待处理。[提交](https://github.com/WuDuElysia/GGYGO/commit/0e1b2e3ca07dd6502d0cdb9c3f1c78c3c25fabde) | [伊甸星庭](../需求文档/伊甸星庭.md#战斗平地的草叶与百合) |
 | Pyrios 全动作动画、特效与音效覆盖 | 动画资产原会话（Codex） | 本机 102 项中已实测 25 项。40 能量强化 E、项目自制落地声与 Rush 双挥、混出清理已验。单机 10 场、同进程双端 2 场。原 57 项已验 4 项，其余 53 项按决定关闭。早期选段与角色包仍依赖本机，设备和 Cook 未验。[集成提交](https://github.com/WuDuElysia/GGYGO/commit/c681f078739c5bb031dd67e7c6167eccf95235cb) | [动作覆盖与验收](../需求文档/Pyrios移动与攻击动画节点.md#2026-12-13-正式资源与动作音画) |
 | Pyrios 全动作原包特效 | FX 原会话（Codex） | 两段强化切入的武器发光已修复，普通三连、特殊技、强化特殊技单机命中 3／3／5 次。长待机尘粒和武器闪光已用临时 Montage 验证；闪避、TurnBack 的播放调用和挂点仍在查。 | [角色动作特效](../需求文档/fx_audio_wiring.md) · [原动画节点手册](../Assets/Pyrios/Pyrios_原动画节点.html) |
 | Pyrios 冲刺接跑 | Movement 原会话（Codex） | UE 5.9 单机验收通过。默认左 Shift 可改键。原前闪第 18 帧持方向接 Run，无方向完整收势，第 370 帧自然退出；收势中重按方向不补判。[能力实现](https://github.com/WuDuElysia/GGYGO_Source/commit/578a237) | [Pyrios 冲刺接跑](../需求文档/Pyrios冲刺接跑.md) |
