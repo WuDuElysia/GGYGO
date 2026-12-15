@@ -83,6 +83,24 @@ def diagnose_bank(world, command):
     reflection = "r.Water.SingleLayer.Reflection"
     initial = ue.SystemLibrary.get_console_variable_int_value(reflection)
     try:
+        override.set_scalar_parameter_value("CanopyFilter", 0.)
+        yield "HardShadow"
+        firs = []
+        for actor in GS.get_all_actors_of_class(world, ue.Actor):
+            for comp in actor.get_components_by_class(ue.InstancedStaticMeshComponent):
+                mesh = comp.get_editor_property("static_mesh")
+                if (mesh and mesh.get_path_name() == "/Game/Map/Eden/Meshes/Flora/SM_Eden_SilverFir.SM_Eden_SilverFir"
+                        and comp.get_editor_property("cast_shadow")):
+                    firs.append(comp)
+        assert firs, "未找到庭园冷杉的投影组件"
+        try:
+            for comp in firs:
+                comp.set_cast_shadow(False)
+            yield "WithoutSilverFir"
+        finally:
+            for comp in firs:
+                comp.set_cast_shadow(True)
+        override.set_scalar_parameter_value("CanopyFilter", 1.)
         wild.set_visibility(False)
         yield "NoBuds"
         wild.set_visibility(True)

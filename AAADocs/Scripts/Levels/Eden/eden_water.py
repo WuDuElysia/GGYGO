@@ -144,6 +144,14 @@ float distanceCm = max(1.,length(view));
 return Strength*(1.-smoothstep(460.,1150.,distanceCm))*smoothstep(.11,.31,view.z/distanceCm);
 """
 
+# 林带处于战区外侧。按最远树梢投影的水平距离平滑限定近岸合成，不改池心与低视角的镜面反射。
+CANOPY_WEIGHT = """
+float2 q = Pos.xy*.01-float2(62.,0.);
+float reach = max(length(q),length(q+float2(46.,-23.4)));
+float band = smoothstep(94.,105.,reach);
+return saturate(Gain)*NearView*band;
+"""
+
 # 水深由去除水面的深度缓存与当前像素共同决定。岸坡原有的第二套 UV 只控制水体浓度。
 SURFACE = """
 float3 v = normalize(Eye-Pos);
@@ -262,6 +270,20 @@ float3 bank = float3(.29,.59,.57)*foam;
 float3 crestLight = float3(.34,.82,.96)*Ripple.z*smoothstep(0.,.095,layer);
 // 掠射角以环境光为主，降低这部分额外水色，保留俯看时的池底透射和焦散。
 float3 transmitted = tint*layer*(1.-.79*fresnel) + reflection*(.08+.83*fresnel)*MirrorGain;
+// 以近模的针叶覆盖和月光半影近似水下的散射。地面透射、人物遮挡与原生高光仍由水体通道计算。
+[branch] if (Soft > .001)
+{
+    // 浮叶图上下分池，林带 A 通道左右分池。护边防止在低级 mip 把另一个池的透光读进来。
+    float north = step(0.,Pos.y);
+    float2 lightUV = float2(.5*(PondUV.x+north), PondUV.y*2.-north);
+    float2 drift = clamp(Wave.xy*float2(.00072,.0048),-.002,.002);
+    float visibility = Texture2DSampleLevel(Trees,TreesSampler,lightUV+drift,0.).a;
+    float3 extinction = max(Absorb+Scatter,.00001);
+    float3 volume = Scatter*(1.-exp(-extinction*max(0.,Thickness)))/extinction;
+    float3 skyFill = float3(.028,.043,.068);
+    float3 shaft = visibility*float3(.28,.355,.42)*(.95+1.2*slope);
+    transmitted += Soft*volume*(skyFill+shaft);
+}
 return crestLight + bank + rim + (gleam+transmitted)*lerp(1.,float3(.24,.34,.42),Cover);
 """
 
@@ -313,7 +335,10 @@ def connect_water(mat, volume, sky, stars, shore, pad_shade, trees, expr, link, 
                  -1320, 420, CM.CMOT_FLOAT1), MP.MP_ROUGHNESS)
     apply(scalar("RefractionOffset", "02 透射与水色", 1.11, 1.5, 710), MP.MP_REFRACTION)
     apply(scalar("SurfaceOpacity", "02 透射与水色", .058, 1., 910), MP.MP_OPACITY)
-    apply(custom("保留掠射光", "return lerp(.155,.024,Fade);", dict(Fade=close),
+    soft = custom("近岸林带投影范围", CANOPY_WEIGHT, dict(
+        Pos=common["Pos"], NearView=close, Gain=scalar("CanopyFilter", "01 风与反射", 1., 1., 2540)),
+        -1340, 180, CM.CMOT_FLOAT1)
+    apply(custom("保留掠射光", "return lerp(.155,.024,Fade)*(1.-.91*Soft);", dict(Fade=close, Soft=soft),
                  -870, -420, CM.CMOT_FLOAT1), MP.MP_SPECULAR)
     apply(expr(ue.MaterialExpressionConstant3Vector, -320, -580,
                constant=ue.LinearColor(.012, .105, .136, 1.)), MP.MP_BASE_COLOR)
@@ -331,7 +356,15 @@ def connect_water(mat, volume, sky, stars, shore, pad_shade, trees, expr, link, 
     cover = custom("浮叶与香蒲下方的柔和遮光",
                    "return smoothstep(.5,.8611,Shade.r)*(1.-smoothstep(1350.,3050.,length(Eye-Pos)));",
                    dict(Shade=mask, Eye=common["Eye"], Pos=common["Pos"]), -1400, -2340, CM.CMOT_FLOAT1)
+    absorb = custom("深浅分区 · 每厘米吸收率", "return Attenuation.rgb*lerp(1.67,.29,Shallows);",
+                    dict(Shallows=profile, Attenuation=expr(
+                        ue.MaterialExpressionVectorParameter, -1980, 1440, parameter_name="Absorption",
+                        group="02 透射与水色", default_value=ue.LinearColor(.043, .012, .008, 1.))),
+                    -1180, 1340)
+    scatter = expr(ue.MaterialExpressionVectorParameter, -1160, 970, parameter_name="Scattering",
+                   group="02 透射与水色", default_value=ue.LinearColor(.0012, .0041, .0077, 1.))
     glow = custom("夜空倒影与接触水线", SURFACE, dict(
+        Soft=soft, PondUV=coords, Absorb=absorb, Scatter=scatter,
         **common, Wave=wave, Ripple=ripple, Thickness=depth, Shallows=profile, Cover=cover,
         Footprints=mask, RimGain=scalar("PlantRimGain", "03 浅滩", 1., 2., 2170),
         MirrorGain=scalar("MirrorGain", "01 风与反射", 1., 3., 1370),
@@ -346,16 +379,14 @@ def connect_water(mat, volume, sky, stars, shore, pad_shade, trees, expr, link, 
     bed = custom("焦散 · 只调制水下场景", BED, dict(
         **common, Thickness=depth, Cover=cover, FocusDistance=scalar("FocusDistance", "03 浅滩", 19., 45., 1770),
         FocusGain=scalar("FocusGain", "03 浅滩", 1.59, 3., 1970)), -1260, 1760)
-    absorb = custom("深浅分区 · 每厘米吸收率", "return Attenuation.rgb*lerp(1.67,.29,Shallows);",
-                    dict(Shallows=profile, Attenuation=expr(
-                        ue.MaterialExpressionVectorParameter, -1980, 1440, parameter_name="Absorption",
-                        group="02 透射与水色", default_value=ue.LinearColor(.043, .012, .008, 1.))),
-                    -1180, 1340)
-    scatter = expr(ue.MaterialExpressionVectorParameter, -1160, 970, parameter_name="Scattering",
-                   group="02 透射与水色", default_value=ue.LinearColor(.0012, .0041, .0077, 1.))
+    # 近岸散射转交树冠透光图的部分同时计入吸收项，使两项之和及池底透射距离保持不变。
+    direct = custom("保留实时散射", "return Scatter*(1.-.94*Soft);",
+                    dict(Scatter=scatter, Soft=soft), -560, 970)
+    extinction = custom("保持原光程衰减", "return Absorb+Scatter*.94*Soft;",
+                        dict(Absorb=absorb, Scatter=scatter, Soft=soft), -560, 1340)
     phase = scalar("PhaseG", "02 透射与水色", .15, 1., 2180)
     pins = ED.get_material_expression_input_names(volume)
-    values = (scatter, absorb, phase, bed)
+    values = (direct, extinction, phase, bed)
     if len(pins) != len(values):
         raise ValueError(f"水体体积输入不匹配 {pins}")
     for node, name in zip(values, pins):
@@ -392,6 +423,11 @@ def inspect_water(mat):
                  if isinstance(node, ue.MaterialExpressionSingleLayerWaterMaterialOutput)]
     scattering, absorption, phase, bed = ED.get_inputs_for_material_expression(mat, volume)
     assert all((scattering, absorption, phase, bed))
+    (soft,) = [n for n in ED.get_inputs_for_material_expression(mat, glow)
+               if isinstance(n, ue.MaterialExpressionCustom)
+               and n.get_editor_property("code").replace("\r\n", "\n").strip() == CANOPY_WEIGHT.strip()]
+    for node in (scattering, absorption, ED.get_material_property_input_node(mat, MP.MP_SPECULAR)):
+        assert soft in ED.get_inputs_for_material_expression(mat, node), node
     assert bed.get_editor_property("code").replace("\r\n", "\n").strip() == BED.strip()
     textures = {tex.get_name() for tex in ED.get_material_used_textures(mat)}
     assert textures == {"T_EdenSky", "T_EdenStars", "T_EdenShore", "T_EdenPondShade", "T_EdenTreeline"}, textures

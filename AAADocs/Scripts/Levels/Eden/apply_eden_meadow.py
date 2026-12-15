@@ -124,6 +124,20 @@ def apply():
         from eden_breeze import FIELD
         from eden_pond_contact import wire_contacts
 
+        if "-EdenRefreshTreeline" in ue.SystemLibrary.get_command_line().split():
+            from build_eden import SOURCE, import_one
+
+            with (SOURCE / "T_EdenTreeline.png").open("rb") as source:
+                header = source.read(26)
+            need(header[16:26] == bytes.fromhex("00001000 00000200 08 06"), "林带需要 4096×512 RGBA8 透光图")
+            trees = import_one("T_EdenTreeline", False, update_texture=True, defer_save=True)
+            trees.set_editor_properties(dict(compression_settings=ue.TextureCompressionSettings.TC_MASKS,
+                                             compression_no_alpha=False, srgb=False))
+            ue.SystemLibrary.execute_console_command(editor.get_editor_world(), "Editor.AsyncAssetCompilationFinishAll")
+            size = trees.blueprint_get_built_texture_size()
+            need(size.x == 4096 and size.y == 512, "林带图集尺寸不符")
+            save(trees)
+            ue.log(f"EDEN_TREELINE {trees.get_path_name()} {size}")
         if "-EdenRefreshPondMask" in ue.SystemLibrary.get_command_line().split():
             from build_eden import import_one
 

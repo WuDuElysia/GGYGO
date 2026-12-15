@@ -3,6 +3,7 @@
 """
 
 import sys
+import time
 from pathlib import Path
 
 import unreal as ue
@@ -10,6 +11,7 @@ import unreal as ue
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eden_capture import DUEL_SHOT, FRAMES
 from eden_leaf_fall import SYSTEM
+from eden_lighting import lighting_methods
 from eden_pcg import WIND_MESHES, WIND_STOP_CM
 from measure_eden import Measure, command
 from walk_eden import GS, OUT
@@ -88,6 +90,38 @@ class Duel(Measure):
             world, str(OUT / (tag + ".png")), 0
         )
 
+    def prepare_flame(self, world):
+        """只在独立对照场提前走剑焰组件使用的正式准备接口，不启动特效，也不向地图添加依赖。"""
+        path = "/Game/Characters/Boss/Kevin/DemonBattle/FX/BladeFire/BP_Kevin_FlamePreparation"
+        record(world, "Prepare_Cross")
+        for _ in range(6):
+            yield
+        start = time.perf_counter()
+        flame = ue.load_asset(path)
+        systems = list(ue.get_default_object(flame.generated_class()).get_editor_property("FlameSystems"))
+        assert systems and all(systems), path
+        ue.log(f"EDEN_FLAME_SUBMIT {[s.get_path_name() for s in systems]}")
+        request = ue.GGYGONiagaraMaterialPreparation.create_for_system_assets(world, world, systems)
+        assert request, "无法创建剑焰材质准备请求"
+        state = ue.GGYGONiagaraMaterialPreparationState
+        try:
+            request.start()
+            ue.log(f"EDEN_FLAME_START elapsed_ms={(time.perf_counter()-start)*1000:.2f}")
+            ready = False
+            for _ in range(FRAMES + 35):
+                yield
+                if not ready and request.get_state() != state.PENDING:
+                    assert request.get_state() == state.READY, request.get_error()
+                    ready = True
+                    ue.log(f"EDEN_FLAME_READY elapsed_ms={(time.perf_counter()-start)*1000:.2f}")
+            assert ready, "实战准备采样结束时剑焰材质尚未就绪"
+        finally:
+            if request.get_state() == state.PENDING:
+                request.cancel()
+        self.photo(world, "Prepare_Cross")
+        while self.shots:
+            yield
+
     def survey(self, ctx):
         world, _, pc, player = ctx[:4]
         assert world == self.editor.get_game_world() and world.get_path_name().startswith(
@@ -97,6 +131,13 @@ class Duel(Measure):
             yield
         self.keys["E"] = ue.Key()
         assert self.keys["E"].import_text("E")
+        pp, = [volume for volume in GS.get_all_actors_of_class(world, ue.PostProcessVolume)
+               if volume.get_editor_property("unbound") and volume.get_editor_property("enabled")]
+        settings = pp.get_editor_property("settings")
+        for method, expected in lighting_methods().items():
+            assert settings.get_editor_property("override_"+method), method
+            assert settings.get_editor_property(method) == expected, method
+            ue.log(f"EDEN_DUEL_LIGHT {method}={expected}")
         grass = wind_components(world)
         leaf_system = ue.load_asset(SYSTEM)
         (leaves,) = [
@@ -127,6 +168,20 @@ class Duel(Measure):
         assert (view.get_camera_location() - location).length() < 1
         assert abs(view.get_fov_angle() - DUEL_SHOT[2]) < 0.01
         ue.log(f"EDEN_ENV grass={not still} leaves={not still} view={view.get_camera_location()}")
+        flags = ue.SystemLibrary.get_command_line().split()
+        if "-EdenPrepareOpening" in flags:
+            yield from self.prepare_flame(world)
+        elif "-EdenWaitOpening" in flags:
+            # 与提前准备场保持相同的采样帧数及截图次数，只去掉剑焰请求。
+            record(world, "Idle_Cross")
+            for _ in range(6):
+                yield
+            ue.log("EDEN_DUEL_IDLE")
+            for _ in range(FRAMES + 35):
+                yield
+            self.photo(world, "Idle_Cross")
+            while self.shots:
+                yield
         self.photo(world, "Ready_Cross")
         while self.shots:
             yield
@@ -136,6 +191,20 @@ class Duel(Measure):
         for _ in range(FRAMES + 35):
             yield
 
+        # 首次交战和既有的命中后采样分开。先让 CSV 开始计时，读回图片延到采样结束。
+        opening = "-EdenDuelOpening" in ue.SystemLibrary.get_command_line().split()
+        trace = "-EdenTraceOpening" in ue.SystemLibrary.get_command_line().split()
+        if trace:
+            # 诊断场单独运行。具名事件会影响耗时，不拿这一轮与无跟踪基线比较。
+            path = (OUT / "Opening.utrace").as_posix()
+            command(world, f'Trace.File "{path}" cpu,frame,bookmark,loadtime')
+            for _ in range(12):
+                yield
+        if opening:
+            record(world, "Opening_Cross")
+            for _ in range(6):
+                yield
+            ue.log("EDEN_DUEL_SPAWN")
         encounter = spawn_encounter(world, player.get_actor_location(), definition)
         boss = encounter.get_boss_avatar()
         hp = ue.GGYGOHealthComponent.find_health_component
@@ -150,10 +219,11 @@ class Duel(Measure):
         )
         while GS.get_time_seconds(world) - start < 0.14:
             yield
+        ue.log(f"EDEN_DUEL_PRESS t={GS.get_time_seconds(world) - start:.3f}")
         self.hold(ctx, "E")
         yield
         self.hold(ctx, None)
-        # 在第一次实际扣血时发起截图。读回、写图及首次创建的长帧单独记录，不混入随后 180 帧。
+        # 两种采样都要有实际扣血。常规轮次先拍命中，再采集持续战斗。
         while other.get_health() >= initial[1]:
             assert GS.get_time_seconds(world) - start < 4, "特殊技未造成实际扣血"
             yield
@@ -161,11 +231,12 @@ class Duel(Measure):
         ue.log(
             f"EDEN_IMPACT t={elapsed:.3f} player={montage(player_anim)} boss={montage(boss_anim)} hp={other.get_health()}"
         )
-        self.photo(world, "Fight_Cross")
-        while self.shots:
-            yield
-        ue.log(f"EDEN_AFTER_IMAGE t={GS.get_time_seconds(world) - start:.3f}")
-        record(world, "Fight_Cross")
+        if not opening:
+            self.photo(world, "Fight_Cross")
+            while self.shots:
+                yield
+            ue.log(f"EDEN_AFTER_IMAGE t={GS.get_time_seconds(world) - start:.3f}")
+            record(world, "Fight_Cross")
         last = None
         attacks = set()
         for index in range(FRAMES + 35):
@@ -183,7 +254,14 @@ class Duel(Measure):
                 ue.log(
                     f"EDEN_SPACING f={index} player={player.get_actor_location()} boss={boss.get_actor_location()}"
                 )
+        if trace:
+            command(world, "Trace.Stop")
         assert attacks == {"player", "boss"}, attacks
+        if opening:
+            ue.log(f"EDEN_DUEL_POST_CAPTURE t={GS.get_time_seconds(world) - start:.3f}")
+            self.photo(world, "Opening_Cross")
+            while self.shots:
+                yield
         assert (view.get_camera_location() - location).length() < 1
         self.stage = "ReviewEditor"
         self.levels.editor_request_end_play()

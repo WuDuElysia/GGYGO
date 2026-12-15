@@ -4,7 +4,11 @@ param(
     [Parameter(Mandatory=$true)][ValidateSet('Study','Build','Walk','Measure','Wade','Environment','CrownCost','Pond','Detail','Forest','Diagnose','Shadows','Timing','Pacing','Queue','Route','Game','Residency','WaterCheck','Duel','DuelStill','Lighting','CrownShadows','Ground','Field','FieldView','Landmarks','Water','Load','Entry','Inherit','GardenLayer','GardenBake','Firs','FirShade','Banks','WaterPlants','LilyShade','Reeds','ReedView','LilyView','FirView')][string]$Mode,
     [switch]$PondMotion,
     [switch]$InspectBanks,
+    [switch]$DuelOpening,
+    [switch]$TraceOpening,
+    [ValidateSet('Idle','Flame')][string]$OpeningLead,
     [switch]$RefreshPondMask,
+    [switch]$RefreshTreeline,
     [switch]$CanopyMotion,
     [switch]$WadeMotion,
     [switch]$SwapChain,
@@ -73,6 +77,24 @@ if ($CollectionStudy) {
 if ($WadeMotion) { $opts+='-EdenWadeMotion' }
 if ($CanopyMotion) { $opts+='-EdenCanopyMotion' }
 if ($PondMotion) { $opts+='-EdenPondMotion' }
+if ($OpeningLead) {
+    if (!$duel) { throw '开战前材质准备或等帧对照仅用于临时战斗' }
+    $DuelOpening=$true
+    $opts+=if ($OpeningLead -eq 'Flame') { '-EdenPrepareOpening' } else { '-EdenWaitOpening' }
+}
+if ($TraceOpening) {
+    if (!$duel) { throw '首次交战跟踪仅用于临时战斗' }
+    $DuelOpening=$true
+    $opts+=@('-EdenTraceOpening','-statnamedevents')
+}
+if ($DuelOpening) {
+    if (!$duel) { throw '只有实战测量可记录首击开销' }
+    $opts+='-EdenDuelOpening'
+}
+if ($RefreshTreeline) {
+    if ($Mode -ne 'Water') { throw '只有水面制作可重导林带透光图' }
+    $opts+='-EdenRefreshTreeline'
+}
 if ($RefreshPondMask) {
     if ($Mode -ne 'Water') { throw '只有水面制作可重导浮叶和香蒲的距离场' }
     $opts+='-EdenRefreshPondMask'

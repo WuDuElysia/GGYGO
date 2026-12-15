@@ -483,7 +483,35 @@ def summarize(folder):
     if duel:
         if "LogUtils: Error:" in log or "LogPython: Error:" in log:
             raise ValueError("实战检查发生错误，请核对游戏和编辑器世界")
-        modes = {key: ("Cross",) for key in ("Ready", "Fight")}
+        if "-EdenTraceOpening" in log and not (folder / "Opening.utrace").stat().st_size:
+            raise ValueError("缺少首次交战的线程记录")
+        opening = "-EdenDuelOpening" in log
+        if opening:
+            # 首场不能误取空场的记录，命中必须在第二段计时内，截图不能污染首击样本。
+            begin = log.rfind("LogCsvProfiler: Display: Capture Starting")
+            end = log.rfind("LogCsvProfiler: Display: Capture Stop requested")
+            if not (log.index("_Ready_Cross.csv") < begin < log.index("EDEN_DUEL_SPAWN")
+                    < log.index("EDEN_DUEL_BEGIN ") < log.index("EDEN_DUEL_PRESS ")
+                    < log.index("EDEN_IMPACT ") < end < log.index("EDEN_DUEL_POST_CAPTURE ")):
+                raise ValueError("首轮采样没有完整覆盖生成、按键和命中")
+        modes = {}
+        if "-EdenPrepareOpening" in log:
+            if not (log.index("LogCsvProfiler: Display: Capture Starting") < log.index("EDEN_FLAME_SUBMIT")
+                    < log.index("EDEN_FLAME_START") < log.index("EDEN_FLAME_READY")
+                    < log.index("LogCsvProfiler: Display: Capture Stop requested")
+                    < log.index("_Prepare_Cross.csv") < log.index("_Ready_Cross.csv")):
+                raise ValueError("准备记录未覆盖剑焰材质就绪")
+            modes["Prepare"] = ("Cross",)
+        elif "-EdenWaitOpening" in log:
+            if "EDEN_FLAME_SUBMIT" in log or not (
+                log.index("LogCsvProfiler: Display: Capture Starting") < log.index("EDEN_DUEL_IDLE")
+                < log.index("LogCsvProfiler: Display: Capture Stop requested")
+                < log.index("_Idle_Cross.csv") < log.index("_Ready_Cross.csv")
+            ):
+                raise ValueError("等帧对照应只记录空场")
+            modes["Idle"] = ("Cross",)
+        modes["Ready"] = ("Cross",)
+        modes["Opening" if opening else "Fight"] = ("Cross",)
         if "EDEN_IMPACT " not in log:
             raise ValueError("未取得命中时刻")
     for mode, names in modes.items():
