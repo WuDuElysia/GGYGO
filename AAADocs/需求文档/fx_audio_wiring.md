@@ -1,5 +1,7 @@
 # 特效与音效接线：普攻、技能、冲刺和转身
 
+**2026-12-16 全身动作接管与移动表现恢复**　UE 5.9 当前工程已修复跑步接攻击后脚步不停的问题。第二刀松开方向后，第三刀收招同一段 2.26 秒内的跑步声由 11 次降至 0 次。持方向时，动作交回移动后脚步正常恢复。[完整录音，先修复前再修复后](../../Saved/Codex/PyriosAttackSteps_20261216/cold_full_compare.wav) · [接管规则及验收](#全身动作如何交还移动)
+
 **2026-12-13 项目动作验收**　正式三刀落地和 Rush 双挥使用项目自制音效，Rush 两段轨迹跟随刀尖。第三刀空挥也有落地声，敌方命中 Cue 仍由伤害链触发。普通和强化特殊技共用正式 E，动作声改由原播放窗口管理。下方早期样本中的缺声、临时授予与参考素材要求保留作历史记录。本批以用户选定的项目配置为准。[双端资源、动作音画及边界](Pyrios移动与攻击动画节点.md#2026-12-13-正式资源与动作音画) · [两段轨迹录音](../../Saved/Codex/ActionCoverage_20261213/play/run/master.wav)
 
 **UE 5.9 当前状态**　2026-12-01 起，Pyrios 特效按绝区零实际使用的资源、条件和着色行为验收。普攻、特殊技、强化特殊技已恢复一批原绘制层并通过单机实打，角色全部特效的视觉还原仍在进行。
@@ -31,6 +33,24 @@ Rush 的 `Pyrois_WeaponControl` 从主体第 3 帧开启直剑窗口，收招对
 强化特殊技原 `GoldenModifer` 的状态窗是第 0–90 帧。实打读回原 `09_MOD` 确实挂在武器 A。精确的原淡出完成帧未确认。另外两段切入 `SwitchIn_Attack_Ex_02/03` 的金色武器调用各自从第 0 帧开始，原上界分别为 45 和 130，挂点均为武器 A。两份 Prefab 指向同一 CAB 和 Clip 对象；当前安装有两份不同的原位置曲线，最后一个关键帧分别在第 60 帧与 99 帧。旧目录所列的单一来源已迁移，两份数据均已保留。正式工程尚缺这两套金色系统。[切入候选版本与渲染缺项](../../Saved/Codex/PyriosAllActionFX_20261208/golden_switch_versions.json) · [强化特殊技实机挂点](../../Saved/Codex/PyriosAllActionFX_20261208/SkillPlayback/ExSpecial/observations.json)
 
 ## 走跑脚步、普通三段落剑声与泛光
+
+### 全身动作如何交还移动
+
+复现路径为按住 W 前闪接跑，按主攻出 Rush，第二刀松开 W，再接第三刀。修复前，全身 Montage 权重为 1 时，底层走跑播放器还在发脚步通知。攻击期间共新建 42 个脚步音源。第三刀收招的 11 次起音在母线上都能匹配到跑步采样。改动只在动作接管、移动段和动画图的交接处，不改声音资产和全局音量。
+
+- 动作位移源安装成功后，CMC 结束旧移动段，清掉旧收步和转身锁，保留当前有效输入与接跑请求。动作交还后按当前请求重新选段。
+- 全身 `ActionPoseSlot` 继续更新底层姿态，在接管期间过滤 Source 分支允许被过滤的通知。Montage 自身的动作声与取消窗照常派发。按移动源时间触发表现的蓝图通过 `QueryMotionPose` 遵守同一边界。
+- 只改 CMC 和 Slot 的首轮验证仍发现人物停稳后继续播步行声。原因是起步和走跑原先只能经 Stop 回待机。正式 `ABP_Pyrios` 的 EnterMove、Moving 现可在移动段为 None 时直接回 NotMoving，新边沿用原停止回待机的 0.1 秒混合。Conduit 按 WalkStart 或 WalkRun／TurnBack 分流。原八条边保留，正常收步仍由 CMC 选择。[冷启动读回十条边](../../Saved/Codex/PyriosAttackSteps_20261216/cold_graph.json)
+
+在 `L_Movement_Test` 用 UE 5.9 D3D12 PIE 按正式键验证。单机覆盖 14 组，包括起步攻击、跑步连段、普通和强化特殊技、前后闪、取消、转身中断与重入、正常走跑和收步。强化由八次普攻有效命中蓄能。三人同进程验证起步攻击、连段及普通特殊技的持键与松键共五组，操作端、监听服务器和旁观端均核对动作与新增音源。冷启动复测七组单机和两组联机。独立姿态覆盖试验另计，保留底层跑步的 72 帧内无新增脚步，前后均有脚步。未测独立进程弱网、Cook 或实际扬声器输出。
+
+[按键回执汇总](../../Saved/Codex/PyriosAttackSteps_20261216/results.json) · [修复前母线匹配](../../Saved/Codex/PyriosAttackSteps_20261216/Anim/rush_mid/matches.json) · [修复后连段](../../Saved/Codex/PyriosAttackSteps_20261216/ColdPIE/rush_mid/result.json) · [十项自动化](../../Saved/Codex/PyriosAttackSteps_20261216/Units.log)
+
+首轮收招后仍有脚步的回执保留在 `PyriosAttackSteps_20261216/After` 和 `Network`。第二轮 `GraphPIE/rush_hold` 的按键早于实际 35/60 秒开窗，未接上第二刀。测试改在 0.60 秒按键后，用 `ColdPIE/rush_hold` 和 `ColdNetwork/rush_hold` 验证接续。正常收步按完整片长观察。重复播放同一普攻按时间回起点、按键和能量变化核验。录音对比取两个新进程各自首场的同长母线，第三刀起点相差一帧。UE 初始化阶段仍有历史 `Condition failed` 日志，所选自动化逐项结果均为 Success。
+
+[定向制作脚本](../Scripts/wire_pyrios_action_recovery.py)默认只检查，确认原有接线后用 `run(inspect_only=False, save_asset=True)` 只保存角色 ABP。正式包在本机已有其它未提交图和相位回调，不能单独替换到缺少这些依赖的分支。独立编辑器中用[按键观察脚本](../Scripts/observe_pyrios_action_steps.py)的 `run(新目录, 用例列表, players)` 采集，单机填 1，三人填 3。等目录中出现 `done` 后用 [verify_pyrios_action_steps.py](../Scripts/verify_pyrios_action_steps.py) 核对各次目录。
+
+### 移动脚步的声音来源
 
 走路和跑步各使用原 Wwise 角色分支在已导出地表中共有的四个脚步采样。六段移动动画按踝骨、趾骨进入支撑的帧触发声音，随当次落地的脚移动。UE 5.9 单机从起步、跑步切到步行再刹停，录得连续 22 次左右脚交替，站稳后安静。[制作脚本](../Scripts/wire_pyrios_footsteps.py) · [脚步录音](../../Saved/Codex/PyriosSoundLight_Dec05/Footsteps.wav) · [落脚记录](../../Saved/Codex/PyriosSoundLight_Dec05/Footsteps/steps.log)
 

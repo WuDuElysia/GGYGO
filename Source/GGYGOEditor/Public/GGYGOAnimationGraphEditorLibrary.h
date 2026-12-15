@@ -8,6 +8,7 @@
 #include "GGYGOAnimationGraphEditorLibrary.generated.h"
 
 class UBlueprint;
+class UAnimBlueprint;
 class UEdGraph;
 class UEdGraphNode;
 
@@ -123,6 +124,8 @@ struct FGGYGOAnimationStateTransitionInfo
 	UPROPERTY(BlueprintReadOnly, Category = "Animation|Graph")
 	bool bBoundGraphShared = false;
 	UPROPERTY(BlueprintReadOnly, Category = "Animation|Graph")
+	bool bSharedCrossfade = false;
+	UPROPERTY(BlueprintReadOnly, Category = "Animation|Graph")
 	bool bDisabled = false;
 	/** 自动规则按相关资产剩余时间触发，可绕过规则图结果。 */
 	UPROPERTY(BlueprintReadOnly, Category = "Animation|Graph")
@@ -188,6 +191,12 @@ public:
 	static FGGYGOAnimationGraphEditResult ConnectBlueprintCallWorldContext(UBlueprint* Owner, UEdGraphNode* CallNode,
 		FName ParameterName, UEdGraphNode* SourceNode, FName SourcePinName);
 
+	/** 通过原生状态机 Schema 在两个普通状态之间新建单向边。拒绝重复连接。
+	 * 调用方负责保护未保存资产、填写新规则、编译和单包保存。 */
+	UFUNCTION(BlueprintCallable, Category = "GGYGO|Editor|Animation")
+	static FGGYGOAnimationGraphEditResult CreateStateTransition(UAnimBlueprint* Owner,
+		UEdGraph* FromGraph, UEdGraph* ToGraph);
+
 	/** 在明确 Owner 的非 PIE 动画作者图中，通过原生 creator 创建指定动画节点。
 	 * @param NodeClass 原 UAnimGraphNode_Base 的可构造派生类，不使用本地化菜单名。
 	 * @param Position 作者图位置，不影响运行时姿态。
@@ -236,11 +245,11 @@ public:
 
 	/** 只读列出原 AnimBlueprint 拥有的一个作者状态机中全部过渡的原生端点与规则标志。
 	 * 过渡节点不是 K2 节点，脚本图编辑接口无法枚举；共享规则的过渡也不拥有可列出的规则图。
-	 * 当前只支持普通状态端点，Alias/Conduit 等端点明确拒绝。不修改、编译或求值。
+	 * 默认读取普通状态；显式允许时也返回 Conduit 自有规则图，Alias 仍不展开。不修改、编译或求值。
 	 * @param StateMachineGraph 由该 Owner 中状态机节点反向持有的作者图。
 	 */
 	UFUNCTION(BlueprintCallable, Category = "GGYGO|Editor|Animation")
-	static FGGYGOAnimationStateTransitionsResult ReadStateMachineTransitions(UBlueprint* Owner, UEdGraph* StateMachineGraph);
+	static FGGYGOAnimationStateTransitionsResult ReadStateMachineTransitions(UBlueprint* Owner, UEdGraph* StateMachineGraph, bool bIncludeConduits = false);
 
 	/** 非 PIE 时把一个已加载 AnimBlueprint 复制到全新的 /Temp 包，供验证宿主在副本上做图编辑与编译。
 	 * /Temp 是只读挂载根：AssetTools/EditorAssetLibrary 复制会拒绝，也不会被内容保存流程写盘。

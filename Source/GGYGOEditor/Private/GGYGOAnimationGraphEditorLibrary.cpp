@@ -4,6 +4,7 @@
 #include "AnimGraphNode_Base.h"
 #include "AnimGraphNode_StateMachineBase.h"
 #include "AnimStateNode.h"
+#include "AnimStateConduitNode.h"
 #include "AnimStateNodeBase.h"
 #include "AnimStateTransitionNode.h"
 #include "AnimationGraphSchema.h"
@@ -181,6 +182,61 @@ FGGYGOAnimationGraphEditResult UGGYGOAnimationGraphEditorLibrary::ConnectBluepri
 		return Result;
 	}
 	Result.bSucceeded = true;
+	return Result;
+}
+
+FGGYGOAnimationGraphEditResult UGGYGOAnimationGraphEditorLibrary::CreateStateTransition(
+	UAnimBlueprint* Owner, UEdGraph* FromGraph, UEdGraph* ToGraph)
+{
+	FGGYGOAnimationGraphEditResult Result;
+	if (!IsInGameThread() || !GEditor || GEditor->PlayWorld)
+	{
+		Result.Error = TEXT("需要非 PIE 编辑器主线程。");
+		return Result;
+	}
+	auto* From = FromGraph ? Cast<UAnimStateNode>(FromGraph->GetOuter()) : nullptr;
+	auto* To = ToGraph ? Cast<UAnimStateNode>(ToGraph->GetOuter()) : nullptr;
+	auto* Machine = From ? Cast<UAnimationStateMachineGraph>(From->GetOuter()) : nullptr;
+	if (!Owner || !Machine || !To || From == To || Machine->GetTypedOuter<UAnimBlueprint>() != Owner
+		|| To->GetOuter() != Machine || !Machine->Nodes.Contains(From) || !Machine->Nodes.Contains(To)
+		|| From->BoundGraph != FromGraph || To->BoundGraph != ToGraph || !Machine->GetSchema())
+	{
+		Result.Error = TEXT("端点必须是同一动画蓝图状态机下两个不同的普通状态图。");
+		return Result;
+	}
+	const auto Existing = ReadStateMachineTransitions(Owner, Machine, true);
+	if (!Existing.bSucceeded)
+	{
+		Result.Error = Existing.Error;
+		return Result;
+	}
+	for (const auto& Edge : Existing.Transitions)
+	{
+		if ((Edge.PreviousState == From && Edge.NextState == To)
+			|| (Edge.bBidirectional && Edge.PreviousState == To && Edge.NextState == From))
+		{
+			Result.Error = TEXT("该方向已有过渡，请保留现有规则。");
+			return Result;
+		}
+	}
+	UEdGraphPin* Output = From->GetOutputPin();
+	UEdGraphPin* Input = To->GetInputPin();
+	if (!Output || !Input || !Machine->GetSchema()->TryCreateConnection(Output, Input))
+	{
+		Result.Error = TEXT("状态机拒绝创建过渡。");
+		return Result;
+	}
+	const auto Updated = ReadStateMachineTransitions(Owner, Machine, true);
+	for (const auto& Edge : Updated.Transitions)
+	{
+		if (Edge.PreviousState == From && Edge.NextState == To && Edge.bRuleGraphOwned)
+		{
+			Result.Node = Edge.Transition;
+			Result.bSucceeded = true;
+			return Result;
+		}
+	}
+	Result.Error = TEXT("原生连线后未读回新过渡和独立规则图，请勿保存。");
 	return Result;
 }
 
@@ -401,7 +457,7 @@ FGGYGOAnimationGraphEditResult UGGYGOAnimationGraphEditorLibrary::MarkAnimationN
 }
 
 FGGYGOAnimationStateTransitionsResult UGGYGOAnimationGraphEditorLibrary::ReadStateMachineTransitions(
-	UBlueprint* Owner, UEdGraph* StateMachineGraph)
+	UBlueprint* Owner, UEdGraph* StateMachineGraph, bool bIncludeConduits)
 {
 	check(IsInGameThread());
 	FGGYGOAnimationStateTransitionsResult Result;
@@ -431,11 +487,15 @@ FGGYGOAnimationStateTransitionsResult UGGYGOAnimationGraphEditorLibrary::ReadSta
 		Members.Add(Node);
 	}
 	// 端点只接受本机普通状态及其自有子图；Alias/Conduit 的展开语义不在本接口内推断。
-	const auto ReadState = [&Members](const UEdGraphNode* Node, UEdGraph*& OutGraph)
+	const auto ReadState = [&Members, bIncludeConduits](const UEdGraphNode* Node, UEdGraph*& OutGraph)
 	{
 		const UAnimStateNode* State = Cast<UAnimStateNode>(Node);
 		OutGraph = State ? State->BoundGraph.Get() : nullptr;
-		return State && Members.Contains(State) && OutGraph && OutGraph->GetOuter() == State;
+		if (!State && bIncludeConduits)
+		{
+			if (const auto* Conduit = Cast<UAnimStateConduitNode>(Node)) { OutGraph = Conduit->BoundGraph.Get(); }
+		}
+		return Members.Contains(Node) && OutGraph && OutGraph->GetOuter() == Node;
 	};
 	for (UEdGraphNode* Node : Machine->Nodes)
 	{
@@ -477,6 +537,7 @@ FGGYGOAnimationStateTransitionsResult UGGYGOAnimationGraphEditorLibrary::ReadSta
 		Info.bBidirectional = Transition->Bidirectional;
 		Info.bSharedRules = Transition->bSharedRules;
 		Info.bBoundGraphShared = Transition->IsBoundGraphShared();
+		Info.bSharedCrossfade = Transition->bSharedCrossfade;
 		Info.bDisabled = Transition->bDisabled;
 		Info.bAutomaticRule = Transition->bAutomaticRuleBasedOnSequencePlayerInState;
 		Info.LogicType = static_cast<uint8>(Transition->LogicType.GetValue());
