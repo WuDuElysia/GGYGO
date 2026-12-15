@@ -2,6 +2,7 @@
 @brief 用独立游戏的相机往返核对庭园实物、卸载与重入。只查已经在内存里的对象。"""
 
 import ctypes
+import math
 import time
 from datetime import datetime, timezone
 
@@ -176,12 +177,86 @@ def sample_plants(world, out):
                                          encoding="utf8")
 
 
+def boundary_turns(world, pc, stream, spawn_view, command, out):
+    """只移动实机相机，连续穿越预载边界。覆盖收尾等待，期间不截图、不干预流送和回收。"""
+    from eden_route import RISE, STRIDE
+
+    edge, radius = -19500., 570.
+    period, cycles = 3.6, 5
+    start = ue.Vector(edge-radius, 0, 9390)
+    camera = spawn_view(world, ((start.x, start.y, start.z), (7, 0), 77))
+    manager = GS.get_player_camera_manager(world, 0)
+    pc.set_view_target_with_blend(camera, 0.)
+    for _ in range(24):
+        yield
+    assert not stream.is_level_loaded() and not stream.is_level_visible()
+    interval = stream.get_editor_property("MinTimeBetweenVolumeUnloadRequests")
+    ue.log(f"EDEN_BOUNDARY_BEGIN interval={interval:.2f} period={period} cycles={cycles}")
+    assert record(world, "Start", 0., False) == 0
+    command(f"CsvProfile startfile={out.name}_Boundary.csv")
+    command("CsvProfile START")
+    for _ in range(4):
+        yield
+    ticks = 0
+    loaded = False
+    changes = []
+    entered = set()
+    begin = GS.get_time_seconds(world)
+    while True:
+        elapsed = GS.get_time_seconds(world) - begin
+        phase = min(elapsed / period, cycles)
+        x = edge - radius * math.cos(phase * math.tau)
+        target = ue.Vector(x, 0, start.z + (x-start.x) * RISE / STRIDE)
+        camera.set_actor_location(target, False, False)
+        yield
+        ticks += 1
+        actual = manager.get_camera_location()
+        assert (actual-target).length() < 1, (actual, target)
+        assert not stream.is_level_visible(), "只经过预读区时庭园提前显示"
+        if loaded != stream.is_level_loaded():
+            loaded = not loaded
+            changes.append((GS.get_time_seconds(world)-begin, actual.x, loaded))
+        if loaded and actual.x > edge + radius - 20:
+            entered.add(int(phase))
+        if elapsed >= period * cycles + 12.:
+            break
+    command("CsvProfile STOP")
+    for _ in range(12):
+        yield
+    for moment, x, state in changes:
+        ue.log(f"EDEN_BOUNDARY_CHANGE t={moment:.4f} x={x:.1f} loaded={state}")
+    assert len(entered) == cycles, f"部分折返未及时预读 {entered}"
+    assert not loaded and not stream.is_level_loaded(), "停在起点后仍然驻留"
+    assert record(world, "Collected", elapsed, False) == 0
+    check_floor(world, "Collected", False, False)
+    check_pond(world, "Collected", False, False)
+    check_ecology(world, "Collected", False, False, False, None, out)
+    ue.log(f"EDEN_BOUNDARY_OK ticks={ticks} visits={len(entered)} changes={len(changes)}")
+
+
 def visit(world, pc, spawn_view, command, out):
     """相机沿着阶梯进入加载区，在白光前等待检查。镜头切回阶梯模拟离开，不更改游戏出口。"""
     pawn = pc.get_controlled_pawn()
     assert pawn.get_class().get_name() == "BP_PC_Pyrios_C"
     stream = GS.get_streaming_level(world, GARDEN)
     assert stream, "缺少庭园子关卡"
+    options = ue.SystemLibrary.get_command_line().split()
+    study = [opt.split("=")[1] for opt in options if opt.startswith("-EdenCollection=")]
+    if study:
+        mode, = study
+        get_int = ue.SystemLibrary.get_console_variable_int_value
+        inc = get_int("gc.AllowIncrementalReachability")
+        budget = ue.SystemLibrary.get_console_variable_float_value("gc.IncrementalReachabilityTimeLimit")
+        force = get_int("s.ForceGCAfterLevelStreamedOut")
+        pending = get_int("s.ContinuouslyIncrementalGCWhileLevelsPendingPurge")
+        ue.log(f"EDEN_STREAM_GC mode={mode} incremental={inc} budget_s={budget:.4f} force={force} pending={pending}")
+        assert inc == int(mode != "Default") and (not inc or abs(budget-.002) < .00001)
+        assert force == int(mode != "Streamed") and pending == 1
+    if "-EdenBoundaryTurns" in options:
+        yield from boundary_turns(world, pc, stream, spawn_view, command, out)
+        assert pc.get_controlled_pawn() == pawn and abs(pawn.get_actor_location().x - FIRST_X) < 200
+        pc.set_view_target_with_blend(pawn, 0.)
+        return
     view = GS.get_player_camera_manager(world, 0)
     shots = dict(Start=((-20350, 0, 9240), (7, 0), 77), Approach=((-18400, 0, 9950), (7, 0), 77),
                  Reveal=((-16500, 0, 10750), (7, 0), 77), Arena=GAME_SHOTS["Arena"], Shore=GAME_SHOTS["Shore"])

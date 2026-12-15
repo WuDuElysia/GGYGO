@@ -24,6 +24,8 @@ SHOW = ue.Vector(-17500, -18000, -4000)
 PRELOAD = ue.StreamingVolumeUsage.SVB_LOADING_NOT_VISIBLE
 DISPLAY = ue.StreamingVolumeUsage.SVB_LOADING_AND_VISIBILITY
 HIGH = ue.Vector(26000, 18000, 17000)
+# 下阶转身再上阶约需数秒。只合并连续折返的卸载，首次离开和显示边界沿用引擎规则。
+UNLOAD_INTERVAL = 8.0
 
 
 def targets(world):
@@ -239,12 +241,19 @@ def migrate(world):
     levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)
     stream = GS.get_streaming_level(world, GARDEN)
     if stream:
+        interval = stream.get_editor_property("MinTimeBetweenVolumeUnloadRequests")
+        need(interval in (2.0, UNLOAD_INTERVAL), f"庭园已有其它卸载间隔 {interval}，保留现状")
         grouped = eden_canopy_instances.migrate(world, stream)
         inspect(world, stream)
         if grouped:
             need(levels.save_current_level(), "无法保存庭园外冠")
         changed = move_floor(world, stream)
         changed = move_plants(world, stream) or changed
+        if interval != UNLOAD_INTERVAL:
+            need(levels.get_current_level().get_outermost().get_name() == LEVEL, "卸载间隔仅写主图")
+            stream.set_editor_property("MinTimeBetweenVolumeUnloadRequests", UNLOAD_INTERVAL)
+            need(levels.save_current_level(), "无法保存庭园卸载间隔")
+            changed = True
         return remove_fixed_glints(world, stream) or changed or grouped
     need(not ue.EditorAssetLibrary.does_asset_exist(GARDEN), "子关卡已存在但未接入主关卡，拒绝覆盖")
     batch = targets(world)
@@ -253,6 +262,7 @@ def migrate(world):
     tools = ue.EditorLevelUtils
     stream = need(tools.create_new_streaming_level(ue.LevelStreamingDynamic, GARDEN, False), "创建子关卡失败")
     stream.set_editor_properties(dict(initially_loaded=False, initially_visible=False, editor_streaming_volumes=volumes))
+    stream.set_editor_property("MinTimeBetweenVolumeUnloadRequests", UNLOAD_INTERVAL)
     moved = tools.move_actors_to_level(batch, stream, True, True)
     need(moved == len(batch), f"仅移入 {moved}/{len(batch)}")
     inspect(world, stream)
@@ -277,6 +287,9 @@ def apply():
     need(world.get_outermost().get_name() == LEVEL, "仅在星庭运行")
     need(not ue.EditorLoadingAndSavingUtils.get_dirty_map_packages(), "地图有未保存内容")
     changed = migrate(world)
+    interval = GS.get_streaming_level(world, GARDEN).get_editor_property("MinTimeBetweenVolumeUnloadRequests")
+    need(interval == UNLOAD_INTERVAL, f"庭园卸载间隔不符 {interval}")
+    ue.log(f"EDEN_LAYER_UNLOAD_INTERVAL {interval}")
     ue.log(f"EDEN_LAYER_OK changed={changed}")
 
 

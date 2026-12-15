@@ -12,33 +12,48 @@ import sys
 STAGES = ("Climb", "Reveal", "Reverse", "Leave", "Return", "Redisplay")
 
 
-def capture(folder, tag, ticks):
+def capture_rows(folder, tag, ticks):
     """UE 的完整列名在倒数第二行。最前四帧在切镜前，仍计入帧时间分布。"""
     filename = folder.parent / "Session/Saved/Profiling/CSV" / f"{folder.name}_{tag}.csv"
     with filename.open(encoding="utf-8-sig", newline="") as source:
         table = list(csv.reader(source))
+    if len(table) < 4 or table[-1][:2] != ["[HasHeaderRowAtEnd]", "1"]:
+        raise ValueError(f"UE 未写完帧表 {filename}")
     header = table[-2]
     if header[0] != "EVENTS" or header[:len(table[0])] != table[0] or len(table[1:-2]) != ticks + 4:
         raise ValueError(f"需完整的切镜采样和四帧预热 {filename}")
 
-    def values(name):
-        col = header.index(name)
-        return [float(row[col] or 0) if col < len(row) else 0. for row in table[1:-2]]
+    return table
 
-    times = sorted(values("FrameTime"))
-    if not times or times[0] <= 0:
-        raise ValueError(f"缺少有效帧时间 {filename}")
+
+def column_values(table, name):
+    col = table[-2].index(name)
+    return [float(row[col] or 0) if col < len(row) else 0. for row in table[1:-2]]
+
+
+def capture_stats(table):
+    times = sorted(column_values(table, "FrameTime"))
+    if not times or times[0] <= 0 or not all(map(math.isfinite, times)):
+        raise ValueError("缺少有效帧时间")
     # 各线程和回收列取整段各自峰值，不能当作同一帧相加。
     peaks = ("GameThreadTime", "RenderThreadTime", "GPUTime", "Exclusive/GameThread/AsyncLoading",
              "Exclusive/GameThread/GarbageCollectionFull")
     return (len(times), median(times), times[math.ceil(len(times)*.95)-1], times[-1],
-            sum(t > 50. for t in times), *(max(values(k)) if k in header else "-" for k in peaks))
+            sum(t > 50. for t in times), *(max(column_values(table, k)) if k in table[-2] else "-" for k in peaks))
+
+
+def read_run(folder, marker):
+    log = (folder / "editor.log").read_text(encoding="utf-8-sig", errors="replace")
+    if marker not in log or ": Error:" in log or "Log file closed" not in log:
+        raise ValueError(f"分区测试未通过或进程未正常退出 {folder}")
+    if re.search(r"M_Eden_.*(?:needed to set usage flag|missing usage flag|Default Material will be used)"
+                 r"|Failed to compile Material .*M_Eden_|Couldn't find ULevel object .*L_Eden_Garden", log, re.I):
+        raise ValueError(f"庭园材质或关卡加载失败，不能作为有效对照 {folder}")
+    return log
 
 
 def metrics(folder):
-    log = (folder / "editor.log").read_text(encoding="utf-8-sig", errors="replace")
-    if "EDEN_RESIDENCY_OK" not in log or ": Error:" in log or "Log file closed" not in log:
-        raise ValueError(f"分区测试未通过或进程未正常退出 {folder}")
+    log = read_run(folder, "EDEN_RESIDENCY_OK")
     present, = re.findall(r"EDEN_PRESENT offscreen=(\w+)", log)
     gpu = []
     for row in (folder / "gpu_memory.log").read_text(encoding="utf-8-sig").splitlines():
@@ -61,14 +76,81 @@ def metrics(folder):
         near = dedicated if abs((moment-utc).total_seconds()) <= 2 else "-"
         visit = read("VISIT") if tag != "Collected" else {}
         lag = read("PLANTS_VISIBLE")["lag"] if tag in ("Reveal", "Redisplay") else "-"
-        stats = capture(folder, tag, int(visit["ticks"])) if tag in STAGES else ()
+        stats = capture_stats(capture_rows(folder, tag, int(visit["ticks"]))) if tag in STAGES else ()
         row = (tag, plants["instances"], plants["resident"], resident["workingMiB"], resident["privateMiB"],
                near, visit.get("ready", "-"), lag, *stats)
         lines.append(" ".join(f"{v:.2f}" if isinstance(v, float) else str(v) for v in row))
     return present, lines
 
 
+def boundary_report(folder):
+    """用 CSV 实际镜位验证穿越次数。把末次回到起点后的释放等待也计入长帧。"""
+    from eden_capture import verify_presentation
+
+    log = read_run(folder, "EDEN_BOUNDARY_OK")
+    if "EDEN_PRESENT offscreen=False" not in log:
+        raise ValueError(f"折返测试须使用原生窗口并正常退出 {folder}")
+    verify_presentation(log, True)
+    (interval, period, cycles), = re.findall(
+        r"EDEN_BOUNDARY_BEGIN interval=([\d.]+) period=([\d.]+) cycles=(\d+)", log
+    )
+    result, = re.findall(
+        r"EDEN_BOUNDARY_OK ticks=(\d+) visits=(\d+) changes=(\d+)", log
+    )
+    ticks, visits, changes = map(int, result)
+    updates = re.findall(r"EDEN_BOUNDARY_CHANGE t=([\d.]+) x=[-\d.]+ loaded=(True|False)", log)
+    if (visits != int(cycles) or not changes or len(updates) != changes
+            or [flag for _, flag in updates] != ["True", "False"] * (changes // 2)):
+        raise ValueError(f"预载或释放未成对 {folder}")
+    times = [float(moment) for moment, _ in updates]
+    if any(b <= a for a, b in zip(times, times[1:])):
+        raise ValueError(f"流送时序异常 {folder}")
+    # 这里读到的是完成卸载的时刻，不能用相邻时间差反推请求的精确间隔。
+    rows = capture_rows(folder, "Boundary", ticks)
+    stats = capture_stats(rows)
+    header = rows[-2]
+    frames = rows[1:-2]
+    inside = False
+    crossings = 0
+    for x in column_values(rows, "View/PosX"):
+        if not math.isfinite(x) or abs(x + 19500.) > 571.:
+            raise ValueError(f"镜位超出折返区 {folder}")
+        if not inside and x > -18950.:
+            inside = True
+            crossings += 1
+        elif inside and x < -20050.:
+            inside = False
+    frame_col = header.index("FrameTime")
+    total = sum(float(row[frame_col]) for row in frames) * .001
+    if inside or crossings != visits or total < visits * float(period) + 12.:
+        raise ValueError(f"实际折返路线或离场覆盖不足 {folder}")
+    peak = max(column_values(rows, "PhysicalUsedMB"))
+    gc = "Exclusive/GameThread/GarbageCollectionFull"
+    full = column_values(rows, gc) if gc in header else None
+    unloads = ",".join(f"{v:.2f}" for v in times[1::2])
+    samples = " ".join(f"{v:.2f}" if isinstance(v, float) else str(v) for v in stats)
+    full_ms = f"{sum(full):.2f}" if full is not None else "-"
+    study = re.search(r"-EdenCollection=(\w+)", log)
+    mode = study.group(1) if study else "Project"
+    return (period, cycles), [
+        f"{folder.name} gc={mode} cooldown_s={interval} duration_s={total:.2f} visits={visits} "
+        f"loads={changes//2} unload_at_s={unloads} process_peak_MiB={peak:.2f} full_gc_total_ms={full_ms}",
+        "n median_ms p95_ms max_ms over50 gt_max rt_max gpu_max async_max full_gc_max", samples,
+    ]
+
+
 def compare(before, after):
+    if before.resolve() == after.resolve():
+        raise ValueError("请提供两轮不同的分区实测")
+    if "-EdenBoundaryTurns" in (before / "editor.log").read_text(encoding="utf-8-sig", errors="replace"):
+        first, old = boundary_report(before)
+        second, new = boundary_report(after)
+        if first != second:
+            raise ValueError("两次折返周期或次数不同")
+        result = "\n".join([*old, *new]) + "\n"
+        (after / "boundary.log").write_text(result, encoding="utf-8")
+        print(result, end="")
+        return
     prior = (before / "placements.csv").read_bytes()
     count = prior.count(b"\n") - 1
     if count <= 0 or prior != (after / "placements.csv").read_bytes():

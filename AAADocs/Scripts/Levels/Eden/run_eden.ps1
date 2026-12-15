@@ -19,8 +19,9 @@ param(
     [switch]$SwapChain,
     [switch]$GrassCost,
     [switch]$LeafViews,
+    [switch]$BoundaryTurns,
     [switch]$RefreshBower,
-    [ValidateSet('Default','Incremental')][string]$CollectionStudy,
+    [ValidateSet('Default','Incremental','Streamed')][string]$CollectionStudy,
     [switch]$FarOnly,
     [string]$Engine='F:/UE5.9/UE_5.9',
     [string]$Blender='F:/SteamLibrary/steamapps/common/Blender/blender.exe',
@@ -33,6 +34,8 @@ if ($FarOnly -and $Mode -ne 'FieldView') { throw '最远层标色只适用于 Fi
 if ($SwapChain -and $Mode -notin @('Game','Residency','Route','Duel','DuelStill')) { throw '交换链对照只用于独立游戏、试走或临时战斗' }
 if ($GrassCost -and ($Mode -ne 'Game' -or $CollectionStudy)) { throw '野草对照只用于独立游戏固定镜位' }
 if ($LeafViews -and ($Mode -ne 'Game' -or $GrassCost -or $CollectionStudy)) { throw '神树特写只用于独立游戏固定镜位' }
+if ($BoundaryTurns -and $Mode -ne 'Residency') { throw '反复跨预载边界只用于独立游戏分区测试' }
+if ($CollectionStudy -eq 'Streamed' -and $Mode -ne 'Residency') { throw '流送回收对照只用于独立游戏分区测试' }
 if ($RefreshBower -and $Mode -ne 'CrownShade') { throw '只在神树材质制作时更新叶簇与静态倒影' }
 if ($CollectionStudy -and $Mode -notin @('Game','Route','Residency')) { throw '回收对照仅限独立取景、分区往返及路线试走' }
 if ($WadeMotion -and $Mode -ne 'Wade') { throw '涉水录像仅适用于 Wade' }
@@ -83,12 +86,16 @@ $opts=@(('"'+$project+'"'),'-unattended','-NoEpicPortal','-NoSplash','-NoLiveCod
 if (!$SwapChain) { $opts+='-RenderOffScreen' }
 if ($GrassCost) { $opts+='-EdenGrassCost' }
 if ($LeafViews) { $opts+='-EdenLeafViews' }
+if ($BoundaryTurns) { $opts+='-EdenBoundaryTurns' }
 if ($CollectionStudy) {
-    # 只影响本次 UE 进程。保留引擎的自然回收周期，不推迟、跳过或强制插入回收。
+    # 只影响本次 UE 进程。保留自然回收周期，流送对照仍要求有待释放关卡时立即请求回收。
     $opts+=@('-LogCmds="LogGarbage Log"',("-EdenCollection="+$CollectionStudy))
-    if ($CollectionStudy -eq 'Incremental') {
+    if ($CollectionStudy -in @('Incremental','Streamed')) {
         $opts+=@('-ini:Engine:[ConsoleVariables]:gc.AllowIncrementalReachability=1',
                  '-ini:Engine:[ConsoleVariables]:gc.IncrementalReachabilityTimeLimit=0.002')
+    }
+    if ($CollectionStudy -eq 'Streamed') {
+        $opts+='-ini:Engine:[ConsoleVariables]:s.ForceGCAfterLevelStreamedOut=0'
     }
 }
 if ($WadeMotion) { $opts+='-EdenWadeMotion' }
@@ -137,7 +144,7 @@ if ($Mode -eq 'Build') {
         ('-ExecutePythonScript="'+$PSScriptRoot.Replace('\','/')+'/game_eden.py"'))
     if ($InspectBanks) { $opts+='-EdenInspectBanks' }
     if ($InspectCaustics) { $opts+='-EdenInspectCaustics' }
-    $success=if ($Mode -eq 'Residency'){'EDEN_RESIDENCY_OK'}elseif($Mode -eq 'WaterCheck'){'EDEN_POND_CHECK_OK'}else{'EDEN_GAME_VIEWS_OK'}
+    $success=if ($BoundaryTurns){'EDEN_BOUNDARY_OK'}elseif ($Mode -eq 'Residency'){'EDEN_RESIDENCY_OK'}elseif($Mode -eq 'WaterCheck'){'EDEN_POND_CHECK_OK'}else{'EDEN_GAME_VIEWS_OK'}
 } elseif ($Mode -in @('Load','Entry')) {
     if ($Mode -eq 'Entry') {
         $env:GGYGO_EDEN_PRECACHE_KB=$PrecacheKB
