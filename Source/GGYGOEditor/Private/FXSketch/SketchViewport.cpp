@@ -11,6 +11,7 @@
 #include "Materials/Material.h"
 #include "Rendering/DrawElements.h"
 #include "SceneManagement.h"
+#include "Settings/LevelEditorViewportSettings.h"
 #include "Styling/CoreStyle.h"
 
 namespace GGYGO::FXSketch
@@ -489,9 +490,12 @@ FReply SSketchHandles::OnMouseMove(const FGeometry& G, const FPointerEvent& E)
 				C->Focus += (Rot.GetUnitAxis(EAxis::Z)*Delta.Y - Rot.GetUnitAxis(EAxis::Y)*Delta.X)*C->Distance/G.GetLocalSize().X;
 				C->Orbit(C->Yaw,C->Pitch,C->Distance);
 			}
-			else
+			else if (Button == EKeys::LeftMouseButton || Button == EKeys::RightMouseButton)
 			{
-				C->Orbit(C->Yaw-Delta.X*.4f,C->Pitch+Delta.Y*.4f,C->Distance);
+				// 与 UE 视口一样取屏幕鼠标增量。屏幕向下为正，视角抬头为正。
+				const FVector2D Mouse = E.GetCursorDelta();
+				const float Sensitivity = GetDefault<ULevelEditorViewportSettings>()->MouseSensitivty;
+				C->Orbit(C->Yaw + Mouse.X * Sensitivity, C->Pitch - Mouse.Y * Sensitivity, C->Distance);
 			}
 			Press = Pos;
 		}

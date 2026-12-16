@@ -9,6 +9,7 @@
 #include "ImageUtils.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
+#include "Settings/LevelEditorViewportSettings.h"
 #include "Widgets/Docking/SDockTab.h"
 
 namespace GGYGO::FXSketch
@@ -81,6 +82,24 @@ static TSharedPtr<SWidget> FindWidget(TSharedRef<SWidget> Widget, const TCHAR* T
 	return nullptr;
 }
 
+static bool DragInViewport(const TSharedRef<SWidget>& Handles, const TSharedRef<SWindow>& Window,
+	const FKey& Button, FVector2D From, FVector2D Delta)
+{
+	auto& App = FSlateApplication::Get();
+	const FWidgetPath Hit = App.LocateWindowUnderMouse(From, {Window}, false, 0);
+	if (!Hit.ContainsWidget(&Handles.Get()))
+	{
+		return false;
+	}
+	const FVector2D To = From + Delta;
+	const TSet<FKey> Pressed = {Button};
+	const TSet<FKey> Released;
+	App.RoutePointerDownEvent(Hit, FPointerEvent(0, From, From, Pressed, Button, 0, FModifierKeysState()));
+	App.RoutePointerMoveEvent(Hit, FPointerEvent(0, To, From, Pressed, EKeys::Invalid, 0, FModifierKeysState()), false);
+	App.RoutePointerUpEvent(Hit, FPointerEvent(0, To, To, Released, Button, 0, FModifierKeysState()));
+	return true;
+}
+
 class FPreviewCheck : public IAutomationLatentCommand
 {
 public:
@@ -137,21 +156,36 @@ public:
 			{
 				const auto& G=Handles->GetCachedGeometry();
 				const FVector2D From=G.LocalToAbsolute(C.Project(P,G.GetLocalSize()));
-				const FVector2D To=From+FVector2D(-19,-15);
-				const TSet<FKey> Pressed={EKeys::LeftMouseButton};
-				const TSet<FKey> Released;
-				const FWidgetPath Hit=App.LocateWindowUnderMouse(From,{Path.GetWindow()},false,0);
-				if (!Hit.ContainsWidget(Handles.Get()))
+				const TSharedRef<SWidget> Surface = Handles.ToSharedRef();
+				const auto Window = Path.GetWindow();
+				const FRotator Initial = C.GetViewRotation();
+				const FVector Focus = C.Focus;
+				const float Distance = C.Distance;
+				if (!DragInViewport(Surface, Window, EKeys::LeftMouseButton, From, FVector2D(-19,-15)))
 				{
 					Test->AddError(TEXT("起点位置没有命中草绘层"));
 					Tab->RequestCloseTab();
 					return true;
 				}
-				App.RoutePointerDownEvent(Hit,FPointerEvent(0,From,From,Pressed,EKeys::LeftMouseButton,0,FModifierKeysState()));
-				App.RoutePointerMoveEvent(Hit,FPointerEvent(0,To,From,Pressed,EKeys::Invalid,0,FModifierKeysState()),false);
-				App.RoutePointerUpEvent(Hit,FPointerEvent(0,To,To,Released,EKeys::LeftMouseButton,0,FModifierKeysState()));
 				Test->TestTrue(TEXT("Slate 拖动起点"),FVector::Dist(P,S.Active().Points[0])>5);
+				Test->TestTrue(TEXT("拖点不转动视角"), C.GetViewRotation().Equals(Initial));
 				C.Sheet().Restore();
+				const FVector2D Blank = G.LocalToAbsolute(FVector2D(G.GetLocalSize()) * .15);
+				const float Speed = GetDefault<ULevelEditorViewportSettings>()->MouseSensitivty;
+				for (const FKey& Button : {EKeys::RightMouseButton, EKeys::LeftMouseButton})
+				{
+					const FVector2D Start = Button == EKeys::RightMouseButton ? From : Blank;
+					Test->TestTrue(TEXT("命中草绘视口"), DragInViewport(Surface, Window, Button, Start, FVector2D(30,-20)));
+					const FRotator Turn = C.GetViewRotation() - Initial;
+					Test->AddInfo(FString::Printf(TEXT("%s 右上拖动，Yaw %.3f，Pitch %.3f，灵敏度 %.3f"),
+						*Button.ToString(), Turn.Yaw, Turn.Pitch, Speed));
+					Test->TestTrue(TEXT("右移向右，上移抬头，沿用编辑器灵敏度"),
+						Turn.Equals(FRotator(20 * Speed, 30 * Speed, 0), .001));
+					Test->TestTrue(TEXT("向左下拖回"), DragInViewport(Surface, Window, Button, Start, FVector2D(-30,20)));
+					Test->TestTrue(TEXT("反向回到原朝向，焦点距离和草图保持"),
+						C.GetViewRotation().Equals(Initial,.001) && C.Focus.Equals(Focus) &&
+						C.Distance == Distance && S.Active().Points[0].Equals(P) && S.Undo.IsEmpty());
+				}
 			}
 			else {Test->AddError(TEXT("找不到视口鼠标输入覆盖层"));}
 			const FVector OldTip=C.Tip;

@@ -275,7 +275,7 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 	Target=Sidebar;
 	Note(TEXT("拖点调整，绿色移动整组，橙色顶点调高。"));
 	Note(TEXT("Shift + 拖动升降。黄点是剑尖。"));
-	Note(TEXT("拖空白旋转，中键平移，滚轮缩放。"));
+	Note(TEXT("按住右键或左拖空白处，视角跟随鼠标转动。中键平移，滚轮缩放。"));
 	Buttons({{TEXT("斜俯"),[](auto& A){A.Focus=FVector(0,A.Current?92:30,48); A.Orbit(118,-44,A.Current?790:722);}},
 		{TEXT("顶视"),[](auto& A){A.Orbit(90,-89.9f,742);}}, {TEXT("侧视"),[](auto& A){A.Orbit(180,0,680);}}});
 	Buttons({{TEXT("线框"),[](auto& A){A.bOutline=true;}},
