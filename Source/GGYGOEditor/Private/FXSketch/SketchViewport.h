@@ -32,6 +32,15 @@ public:
 	int32 FirstKey=INDEX_NONE, SecondKey=INDEX_NONE;
 	bool bRecording=false;
 	TWeakPtr<SVerticalBox> KeyList;
+	// 只在当前选区内有效。按帧点随时间轴选取，换区和撤销时清空。
+	static constexpr int32 NoHandle=-3;
+	int32 SelectedHandle=NoHandle;
+	bool SelectedPosition(FVector& Out) const;
+	/** @brief 拖动和数值框共享的轴约束。平面图形的 Z 控制整个底面。 */
+	void MoveOnAxis(int32 Axis,double Value,bool bRemember);
+	static FLinearColor AxisColor(int32 Axis);
+	/** @brief 求屏幕轴向和透视缩放，轴正对镜头时仅提供数值框。 */
+	bool AxisVector(FVector Origin,int32 Axis,FVector2D Size,FVector2D& Direction,double& Scale) const;
 	void Seek(float NewFrame);
 	void Orbit(float NewYaw, float NewPitch, float NewDistance);
 	bool ShowSurface(const FArea& D) const;
@@ -95,11 +104,15 @@ public:
 	virtual FReply OnMouseMove(const FGeometry&, const FPointerEvent&) override;
 	virtual FReply OnMouseWheel(const FGeometry&, const FPointerEvent&) override;
 	virtual FReply OnMouseButtonUp(const FGeometry&, const FPointerEvent&) override;
-	virtual void OnMouseCaptureLost(const FCaptureLostEvent&) override { Button = EKeys::Invalid; }
+	virtual void OnMouseCaptureLost(const FCaptureLostEvent&) override { Button = EKeys::Invalid; Axis=HoverAxis=INDEX_NONE; }
+	virtual void OnMouseLeave(const FPointerEvent& E) override {HoverAxis=INDEX_NONE; SLeafWidget::OnMouseLeave(E);}
 private:
 	TWeakPtr<FSketchClient> Weak;
 	FKey Button;
-	int32 Handle = -3;
+	int32 Handle = FSketchClient::NoHandle;
+	int32 Axis=INDEX_NONE, HoverAxis=INDEX_NONE;
+	FVector2D AxisDirection;
+	double AxisScale=0;
 	FVector Origin, Anchor;
 	FVector2D Press;
 	bool bVertical = false, bMoved = false;

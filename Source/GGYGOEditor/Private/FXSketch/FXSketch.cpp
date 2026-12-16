@@ -13,6 +13,7 @@
 #include "Widgets/Input/SSearchableComboBox.h"
 #include "Widgets/Input/SSlider.h"
 #include "Widgets/Input/SSpinBox.h"
+#include "Widgets/Input/SNumericEntryBox.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Text/STextBlock.h"
@@ -215,6 +216,28 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 		})
 		[SNew(STextBlock).Text_Lambda([C](){return FText::FromString(*C->Actions[C->Current]);})
 			.ToolTipText_Lambda([C](){return FText::FromString(C->Sheet().Sequence);})];
+	auto Coordinates=SNew(SHorizontalBox);
+	for (int32 Axis=0;Axis<3;++Axis)
+	{
+		Coordinates->AddSlot().AutoWidth().Padding(3,0).VAlign(VAlign_Center)
+		[SNew(STextBlock).Text(FText::FromString(FString::Chr(TEXT("XYZ")[Axis])))
+			.ColorAndOpacity(FSketchClient::AxisColor(Axis)).Font(FCoreStyle::GetDefaultFontStyle("Bold",10))];
+		Coordinates->AddSlot().FillWidth(1).Padding(1,0)
+		[SNew(SNumericEntryBox<double>)
+			.AllowSpin(false).MaxFractionalDigits(3).UndeterminedString(FText::FromString(TEXT("—")))
+			.IsEnabled_Lambda([C,Axis](){
+				FVector Point;
+				return C->SelectedPosition(Point) && (C->SelectedHandle!=-2 || Axis==2);
+			})
+			.Value_Lambda([C,Axis]()->TOptional<double>{
+				FVector Point;
+				if (!C->SelectedPosition(Point)) {return {};}
+				return Point[Axis];
+			})
+			.OnValueCommitted_Lambda([C,Axis](double Value,ETextCommit::Type Commit){
+				if (Commit!=ETextCommit::OnCleared) {C->MoveOnAxis(Axis,Value,true);}
+			})];
+	}
 	auto Sidebar = SNew(SVerticalBox);
 	auto Target=Sidebar;
 	auto Row = [&Target](TSharedRef<SWidget> Widget, float Gap=3.f)
@@ -432,6 +455,17 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 					[SNew(STextBlock).Text_Lambda([C](){return FText::FromString(FString::Printf(TEXT("选择动作    ·    %d 个动画，可搜索"),C->Actions.Num()));})
 						.Font(FCoreStyle::GetDefaultFontStyle("Bold",11)).ColorAndOpacity(FLinearColor(.23f,.8f,1))]
 					+SVerticalBox::Slot().AutoHeight()[Picker]
+					+SVerticalBox::Slot().AutoHeight().Padding(0,6,0,3)
+					[SNew(STextBlock).Text_Lambda([C](){
+						FVector Point;
+						if (!C->SelectedPosition(Point)) {return FText::FromString(TEXT("选点后拖彩色轴，或输入坐标  ·  cm"));}
+						const auto& D=C->Sheet().Active();
+						if (C->SelectedHandle==-2) {return FText::FromString(TEXT("顶点高度  ·  仅 Z 轴  ·  cm"));}
+						if (C->SelectedHandle==-1) {return FText::FromString(TEXT("整组位置  ·  cm"));}
+						if (D.IsTrail()) {return FText::FromString(FString::Printf(TEXT("F%d  ·  轨迹点坐标  ·  cm"),D.Keys[C->SelectedHandle].Frame));}
+						return FText::FromString(D.Shape==EArea::Arc?TEXT("弧线点坐标  ·  cm"):TEXT("底面点坐标  ·  Z 抬升整组  ·  cm"));
+					}).ColorAndOpacity(FLinearColor(.69f,.76f,.82f))]
+					+SVerticalBox::Slot().AutoHeight().Padding(0,0,0,4)[Coordinates]
 					+SVerticalBox::Slot().FillHeight(1)[SNew(SScrollBox)+SScrollBox::Slot()[Sidebar]]+SVerticalBox::Slot().AutoHeight()[Footer]]]];
 }
 

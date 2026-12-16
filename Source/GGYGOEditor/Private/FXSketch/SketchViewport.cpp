@@ -166,6 +166,11 @@ void FSketchClient::Seek(float NewFrame)
 	}
 	FSheet& S = Sheet();
 	S.Frame = FMath::Clamp(NewFrame, 0.f, MaxFrame);
+	if (EditingTrail())
+	{
+		const int32 Key=S.Active().KeyAt(FMath::RoundToInt(S.Frame));
+		SelectedHandle=Key>=0 && S.Frame==S.Active().Keys[Key].Frame ? Key : NoHandle;
+	}
 	Body->SetPosition(S.Frame / FramesPerSecond, false);
 	Body->TickAnimation(0, false);
 	Body->RefreshBoneTransforms();
@@ -221,6 +226,7 @@ void FSketchClient::Select(int32 Index)
 {
 	CancelArea();
 	Sheet().Selected=Index;
+	SelectedHandle=NoHandle;
 	if (!Sheet().HasArea()) {bChild=false;}
 	FirstKey=SecondKey=INDEX_NONE;
 	RefreshKeys();
@@ -318,6 +324,7 @@ void FSketchClient::FillKeys()
 	if (!Count) {SetStatus(TEXT("这两点之间没有缺帧")); return;}
 	S.Remember();
 	S.Active()=MoveTemp(Next);
+	Seek(S.Frame);
 	RefreshKeys();
 	SetStatus(FString::Printf(TEXT("已补 %d 帧，手绘点保持原位"),Count));
 }
@@ -619,6 +626,97 @@ static void EachHandle(const FArea& D,TFunctionRef<void(int32,FVector,const TCHA
 	if (!D.IsBand() && D.Height>0) { Visit(-2,D.Pivot()+FVector(0,0,D.Height),TEXT("高度"),Orange); }
 }
 
+bool FSketchClient::SelectedPosition(FVector& Out) const
+{
+	const FSheet& S=Sheet();
+	if (SelectedHandle==NoHandle || !S.HasArea() || Placing || bRecording || bTimed || bPlaying ||
+		!bHandles || !S.IsShown(S.Selected)) {return false;}
+	const FArea& D=S.Active();
+	if (SelectedHandle<0)
+	{
+		Out=D.Pivot();
+		if (SelectedHandle==-2) {Out.Z+=D.Height;}
+	}
+	else if (D.IsTrail())
+	{
+		if (!D.Keys.IsValidIndex(SelectedHandle)) {return false;}
+		Out=D.Keys[SelectedHandle].Position;
+	}
+	else if (D.Shape==EArea::Polygon) {Out=D.Outline[SelectedHandle];}
+	else {Out=D.Points[SelectedHandle];}
+	return true;
+}
+
+void FSketchClient::MoveOnAxis(int32 Axis,double Value,bool bRemember)
+{
+	FVector Point;
+	if (!SelectedPosition(Point) || (SelectedHandle==-2 && Axis!=2) || Point[Axis]==Value) {return;}
+	if (!FMath::IsFinite(Value) || FMath::Abs(Value)>100000)
+	{
+		SetStatus(TEXT("坐标需在 ±100000 cm 内"));
+		return;
+	}
+	FSheet& S=Sheet();
+	if (bRemember) {S.Remember();}
+	Status.Reset();
+	if (Axis==2 && SelectedHandle>=0 && S.Active().Shape!=EArea::Arc && !EditingTrail())
+	{
+		// 底面共面，拖半径点、角点或多边形顶点的 Z 时整体抬升。
+		S.TranslateTree(FVector(0,0,Value-Point.Z));
+	}
+	else
+	{
+		Point[Axis]=Value;
+		S.Move(SelectedHandle,Point);
+	}
+	if (bRemember && EditingTrail()) {RefreshKeys();}
+	Invalidate();
+}
+
+FLinearColor FSketchClient::AxisColor(int32 Axis)
+{
+	const FLinearColor Colors[]={FLinearColor(1,.075f,.055f),FLinearColor(.13f,.94f,.12f),FLinearColor(.095f,.36f,1)};
+	return Colors[Axis];
+}
+
+static constexpr double AxisLength=78;
+static constexpr double AxisRoot=14;
+
+bool FSketchClient::AxisVector(FVector Origin,int32 Axis,FVector2D Size,FVector2D& Direction,double& Scale) const
+{
+	if (SelectedHandle==-2 && Axis!=2) {return false;}
+	const FVector Forward=GetViewRotation().Vector();
+	const double Depth=(Origin-GetViewLocation())|Forward;
+	if (Depth<2 || FMath::Abs(Forward[Axis])>.992) {return false;}
+	FVector Unit(0);
+	Unit[Axis]=1;
+	const FVector2D Offset=Project(Origin+Unit,Size)-Project(Origin,Size);
+	// 从单位位移的投影还原起点处的像素/厘米，鼠标移动时再按当前深度修正。
+	Scale=Offset.Size()*(Depth+Forward[Axis])/Depth;
+	Direction=Offset.GetSafeNormal();
+	return Scale>UE_SMALL_NUMBER;
+}
+
+static int32 HitAxis(const FSketchClient& C,FVector2D Mouse,FVector2D Size)
+{
+	FVector P;
+	if (!C.SelectedPosition(P)) {return INDEX_NONE;}
+	const FVector2D Offset=Mouse-C.Project(P,Size);
+	int32 Best=INDEX_NONE;
+	double Distance=8;
+	for (int32 Axis=0;Axis<3;++Axis)
+	{
+		FVector2D Dir;
+		double Scale;
+		if (!C.AxisVector(P,Axis,Size,Dir,Scale)) {continue;}
+		const double Along=Offset|Dir;
+		if (Along<AxisRoot || Along>AxisLength+6) {continue;}
+		const double Miss=(Offset-Dir*Along).Size();
+		if (Miss<Distance) {Best=Axis; Distance=Miss;}
+	}
+	return Best;
+}
+
 int32 SSketchHandles::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect&, FSlateWindowElementList& Out,
 	int32 Layer, const FWidgetStyle&, bool) const
 {
@@ -665,7 +763,35 @@ int32 SSketchHandles::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlat
 			if ((At-S.Active().Pivot()).Size()>5) {Marker(At,*D.Name,FLinearColor(.8f,.86f,.98f),3);}
 		}
 	}
-	return Layer+1;
+	FVector Point;
+	if (C->SelectedPosition(Point))
+	{
+		const FVector2f Base(C->Project(Point,G.GetLocalSize()));
+		for (int32 I=0;I<3;++I)
+		{
+			FVector2D Direction;
+			double Scale;
+			if (!C->AxisVector(Point,I,G.GetLocalSize(),Direction,Scale)) {continue;}
+			const FVector2f Dir(Direction),Side(-Dir.Y,Dir.X);
+			const FVector2f End=Base+Dir*float(AxisLength);
+			const bool bHot=(Axis==INDEX_NONE ? HoverAxis : Axis)==I;
+			const FLinearColor Color=bHot?FLinearColor(1,.82f,.06f):C->AxisColor(I);
+			auto Line=[&](FVector2f A,FVector2f B,float Width)
+			{
+				FSlateDrawElement::MakeLines(Out,Layer+2,G.ToPaintGeometry(),TArray<FVector2f>{A,B},
+					ESlateDrawEffect::None,FLinearColor(.01f,.01f,.015f,.9f),true,Width+2);
+				FSlateDrawElement::MakeLines(Out,Layer+3,G.ToPaintGeometry(),TArray<FVector2f>{A,B},
+					ESlateDrawEffect::None,Color,true,Width);
+			};
+			Line(Base+Dir*float(AxisRoot),End,bHot?4:3);
+			Line(End,End-Dir*12.f+Side*6.f,4);
+			Line(End,End-Dir*12.f-Side*6.f,4);
+			const auto Label=G.ToPaintGeometry(FVector2f(16,20),FSlateLayoutTransform(End+Dir*13.f-FVector2f(5,9)));
+			FSlateDrawElement::MakeText(Out,Layer+4,Label,FString::Chr(TEXT("XYZ")[I]),
+				FCoreStyle::GetDefaultFontStyle("Bold",11),ESlateDrawEffect::None,Color);
+		}
+	}
+	return Layer+4;
 }
 
 FReply SSketchHandles::OnMouseButtonDown(const FGeometry& G, const FPointerEvent& E)
@@ -676,7 +802,8 @@ FReply SSketchHandles::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
 		return FReply::Handled();
 	}
 	Press = G.AbsoluteToLocal(E.GetScreenSpacePosition());
-	Handle = -3;
+	Handle = FSketchClient::NoHandle;
+	Axis=INDEX_NONE;
 	bMoved=false;
 	Button = E.GetEffectingButton();
 	if (Button==EKeys::LeftMouseButton && C->bRecording && C->EditingTrail() && !C->bPlaying && !C->bTimed)
@@ -701,7 +828,14 @@ FReply SSketchHandles::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
 	}
 	if (Button == EKeys::LeftMouseButton && C->bHandles && !C->bTimed && !C->bPlaying && C->Sheet().HasArea() && C->Sheet().IsShown(C->Sheet().Selected))
 	{
-		double Nearest = 17;
+		Axis=HitAxis(*C,Press,G.GetLocalSize());
+		if (Axis!=INDEX_NONE && C->SelectedPosition(Origin))
+		{
+			Handle=C->SelectedHandle;
+			C->AxisVector(Origin,Axis,G.GetLocalSize(),AxisDirection,AxisScale);
+			return FReply::Handled().CaptureMouse(SharedThis(this));
+		}
+		double Nearest = 14;
 		EachHandle(C->Sheet().Active(),[&](int32 I,FVector P,const TCHAR*,FLinearColor)
 		{
 			const double Dist = (C->Project(P,G.GetLocalSize())-Press).Size();
@@ -713,7 +847,8 @@ FReply SSketchHandles::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
 				Origin = P;
 			}
 		});
-		if (Handle != -3)
+		C->SelectedHandle=Handle;
+		if (Handle != FSketchClient::NoHandle)
 		{
 			if (Handle>=0 && C->EditingTrail()) {C->PickKey(C->Sheet().Active().Keys[Handle].Frame,true);}
 			C->bTimed = false;
@@ -728,12 +863,29 @@ FReply SSketchHandles::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
 FReply SSketchHandles::OnMouseMove(const FGeometry& G, const FPointerEvent& E)
 {
 	const auto C = Weak.Pin();
+	if (C && !HasMouseCapture())
+	{
+		HoverAxis=HitAxis(*C,G.AbsoluteToLocal(E.GetScreenSpacePosition()),G.GetLocalSize());
+	}
 	if (C && HasMouseCapture() && Button.IsValid())
 	{
 		const FVector2D Pos = G.AbsoluteToLocal(E.GetScreenSpacePosition());
 		const FVector2D Delta = Pos-Press;
-		if (Handle != -3)
+		if (Handle != FSketchClient::NoHandle)
 		{
+			if (Axis!=INDEX_NONE)
+			{
+				const FVector Forward=C->GetViewRotation().Vector();
+				const double Depth=(Origin-C->GetViewLocation())|Forward;
+				const double Along=Delta|AxisDirection;
+				const double Denominator=AxisScale-Along*Forward[Axis]/Depth;
+				if (Denominator>UE_SMALL_NUMBER && (bMoved || FMath::Abs(Along)>=1))
+				{
+					C->MoveOnAxis(Axis,Origin[Axis]+Along/Denominator,!bMoved);
+					bMoved=true;
+				}
+				return FReply::Handled();
+			}
 			if (!bMoved)
 			{
 				if (Delta.SizeSquared()<1.) {return FReply::Handled();}
@@ -781,6 +933,7 @@ FReply SSketchHandles::OnMouseButtonUp(const FGeometry&, const FPointerEvent& E)
 	{
 		if (auto C=Weak.Pin(); C && bMoved && C->EditingTrail()) {C->RefreshKeys();}
 		Button = EKeys::Invalid;
+		Axis=HoverAxis=INDEX_NONE;
 		return FReply::Handled().ReleaseMouseCapture();
 	}
 	return FReply::Handled();

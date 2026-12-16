@@ -262,6 +262,24 @@ public:
 				Test->TestTrue(TEXT("Slate 拖动起点"),FVector::Dist(P,S.Active().Points[0])>5);
 				Test->TestTrue(TEXT("拖点不转动视角"), C.GetViewRotation().Equals(Initial));
 				C.Sheet().Restore();
+				// 选点后从三根屏幕箭头发起拖动，加入垂直于轴的手抖量。
+				for (int32 Axis=0;Axis<3;++Axis)
+				{
+					FVector2D Direction;
+					double Scale;
+					if (!Test->TestTrue(TEXT("斜俯三轴可用"),C.AxisVector(P,Axis,G.GetLocalSize(),Direction,Scale))) {continue;}
+					const FVector2D Mouse=G.LocalToAbsolute(C.Project(P,G.GetLocalSize())+Direction*53.);
+					const FVector2D Drag=Direction*22.+FVector2D(-Direction.Y,Direction.X)*9.;
+					Test->TestTrue(TEXT("命中平移轴"),DragInViewport(Surface,Window,EKeys::LeftMouseButton,Mouse,Drag));
+					const FVector Delta=S.Active().Points[0]-P;
+					Test->AddInfo(FString::Printf(TEXT("轴 %d 拖动位移 %s"),Axis,*Delta.ToString()));
+					Test->TestTrue(TEXT("仅沿所选轴正向移动，另两轴保持"),Delta[Axis]>1 &&
+						Delta[(Axis+1)%3]==0 && Delta[(Axis+2)%3]==0 && S.Undo.Num()==1);
+					C.Sheet().Restore();
+				}
+				C.MoveOnAxis(2,107.125,true);
+				Test->TestTrue(TEXT("数值输入精确修改 Z"),S.Active().Points[0].Equals(FVector(P.X,P.Y,107.125),.0001));
+				C.Sheet().Restore();
 				const FVector2D Blank = G.LocalToAbsolute(FVector2D(G.GetLocalSize()) * .15);
 				const float Speed = GetDefault<ULevelEditorViewportSettings>()->MouseSensitivty;
 				for (const FKey& Button : {EKeys::RightMouseButton, EKeys::LeftMouseButton})
@@ -418,6 +436,15 @@ public:
 		}
 		if (Stage==10)
 		{
+			C.PickKey(10,false);
+			const int32 K=S.Active().KeyAt(10);
+			if (!Test->TestTrue(TEXT("选中补帧点"),K!=INDEX_NONE && C.SelectedHandle==K)) {Tab->RequestCloseTab();return true;}
+			const FVector Old=S.Active().Keys[K].Position;
+			C.MoveOnAxis(0,Old.X+15,true);
+			Test->TestTrue(TEXT("轴移补帧转为手绘，保留原帧"),S.Active().Keys[K].Position.Equals(Old+FVector(15,0,0),.001)
+				&& !S.Active().Keys[K].bGenerated && S.Frame==10);
+			C.Sheet().Restore();
+			C.Select(S.Selected);
 			C.bTimed=true; C.Seek(10);
 			Test->TestTrue(TEXT("中间帧可见"),C.ShowSurface(S.Active()));
 			return false;
