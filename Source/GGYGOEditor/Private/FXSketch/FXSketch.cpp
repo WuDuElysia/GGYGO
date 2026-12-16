@@ -386,15 +386,17 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 	Row(SNew(SBox).MaxDesiredHeight(84)[SNew(SScrollBox)+SScrollBox::Slot()[Keys]]);
 	Row(SNew(STextBlock).Text_Lambda([C](){
 		FString Line;
-		if (C->bRecording)
+		if (C->bTimed || !C->bHandles) {Line=TEXT("预览中，点「继续落点」可回到编辑。");}
+		else if (C->bRecording)
 		{
-			const int32 Frame=FMath::Min(FMath::RoundToInt(C->Sheet().Frame),FMath::FloorToInt(C->MaxFrame));
+			const float Frame=C->DrawingFrame(C->Sheet().Frame);
 			const bool bExisting=C->EditingTrail() && C->Sheet().Active().KeyAt(Frame)!=INDEX_NONE;
-			Line=FString::Printf(TEXT("F%d  %s   点空白处落点，点已有点直接编辑。Ctrl + 单击可重叠落点。"),
-				Frame,bExisting?TEXT("已有点，落点会替换"):TEXT("等待落点"));
+			Line=TEXT("下一点 ")+FrameLabel(Frame)+(bExisting ? TEXT("   已有点，点空白处替换") :
+				C->SelectedHandle==FSketchClient::NoHandle ? TEXT("   单击放置新点，可与旧点重叠。点下方帧号可编辑旧点。") :
+				TEXT("   点空白处继续，点旧点编辑，Ctrl + 单击重叠落点。"));
 		}
-		else if (C->SecondKey!=INDEX_NONE) {Line=FString::Printf(TEXT("已选  F%d  →  F%d     补帧保留已有点，点其他帧号可重选。"),C->FirstKey,C->SecondKey);}
-		else if (C->FirstKey!=INDEX_NONE) {Line=FString::Printf(TEXT("已选 F%d    再点一个帧号选择区间，或点「删除此帧」"),C->FirstKey);}
+		else if (C->SecondKey!=FSketchClient::NoFrame) {Line=FString::Printf(TEXT("已选 %s → %s    每 %.1f 帧补一点，保留已有点。"),*FrameLabel(C->FirstKey),*FrameLabel(C->SecondKey),C->FillInterval);}
+		else if (C->FirstKey!=FSketchClient::NoFrame) {Line=FrameLabel(C->FirstKey)+TEXT("   再点一个帧号选择区间，或切到空帧继续画。");}
 		else {Line=TEXT("依次点两个帧号，可补中间帧。蓝色为手绘点，灰色为补帧点。Shift 拖动升降。");}
 		return FText::FromString(Line);
 	}).AutoWrapText(true).ColorAndOpacity(FLinearColor(.37f,.81f,1.f)));
@@ -409,26 +411,34 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 				C->Select(C->Sheet().Selected);
 				C->bRecording=true;
 				const auto& D=C->Sheet().Active();
-				int32 Frame=FMath::RoundToInt(C->Sheet().Frame);
+				float Frame=C->DrawingFrame(C->Sheet().Frame);
 				// 从旧点继续时接在末尾，避免按下一次就覆盖刚校过的点。
-				if (C->Step>0 && D.KeyAt(Frame)!=INDEX_NONE && D.Keys.Last().Frame<FMath::FloorToInt(C->MaxFrame))
+				if (C->Step>0 && D.KeyAt(Frame)!=INDEX_NONE && D.Keys.Last().Frame<C->DrawingFrame(C->MaxFrame))
 				{
-					Frame=FMath::Min(D.Keys.Last().Frame+C->Step,FMath::FloorToInt(C->MaxFrame));
+					Frame=C->DrawingFrame(D.Keys.Last().Frame+C->Step);
 				}
 				C->Seek(Frame);
 			}
 			return FReply::Handled();
 		})];
-	Control->AddSlot().AutoWidth().Padding(8,0,4,0).VAlign(VAlign_Center)[SNew(STextBlock).Text(FText::FromString(TEXT("步长")))];
-	Control->AddSlot().AutoWidth()[SNew(SBox).WidthOverride(52)
-		[SNew(SSpinBox<int32>).MinValue(0).MaxValue(120).Delta(1).Value_Lambda([C](){return C->Step;})
+	Control->AddSlot().AutoWidth().Padding(8,0,4,0).VAlign(VAlign_Center)[SNew(STextBlock).Text(FText::FromString(TEXT("落点步长")))];
+	Control->AddSlot().AutoWidth()[SNew(SBox).WidthOverride(58)
+		[SNew(SSpinBox<float>).Tag(TEXT("SketchStep")).MinValue(0).MaxValue(120).Delta(.1f).MaxFractionalDigits(1)
+			.Value_Lambda([C](){return C->Step;})
 			.ToolTipText(FText::FromString(TEXT("每落一点自动前进的帧数，0 表示停在当前帧")))
-			.OnValueChanged_Lambda([C](int32 Step){C->Step=Step;})]];
+			.OnValueChanged_Lambda([C](float Step){C->Step=SnapFrame(Step);})]];
 	Control->AddSlot().AutoWidth().Padding(4,0).VAlign(VAlign_Center)[SNew(STextBlock).Text(FText::FromString(TEXT("帧")))];
 	Control->AddSlot().FillWidth(1).Padding(2,0)
 	[SNew(SButton).HAlign(HAlign_Center).Text_Lambda([C](){
 		return FText::FromString(C->EditingTrail() && C->Sheet().Active().bSmooth?TEXT("恢复折线"):TEXT("平滑全部"));})
 		.OnClicked_Lambda([C](){C->Smooth();return FReply::Handled();})];
+	Control->AddSlot().AutoWidth().Padding(8,0,4,0).VAlign(VAlign_Center)[SNew(STextBlock).Text(FText::FromString(TEXT("补帧间隔")))];
+	Control->AddSlot().AutoWidth()[SNew(SBox).WidthOverride(58)
+		[SNew(SSpinBox<float>).Tag(TEXT("SketchInterval")).MinValue(.1f).MaxValue(120.f).Delta(.1f).MaxFractionalDigits(1)
+			.ToolTipText(FText::FromString(TEXT("从选区较早的点开始，按此间隔插入缺少的点，单位为帧")))
+			.Value_Lambda([C](){return C->FillInterval;})
+			.OnValueChanged_Lambda([C](float Interval){C->FillInterval=FMath::Max(.1f,SnapFrame(Interval));})]];
+	Control->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(4,0)[SNew(STextBlock).Text(FText::FromString(TEXT("帧")))];
 	Control->AddSlot().FillWidth(1).Padding(2,0)
 	[SNew(SButton).HAlign(HAlign_Center).Text(FText::FromString(TEXT("补中间帧")))
 		.OnClicked_Lambda([C](){C->FillKeys();return FReply::Handled();})];
@@ -440,18 +450,18 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 	auto Step = [Timeline,C](const TCHAR* Text,float Amount){
 		Timeline->AddSlot().AutoWidth().Padding(2,0)
 		[SNew(SButton).Text(FText::FromString(Text)).OnClicked_Lambda([C,Amount](){
-			C->bPlaying=false; C->Seek(C->Sheet().Frame+Amount); return FReply::Handled();})];
+			C->Scrub(C->Sheet().Frame+Amount); return FReply::Handled();})];
 	};
-	Step(TEXT("-4"),-4); Step(TEXT("-1"),-1); Step(TEXT("-0.1"),-.1f);
+	Step(TEXT("-4"),-4); Step(TEXT("-1"),-1); Step(TEXT("-0.2"),-.2f); Step(TEXT("-0.1"),-.1f);
 	Timeline->AddSlot().FillWidth(1).Padding(6,0)
 	[SNew(SSlider).Value_Lambda([C](){return C->Sheet().Frame/FMath::Max(1.f,C->MaxFrame);})
-		.OnValueChanged_Lambda([C](float U){C->bPlaying=false; C->Seek(C->EditingTrail()?FMath::RoundToFloat(U*C->MaxFrame):FMath::RoundToFloat(U*C->MaxFrame*10)/10);})];
-	Step(TEXT("+0.1"),.1f); Step(TEXT("+1"),1); Step(TEXT("+4"),4);
+		.OnValueChanged_Lambda([C](float U){C->Scrub(U*C->MaxFrame);})];
+	Step(TEXT("+0.1"),.1f); Step(TEXT("+0.2"),.2f); Step(TEXT("+1"),1); Step(TEXT("+4"),4);
 	Timeline->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(6,0)
-	[SNew(SSpinBox<float>).MinValue(0).Delta(.1f).MaxFractionalDigits(1)
+	[SNew(SSpinBox<float>).Tag(TEXT("SketchFrame")).MinValue(0).Delta(.1f).MaxFractionalDigits(1)
 		.MaxValue_Lambda([C](){return TOptional<float>(C->MaxFrame);})
 		.Value_Lambda([C](){return C->Sheet().Frame;})
-		.OnValueChanged_Lambda([C](float F){C->bPlaying=false; C->Seek(F);})];
+		.OnValueChanged_Lambda([C](float F){C->Scrub(F);})];
 	Timeline->AddSlot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock).Text(FText::FromString(TEXT("帧  /  60 Hz")))];
 
 	return SNew(SDockTab).TabRole(ETabRole::NomadTab)
@@ -475,7 +485,7 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 						const auto& D=C->Sheet().Active();
 						if (C->SelectedHandle==-2) {return FText::FromString(TEXT("顶点高度  ·  仅 Z 轴  ·  cm"));}
 						if (C->SelectedHandle==-1) {return FText::FromString(TEXT("整组位置  ·  cm"));}
-						if (D.IsTrail()) {return FText::FromString(FString::Printf(TEXT("F%d  ·  轨迹点坐标  ·  cm"),D.Keys[C->SelectedHandle].Frame));}
+						if (D.IsTrail()) {return FText::FromString(TEXT("选中 ")+FrameLabel(D.Keys[C->SelectedHandle].Frame)+TEXT("  ·  轨迹点坐标  ·  cm"));}
 						return FText::FromString(D.Shape==EArea::Arc?TEXT("弧线点坐标  ·  cm"):TEXT("底面点坐标  ·  Z 抬升整组  ·  cm"));
 					}).ColorAndOpacity(FLinearColor(.69f,.76f,.82f))]
 					+SVerticalBox::Slot().AutoHeight().Padding(0,0,0,4)[Coordinates]

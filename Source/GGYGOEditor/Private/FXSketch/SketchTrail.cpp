@@ -5,8 +5,9 @@
 
 namespace GGYGO::FXSketch
 {
-int32 FArea::KeyAt(int32 Frame) const
+int32 FArea::KeyAt(float Frame) const
 {
+	Frame=SnapFrame(Frame);
 	const int32 I=Algo::LowerBoundBy(Keys,Frame,&FTrailKey::Frame);
 	return Keys.IsValidIndex(I) && Keys[I].Frame==Frame ? I : INDEX_NONE;
 }
@@ -58,21 +59,26 @@ void FArea::RefreshTrail(float Last)
 	}
 }
 
-void FArea::SetKey(int32 Frame,FVector Point,float Last)
+void FArea::SetKey(float Frame,FVector Point,float Last)
 {
+	Frame=SnapFrame(Frame);
 	const int32 I=Algo::LowerBoundBy(Keys,Frame,&FTrailKey::Frame);
 	if (Keys.IsValidIndex(I) && Keys[I].Frame==Frame) {Keys[I]={Frame,Point};}
 	else {Keys.Insert(FTrailKey{Frame,Point},I);}
 	RefreshTrail(Last);
 }
 
-int32 FArea::FillBetween(int32 From,int32 To)
+int32 FArea::FillBetween(float From,float To,float Interval)
 {
-	if (From>To) {Swap(From,To);}
-	if (KeyAt(From)==INDEX_NONE || KeyAt(To)==INDEX_NONE) {return 0;}
+	const int32 Step=FrameTicks(Interval);
+	if (Step<=0 || KeyAt(From)==INDEX_NONE || KeyAt(To)==INDEX_NONE) {return 0;}
+	const int32 First=FrameTicks(FMath::Min(From,To));
+	const int32 Last=FrameTicks(FMath::Max(From,To));
 	TArray<FTrailKey> Added;
-	for (int32 Frame=From+1; Frame<To; ++Frame)
+	// 从较早端点起算，末段不足一个间隔时保留原终点，避免浮点步进累积偏差。
+	for (int32 Tick=First+Step;Tick<Last;Tick+=Step)
 	{
+		const float Frame=Tick/10.f;
 		if (KeyAt(Frame)==INDEX_NONE) {Added.Add({Frame,Evaluate(Frame),true});}
 	}
 	if (!Added.IsEmpty())

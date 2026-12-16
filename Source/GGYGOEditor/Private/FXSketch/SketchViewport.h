@@ -18,9 +18,9 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 	void DiscoverActions();
 	bool Open(int32 Which);
-	/** @brief 在选中轨迹的当前整数帧落点，独立于动画播放状态。 */
+	/** @brief 在选中轨迹的当前十分之一帧刻度落点，独立于动画播放状态。 */
 	void PutKey(FVector Point);
-	void PickKey(int32 Frame,bool bExtend);
+	void PickKey(float Frame,bool bExtend);
 	void FillKeys();
 	void DeleteKey();
 	void Smooth();
@@ -28,8 +28,10 @@ public:
 	void RefreshKeys();
 	void RemoveSelected(bool bKeepChildren);
 	bool EditingTrail() const { return Sheet().HasArea() && Sheet().Active().IsTrail(); }
-	int32 Step=4;
-	int32 FirstKey=INDEX_NONE, SecondKey=INDEX_NONE;
+	float Step=4.f;
+	float FillInterval=.2f;
+	static constexpr float NoFrame=-1.f;
+	float FirstKey=NoFrame, SecondKey=NoFrame;
 	bool bRecording=false;
 	TWeakPtr<SVerticalBox> KeyList;
 	// 只在当前选区内有效。按帧点随时间轴选取，换区和撤销时清空。
@@ -50,6 +52,9 @@ public:
 	void StopRecording();
 	void CommitCoordinates();
 	TWeakPtr<SHorizontalBox> CoordinateRow;
+	/** @brief 时间轴手动切到空帧可直接落点，已有帧进入选点。播放和自动步进不改变工具模式。 */
+	void Scrub(float NewFrame);
+	float DrawingFrame(float Frame) const;
 	void Seek(float NewFrame);
 	void Orbit(float NewYaw, float NewPitch, float NewDistance);
 	bool ShowSurface(const FArea& D) const;

@@ -9,6 +9,15 @@ constexpr int32 Columns = 64;
 constexpr int32 Rows = 24;
 constexpr float FramesPerSecond = 60.f;
 
+// 草绘键和插值区间按十分之一帧对齐。播放取样仍按实际时间连续进行。
+inline int32 FrameTicks(float Frame) {return FMath::RoundToInt(Frame*10.f);}
+inline float SnapFrame(float Frame) {return FrameTicks(Frame)/10.f;}
+inline FString FrameLabel(float Frame)
+{
+	const int32 Ticks=FrameTicks(Frame);
+	return Ticks%10 ? FString::Printf(TEXT("F%d.%d"),Ticks/10,Ticks%10) : FString::Printf(TEXT("F%d"),Ticks/10);
+}
+
 struct FDraft
 {
 	FVector Points[3]{};
@@ -40,7 +49,7 @@ enum class EArea : uint8 { Arc, Ring, Column, Box, Polygon, Trail };
 
 struct FTrailKey
 {
-	int32 Frame;
+	float Frame;
 	FVector Position;
 	// 插帧点随两侧手绘点重新计算，手动移动后成为新的手绘点。
 	bool bGenerated = false;
@@ -57,12 +66,12 @@ struct FArea : FDraft
 	TArray<FTrailKey> Keys;
 	bool bSmooth = false;
 	bool IsTrail() const { return Shape==EArea::Trail; }
-	int32 KeyAt(int32 Frame) const;
+	int32 KeyAt(float Frame) const;
 	/** @brief 按 60 Hz 帧号在手绘点之间求值，平滑曲线始终穿过原点位。 */
 	FVector Evaluate(float Frame) const;
 	void RefreshTrail(float Last);
-	void SetKey(int32 Frame, FVector Point, float Last);
-	int32 FillBetween(int32 From, int32 To);
+	void SetKey(float Frame, FVector Point, float Last);
+	int32 FillBetween(float From, float To, float Interval);
 	void DeleteKey(int32 Index, float Last);
 	FVector Pivot() const;
 	bool IsBand() const { return Shape==EArea::Arc || Shape==EArea::Ring || IsTrail(); }

@@ -167,6 +167,27 @@ bool FSketchClient::Open(int32 Which)
 	return true;
 }
 
+float FSketchClient::DrawingFrame(float Frame) const
+{
+	return FMath::Clamp(SnapFrame(Frame),0.f,FMath::FloorToFloat(MaxFrame*10.f)/10.f);
+}
+
+void FSketchClient::Scrub(float NewFrame)
+{
+	bPlaying=false;
+	if (!EditingTrail() || Placing || bTimed || !Sheet().IsShown(Sheet().Selected))
+	{
+		Seek(FMath::Clamp(SnapFrame(NewFrame),0.f,MaxFrame));
+		return;
+	}
+	CommitCoordinates();
+	bHandles=true;
+	Seek(DrawingFrame(NewFrame));
+	bRecording=SelectedHandle==NoHandle;
+	FirstKey=SecondKey=NoFrame;
+	Status.Reset();
+}
+
 void FSketchClient::Seek(float NewFrame)
 {
 	if (!Body.IsValid())
@@ -177,7 +198,7 @@ void FSketchClient::Seek(float NewFrame)
 	S.Frame = FMath::Clamp(NewFrame, 0.f, MaxFrame);
 	if (EditingTrail())
 	{
-		const int32 Key=S.Active().KeyAt(FMath::RoundToInt(S.Frame));
+		const int32 Key=S.Active().KeyAt(S.Frame);
 		SelectedHandle=Key>=0 && S.Frame==S.Active().Keys[Key].Frame ? Key : NoHandle;
 	}
 	// FSceneViewport 默认延到下一次 Tick 才失效。同一帧内切换控制点并拖轴时需要立即拾取新位置。
@@ -240,7 +261,7 @@ void FSketchClient::Select(int32 Index)
 	SelectedHandle=NoHandle;
 	if (Viewport) {Viewport->InvalidateHitProxy();}
 	if (!Sheet().HasArea()) {bChild=false;}
-	FirstKey=SecondKey=INDEX_NONE;
+	FirstKey=SecondKey=NoFrame;
 	RefreshKeys();
 	bTimed=bPlaying=false;
 	bHandles=true;
@@ -287,7 +308,7 @@ void FSketchClient::NewTrail()
 	for (int32 I=S.Active().Parent;I>=0;I=S.Areas[I].Parent) {S.Areas[I].bVisible=true;}
 	Select(S.Selected);
 	bRecording=true;
-	Seek(FMath::RoundToFloat(S.Frame));
+	Seek(DrawingFrame(S.Frame));
 }
 
 void FSketchClient::PutKey(FVector Point)
@@ -300,17 +321,16 @@ void FSketchClient::PutKey(FVector Point)
 	}
 	bPlaying=bTimed=false;
 	bHandles=true;
-	const int32 Last=FMath::FloorToInt(MaxFrame);
-	const int32 Frame=FMath::Min(FMath::RoundToInt(S.Frame),Last);
+	const float Frame=DrawingFrame(S.Frame);
 	S.Remember();
 	S.Active().SetKey(Frame,Point,MaxFrame);
-	FirstKey=SecondKey=INDEX_NONE;
+	FirstKey=SecondKey=NoFrame;
 	RefreshKeys();
-	Seek(FMath::Min(Last,Frame+Step));
+	Seek(DrawingFrame(Frame+Step));
 	// 连续落点时播放头已移到下一帧，刚画的点仍可直接修改。
 	SelectedHandle=S.Active().KeyAt(Frame);
-	if (Frame==Last && Step>0) {bRecording=false;}
-	Status=FString::Printf(TEXT("已记录 F%d"),Frame);
+	if (Frame==DrawingFrame(MaxFrame) && Step>0) {bRecording=false;}
+	Status=TEXT("已记录 ")+FrameLabel(Frame);
 }
 
 void FSketchClient::CommitCoordinates()
@@ -333,41 +353,41 @@ void FSketchClient::StopRecording()
 	Invalidate();
 }
 
-void FSketchClient::PickKey(int32 Frame,bool bExtend)
+void FSketchClient::PickKey(float Frame,bool bExtend)
 {
 	bTimed=bPlaying=bRecording=false;
 	bHandles=true;
-	if (bExtend && FirstKey!=INDEX_NONE && SecondKey==INDEX_NONE && Frame!=FirstKey)
+	if (bExtend && FirstKey!=NoFrame && SecondKey==NoFrame && Frame!=FirstKey)
 	{
 		SecondKey=Frame;
 	}
-	else {FirstKey=Frame; SecondKey=INDEX_NONE;}
+	else {FirstKey=Frame; SecondKey=NoFrame;}
 	Status.Reset();
 	Seek(Frame);
 }
 
 void FSketchClient::FillKeys()
 {
-	if (FirstKey==INDEX_NONE || SecondKey==INDEX_NONE)
+	if (FirstKey==NoFrame || SecondKey==NoFrame)
 	{
 		SetStatus(TEXT("请依次点两个帧号，再补中间帧"));
 		return;
 	}
 	FSheet& S=Sheet();
 	FArea Next=S.Active();
-	const int32 Count=Next.FillBetween(FirstKey,SecondKey);
+	const int32 Count=Next.FillBetween(FirstKey,SecondKey,FillInterval);
 	if (!Count) {SetStatus(TEXT("这两点之间没有缺帧")); return;}
 	S.Remember();
 	S.Active()=MoveTemp(Next);
 	Seek(S.Frame);
 	RefreshKeys();
-	SetStatus(FString::Printf(TEXT("已补 %d 帧，手绘点保持原位"),Count));
+	SetStatus(FString::Printf(TEXT("已补 %d 个点，手绘点保持原位"),Count));
 }
 
 void FSketchClient::DeleteKey()
 {
 	FSheet& S=Sheet();
-	const int32 I=SelectedHandle>=0 ? SelectedHandle : S.Active().KeyAt(FMath::RoundToInt(S.Frame));
+	const int32 I=SelectedHandle>=0 ? SelectedHandle : S.Active().KeyAt(S.Frame);
 	if (I==INDEX_NONE) {SetStatus(TEXT("请先点要删除的帧号"));return;}
 	S.Remember();
 	S.Active().DeleteKey(I,MaxFrame);
@@ -395,10 +415,10 @@ void FSketchClient::RefreshKeys()
 	Box->AddSlot().AutoHeight()[Wrap];
 	for (const auto& Key:Sheet().Active().Keys)
 	{
-		const int32 Frame=Key.Frame;
+		const float Frame=Key.Frame;
 		const bool bGenerated=Key.bGenerated;
 		Wrap->AddSlot()
-		[SNew(SButton).ContentPadding(FMargin(6,3)).Text(FText::FromString(FString::Printf(TEXT("F%d"),Frame)))
+		[SNew(SButton).ContentPadding(FMargin(6,3)).Text(FText::FromString(FrameLabel(Frame)))
 			.ToolTipText(FText::FromString(bGenerated?TEXT("补帧点，拖动转为手绘点"):TEXT("手绘点")))
 			.ButtonColorAndOpacity_Lambda([Weak,Frame,bGenerated](){
 				if (auto C=Weak.Pin())
@@ -554,7 +574,7 @@ void FSketchClient::DrawArea(const FArea& D,int32 Index,FPrimitiveDrawInterface*
 		for (const auto& K:D.Keys)
 		{
 			if (K.bGenerated || K.Frame<=Previous) {continue;}
-			const float End=FMath::Min(float(K.Frame),Head);
+			const float End=FMath::Min(K.Frame,Head);
 			const int32 Steps=FMath::Max(6,FMath::CeilToInt(TextureSteps*(End-Previous)/Span));
 			for (int32 I=1; I<=Steps; ++I)
 			{
@@ -661,7 +681,7 @@ static void EachHandle(const FArea& D,TFunctionRef<void(int32,FVector,const TCHA
 		for (int32 I=0; I<D.Keys.Num(); ++I)
 		{
 			const auto& K=D.Keys[I];
-			const FString Label=K.bGenerated?FString():FString::Printf(TEXT("F%d"),K.Frame);
+			const FString Label=K.bGenerated?FString():FrameLabel(K.Frame);
 			Visit(I,K.Position,*Label,K.bGenerated?FLinearColor(.56f,.63f,.72f):Blue);
 		}
 		if (D.Keys.Num()<2) {return;}
@@ -864,7 +884,7 @@ int32 SSketchHandles::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlat
 				const auto& K=S.Active().Keys[I];
 				if (I==C->SelectedHandle || K.Frame==C->FirstKey || K.Frame==C->SecondKey)
 				{
-					Marker(P,*FString::Printf(TEXT("F%d"),K.Frame),FLinearColor(1,.42f,.1f),7);
+					Marker(P,*FrameLabel(K.Frame),FLinearColor(1,.42f,.1f),7);
 					return;
 				}
 				if (K.bGenerated || S.Active().Keys.Num()>36) {Marker(P,TEXT(""),Color,K.bGenerated?4.f:5.f); return;}
@@ -912,7 +932,8 @@ FReply SSketchHandles::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
 	}
 	if (Button == EKeys::LeftMouseButton && C->bHandles && !C->bTimed && !C->bPlaying && C->Sheet().HasArea() && C->Sheet().IsShown(C->Sheet().Selected))
 	{
-		const bool bForcePlace=C->bRecording && E.IsControlDown();
+		// 手动跳到空帧时，前一帧可能只差几个像素。首击按指定帧放置，避免误拾上一帧。
+		const bool bForcePlace=C->bRecording && (E.IsControlDown() || C->SelectedHandle==FSketchClient::NoHandle);
 		if (!bForcePlace) {Axis=C->Pick(Press,G.GetLocalSize(),Handle);}
 		if (Axis!=EAxisList::None && C->SelectedPosition(Origin))
 		{
@@ -933,7 +954,7 @@ FReply SSketchHandles::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
 		}
 		else if (C->bRecording && C->EditingTrail())
 		{
-			C->Seek(FMath::Min(FMath::RoundToFloat(C->Sheet().Frame),FMath::FloorToFloat(C->MaxFrame)));
+			C->Seek(C->DrawingFrame(C->Sheet().Frame));
 			C->PutKey(C->Cursor(Press,G.GetLocalSize(),C->Tip));
 			Button=EKeys::Invalid;
 			return FReply::Handled();

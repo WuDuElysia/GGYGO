@@ -101,9 +101,9 @@ bool FSketchTrailTest::RunTest(const FString&)
 	TestTrue(TEXT("两圈同位不合并，尾帧可落点"),Trail.Keys.Num()==9 && Trail.Fade==32 &&
 		Trail.Evaluate(0).Equals(Trail.Evaluate(16),.001) && Trail.Evaluate(0).Equals(Trail.Evaluate(32),.001));
 	TestTrue(TEXT("线性取样"),Trail.Evaluate(2).Equals(FVector(75,75,40),.001));
-	TestEqual(TEXT("只补所选逆序区间"),Trail.FillBetween(8,4),3);
+	TestEqual(TEXT("只补所选逆序区间"),Trail.FillBetween(8,4,1),3);
 	TestTrue(TEXT("区间外无新增"),Trail.KeyAt(2)==INDEX_NONE && Trail.KeyAt(10)==INDEX_NONE);
-	TestEqual(TEXT("重复补帧不覆盖"),Trail.FillBetween(4,8),0);
+	TestEqual(TEXT("重复补帧不覆盖"),Trail.FillBetween(4,8,1),0);
 	Trail.bSmooth=true;
 	Trail.RefreshTrail(32);
 	TestTrue(TEXT("平滑经过所有手绘帧并更新中间点"),Trail.Evaluate(4).Equals(FVector(0,150,40),.001)
@@ -113,7 +113,7 @@ bool FSketchTrailTest::RunTest(const FString&)
 	S.Move(Trail.KeyAt(6),Fixed);
 	Trail.SetKey(8,FVector(-154,0,40),32);
 	TestTrue(TEXT("修改补帧点即锁为手绘帧"),Trail.Evaluate(6).Equals(Fixed) && !Trail.Keys[Trail.KeyAt(6)].bGenerated);
-	TestEqual(TEXT("跨多段只补缺帧"),Trail.FillBetween(0,32),21);
+	TestEqual(TEXT("跨多段只补缺帧"),Trail.FillBetween(0,32,1),21);
 	const FVector At=Trail.Evaluate(7);
 	Trail.Translate(FVector(16,2,12));
 	TestTrue(TEXT("平移含所有插值点"),Trail.Evaluate(7).Equals(At+FVector(16,2,12)));
@@ -125,6 +125,22 @@ bool FSketchTrailTest::RunTest(const FString&)
 	TestTrue(TEXT("删除端点清理悬空补帧"),Trail.Start==4 && Trail.Keys[0].Frame==4);
 	Trail.SetKey(4,FVector(1,2,3),32);
 	TestTrue(TEXT("同帧只改一个点"),Trail.Keys.Num()==29 && Trail.Evaluate(4).Equals(FVector(1,2,3)));
+	S.AddArea(EArea::Trail,INDEX_NONE,{},0);
+	auto& Sub=S.Active();
+	Sub.SetKey(8.2f,FVector(10,0,0),32);
+	Sub.SetKey(8.4f,FVector(20,0,0),32);
+	Sub.SetKey(9.1f,FVector(55,0,0),32);
+	TestEqual(TEXT("逆序按 0.2 补帧，保留 F8.4 手绘点和不整除的末点"),Sub.FillBetween(9.1f,8.2f,.2f),3);
+	TestEqual(TEXT("同区间重复补点不叠加"),Sub.FillBetween(8.2f,9.1f,.2f),0);
+	TestTrue(TEXT("同一整数帧内各点互不覆盖"),Sub.Keys.Num()==6 && Sub.KeyAt(8.2f)==0 && Sub.KeyAt(8.4f)==1 &&
+		!Sub.Keys[1].bGenerated && Sub.KeyAt(8.6f)==2 && Sub.KeyAt(9.f)==4 && Sub.Finish==9.1f);
+	S.Frame=8.6f;
+	if (!TestTrue(TEXT("小数帧与旧整数轨迹共同存取"),S.Save(Root,File) && Reload.Load(File,32) && Reload.Frame==8.6f &&
+		Reload.Active().KeyAt(8.6f)==2 && Reload.Active().Keys[2].bGenerated && Reload.Active().Keys[2].Position.Equals(FVector(30,0,0),.001))) {return false;}
+	Sub.SetKey(8.2f+.2f,FVector(20,1,0),32);
+	TestTrue(TEXT("浮点步进抵达相同十分位只更新对应点"),Sub.Keys.Num()==6 && Sub.Keys[1].Position.Y==1);
+	Sub.DeleteKey(1,32);
+	TestTrue(TEXT("单独删除小数点位"),Sub.KeyAt(8.4f)==INDEX_NONE && Sub.KeyAt(8.2f)==0 && Sub.KeyAt(8.6f)==1);
 	return true;
 }
 
@@ -142,15 +158,38 @@ static TSharedPtr<SWidget> FindWidget(TSharedRef<SWidget> Widget, const TCHAR* T
 	return nullptr;
 }
 
-static TSharedPtr<SWidget> FindCoordinate(TSharedRef<SWidget> Widget,FName Tag)
+static TSharedPtr<SWidget> FindTagged(TSharedRef<SWidget> Widget,FName Tag)
 {
-	if (Widget->GetTag()==Tag) {return FindWidget(Widget,TEXT("SEditableText"));}
+	if (Widget->GetTag()==Tag) {return Widget;}
 	FChildren* Nodes=Widget->GetChildren();
 	for (int32 I=0;I<Nodes->Num();++I)
 	{
-		if (auto Match=FindCoordinate(Nodes->GetChildAt(I),Tag)) {return Match;}
+		if (auto Match=FindTagged(Nodes->GetChildAt(I),Tag)) {return Match;}
 	}
 	return nullptr;
+}
+
+static TSharedPtr<SWidget> FindCoordinate(TSharedRef<SWidget> Widget,FName Tag)
+{
+	auto Field=FindTagged(Widget,Tag);
+	return Field ? FindWidget(Field.ToSharedRef(),TEXT("SEditableText")) : nullptr;
+}
+
+static bool TypeFrameValue(TSharedRef<SWidget> Root,FName Tag,const FString& Value)
+{
+	auto Spinner=FindTagged(Root,Tag);
+	if (!Spinner) {return false;}
+	auto& App=FSlateApplication::Get();
+	App.SetKeyboardFocus(Spinner,EFocusCause::SetDirectly);
+	auto Entry=StaticCastSharedPtr<SEditableText>(FindWidget(Spinner.ToSharedRef(),TEXT("SEditableText")));
+	if (!Entry || !Entry->HasKeyboardFocus()) {return false;}
+	Entry->SelectAllText();
+	for (TCHAR Ch:Value) {App.ProcessKeyCharEvent(FCharacterEvent(Ch,FModifierKeysState(),0u,false));}
+	const FKeyEvent Enter(EKeys::Enter,FModifierKeysState(),0u,false,13,13);
+	App.ProcessKeyDownEvent(Enter);
+	App.ProcessKeyUpEvent(Enter);
+	App.ClearKeyboardFocus(EFocusCause::Mouse);
+	return true;
 }
 
 static bool DragInViewport(const TSharedRef<SWidget>& Handles, const TSharedRef<SWindow>& Window,
@@ -515,7 +554,8 @@ public:
 			// 轨迹跨越头顶，退后查看完整第二圈。
 			C.Focus.Z=130;
 			C.Orbit(118,-44,885);
-			Test->TestTrue(TEXT("超过一圈，补 F9 至 F11"),S.Active().Keys.Num()==9 && S.Active().KeyAt(11)!=INDEX_NONE
+			Test->TestTrue(TEXT("超过一圈，默认 0.2 帧补 F8.2 至 F11.8"),S.Active().Keys.Num()==25 && S.Active().KeyAt(11)!=INDEX_NONE
+				&& S.Active().KeyAt(8.2f)==2 && S.Active().KeyAt(11.8f)==20 && S.Active().KeyAt(8.1f)==INDEX_NONE
 				&& S.Active().bSmooth && S.Active().Start==4 && S.Active().Finish==24);
 			return false;
 		}
@@ -550,11 +590,72 @@ public:
 			C.RemoveSelected(true);
 			Test->TestFalse(TEXT("删除横劈示例至空白"),C.Sheet().HasArea());
 			C.Open(Index);
-			if (!Test->TestTrue(TEXT("不同动作独立保留轨迹"),S.HasArea() && S.Active().Keys.Num()==9 && S.Frame==22)) {Tab->RequestCloseTab();return true;}
+			if (!Test->TestTrue(TEXT("不同动作独立保留轨迹"),S.HasArea() && S.Active().Keys.Num()==25 && S.Frame==22)) {Tab->RequestCloseTab();return true;}
 			C.PickKey(10,false); C.DeleteKey();
 			Test->TestTrue(TEXT("删除中间帧"),S.Active().KeyAt(10)==INDEX_NONE);
 			C.Sheet().Restore(); C.Select(S.Selected);
 			Test->TestTrue(TEXT("撤销恢复中间帧"),S.Active().KeyAt(10)!=INDEX_NONE);
+			C.Seek(4);
+			C.NewTrail();
+			return false;
+		}
+		if (Stage==14)
+		{
+			auto Handles=FindWidget(Tab->GetContent(),TEXT("SSketchHandles"));
+			FWidgetPath Path;
+			if (!Handles || !FSlateApplication::Get().GeneratePathToWidgetUnchecked(Handles.ToSharedRef(),Path))
+			{
+				Test->AddError(TEXT("找不到小数帧落点视口"));Tab->RequestCloseTab();return true;
+			}
+			const auto& G=Handles->GetCachedGeometry();
+			const FVector2D Screen=G.LocalToAbsolute(FVector2D(G.GetLocalSize())*.36);
+			auto ClickPoint=[&](){return DragInViewport(Handles.ToSharedRef(),Path.GetWindow(),EKeys::LeftMouseButton,Screen,FVector2D::ZeroVector);};
+			Test->TestTrue(TEXT("默认补帧间隔是 0.2 帧"),C.FillInterval==.2f);
+			Test->TestTrue(TEXT("手输补帧间隔 0.3，再改回 0.2"),TypeFrameValue(Tab->GetContent(),TEXT("SketchInterval"),TEXT("0.3")) && C.FillInterval==.3f &&
+				TypeFrameValue(Tab->GetContent(),TEXT("SketchInterval"),TEXT("0.2")) && C.FillInterval==.2f);
+			Test->TestTrue(TEXT("手输落点步长 0.2"),TypeFrameValue(Tab->GetContent(),TEXT("SketchStep"),TEXT("0.2")) && C.Step==.2f);
+			if (!Test->TestTrue(TEXT("F4 落点后自动前进到 F4.2"),ClickPoint() && S.Frame==4.2f && S.Active().Keys.Num()==1))
+			{
+				Tab->RequestCloseTab();return true;
+			}
+			// 直接手切到空帧，前一帧的点和输入位置在同一个屏幕像素。
+			Test->TestTrue(TEXT("手切 F4.4 后在原位置再点，两个点都保留"),ClickLabel(Tab->GetContent(),TEXT("+0.2")) &&
+				C.bRecording && S.Frame==4.4f && ClickPoint() && S.Active().Keys.Num()==2 &&
+				S.Active().KeyAt(4)==0 && S.Active().KeyAt(4.4f)==1 && S.Frame==4.6f);
+			return false;
+		}
+		if (Stage==15)
+		{
+			Test->TestTrue(TEXT("点小数帧按钮选回原点"),ClickLabel(Tab->GetContent(),TEXT("F4.4")) &&
+				C.SelectedHandle==1 && !C.bRecording && S.Frame==4.4f);
+			Test->TestTrue(TEXT("精调后手切空帧自动恢复落点"),ClickLabel(Tab->GetContent(),TEXT("-0.2")) &&
+				C.bRecording && S.Frame==4.2f && C.SelectedHandle==FSketchClient::NoHandle);
+			auto Handles=FindWidget(Tab->GetContent(),TEXT("SSketchHandles"));
+			FWidgetPath Path;
+			if (!Handles || !FSlateApplication::Get().GeneratePathToWidgetUnchecked(Handles.ToSharedRef(),Path))
+			{
+				Test->AddError(TEXT("找不到继续绘制视口"));Tab->RequestCloseTab();return true;
+			}
+			const auto& G=Handles->GetCachedGeometry();
+			const FVector2D Pixel=G.LocalToAbsolute(FVector2D(G.GetLocalSize())*.61);
+			Test->TestTrue(TEXT("在两点之间手动添加 F4.2"),DragInViewport(Handles.ToSharedRef(),Path.GetWindow(),EKeys::LeftMouseButton,Pixel,FVector2D::ZeroVector)
+				&& S.Active().Keys.Num()==3 && S.Active().KeyAt(4.2f)==1 && S.Active().KeyAt(4.4f)==2);
+			return false;
+		}
+		if (Stage==16)
+		{
+			Test->TestTrue(TEXT("按帧号选中 F4.2"),ClickLabel(Tab->GetContent(),TEXT("F4.2")) && C.SelectedHandle==1 && S.Frame==4.2f);
+			Test->TestTrue(TEXT("手输切到空帧 F4.3，允许直接落点"),TypeFrameValue(Tab->GetContent(),TEXT("SketchFrame"),TEXT("4.3")) &&
+				S.Frame==4.3f && C.bRecording && C.SelectedHandle==FSketchClient::NoHandle);
+			if (!Test->TestTrue(TEXT("手输切回 F4.2 自动选中已有点"),TypeFrameValue(Tab->GetContent(),TEXT("SketchFrame"),TEXT("4.2")) &&
+				S.Frame==4.2f && !C.bRecording && C.SelectedHandle==1))
+			{
+				Tab->RequestCloseTab();return true;
+			}
+			C.DeleteKey();
+			Test->TestTrue(TEXT("只移除 F4.2"),S.Active().KeyAt(4.2f)==INDEX_NONE && S.Active().Keys.Num()==2);
+			C.Sheet().Restore(); C.Select(S.Selected);
+			Test->TestTrue(TEXT("恢复 F4.2"),S.Active().KeyAt(4.2f)==1);
 			C.Open(0);
 			Test->TestFalse(TEXT("空白草图不会重建示例"),C.Sheet().HasArea());
 			C.Sheet().Restore(); C.Select(C.Sheet().Selected);

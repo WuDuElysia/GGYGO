@@ -340,8 +340,8 @@ bool FSheet::Save(const FString& Directory, FString& OutPath) const
 		A->SetNumberField(TEXT("parent"),D.Parent);
 		A->SetBoolField(TEXT("visible"),D.bVisible);
 		A->SetNumberField(TEXT("height"),D.Height);
-		A->SetNumberField(TEXT("start"),D.Start);
-		A->SetNumberField(TEXT("finish"),D.Finish);
+		A->SetNumberField(TEXT("start"),D.IsTrail() ? FrameTicks(D.Start)/10. : D.Start);
+		A->SetNumberField(TEXT("finish"),D.IsTrail() ? FrameTicks(D.Finish)/10. : D.Finish);
 		A->SetNumberField(TEXT("fade"),D.Fade);
 		TArray<TSharedPtr<FJsonValue>> Points;
 		if (D.IsTrail())
@@ -350,7 +350,7 @@ bool FSheet::Save(const FString& Directory, FString& OutPath) const
 			for (const auto& Key : D.Keys)
 			{
 				auto Entry=MakeShared<FJsonObject>();
-				Entry->SetNumberField(TEXT("frame"),Key.Frame);
+				Entry->SetNumberField(TEXT("frame"),FrameTicks(Key.Frame)/10.);
 				Entry->SetField(TEXT("position"),VectorValue(Key.Position));
 				Entry->SetBoolField(TEXT("generated"),Key.bGenerated);
 				Points.Add(MakeShared<FJsonValueObject>(Entry));
@@ -418,10 +418,12 @@ static bool ReadArea(const FJsonObject& A, FArea& D, int32 Index, float Last)
 			double Frame;
 			bool bGenerated;
 			if (!Value->TryGetObject(Entry) || !Entry || !(*Entry)->TryGetNumberField(TEXT("frame"),Frame)
-				|| Frame<0 || Frame>Last || Frame!=FMath::FloorToDouble(Frame) || (I && Frame<=D.Keys.Last().Frame)
+				|| !FMath::IsFinite(Frame) || Frame<0 || Frame>Last+.0001
 				|| !(*Entry)->TryGetBoolField(TEXT("generated"),bGenerated)
 				|| !(*Entry)->TryGetArrayField(TEXT("position"),V)) {return false;}
-			D.Keys.Add({int32(Frame),FVector::ZeroVector,bGenerated});
+			const float Time=SnapFrame(Frame);
+			if (Time>Last || !FMath::IsNearlyEqual(Frame,double(Time),.0001) || (I && Time<=D.Keys.Last().Frame)) {return false;}
+			D.Keys.Add({Time,FVector::ZeroVector,bGenerated});
 		}
 		else if (!Value->TryGetArray(V)) {return false;}
 		if (V->Num()!=3) {return false;}
