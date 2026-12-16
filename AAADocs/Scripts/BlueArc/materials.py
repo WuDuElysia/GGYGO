@@ -29,17 +29,20 @@ def save(obj):
     return obj
 
 
-def surface(rising):
-    path = FX + ('/SM_BlueArc_Wake' if rising else '/SM_BlueArc_Edge')
+def surface(rising, folder=FX, trail=None):
+    path = folder + ('/SM_BlueArc_Wake' if rising else '/SM_BlueArc_Edge')
     saved = load_owned(path)
     vertices, uv, indices = [], [], []
-    for side in ([0, 3] if rising else [1, -1, 2]):
+    sides = [0, 3] if rising else ([1, -1] if trail else [1, -1, 2])
+    steps = trail.steps if trail else 336
+    point = trail.point if trail else arc['point']
+    for side in sides:
         offset = {0:0, 3:2, 1:0, -1:2, 2:4}[side]
-        for i in range(337):
-            u = i/336
+        for i in range(steps+1):
+            u = i/steps
             for j in range(13):
                 v = j/12
-                vertices.append(ue.Vector(*arc['point'](u,v,side)))
+                vertices.append(ue.Vector(*point(u,v,side)))
                 uv.append(ue.Vector2D(u,v+offset))
                 if i and j:
                     k = len(vertices)-1
@@ -61,8 +64,7 @@ def surface(rising):
     return save(mesh)
 
 
-def material(kind):
-    folder = FX
+def material(kind, folder=FX, trail=None):
     name = 'M_BlueArc_' + kind
     mat = load_owned(folder + '/' + name)
     if mat:
@@ -78,6 +80,8 @@ def material(kind):
     inputs = ['UV','Particle']
     source = (HERE/('Ember.hlsl' if kind == 'Ember' else 'Crescent.hlsl')).read_text(encoding='utf8')
     source = source.replace('IS_RISING', 'true' if kind=='Wake' else 'false')
+    if trail:
+        source = trail.shader(source)
     source = source.replace('SWEEP_FRONT',arc['ramp']('t')).replace('SWEEP_TIME',arc['ramp']('u',True))
     source = source.replace('VISIBLE_FRACTION',f"{arc['VISIBLE_ANGLE']/arc['SPAN']:.8f}")
     configure_native_custom(ue, code, inputs, source, 'CMOT_Float3',

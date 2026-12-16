@@ -28,6 +28,15 @@ float endFade = smoothstep(0., .12, along) * smoothstep(0., .023, 1.-along);
 float lens = pow(saturate(sin(3.141593*along)), .64);
 float age = max(0.,local);
 float phase = u*6.283185;
+#ifdef SKETCH_FADE
+// 手绘轨迹的横坐标就是相对时间。保留已经划过的暗线，三帧内收净余焰。
+float release = 1.-smoothstep(SKETCH_END,SKETCH_FADE,t);
+float attack = smoothstep(0.,.005,t-SKETCH_START);
+float tip = 1.-smoothstep(.0,.009,local);
+float shine = (.12+.88*(1.-smoothstep(.028,.063,age)))*release*attack;
+endFade = smoothstep(0.,.025,u)*smoothstep(0.,.012,1.-u);
+lens = smoothstep(0.,.009,age);
+#endif
 float3 indigo = float3(.011, .012, .69);
 float3 azure = float3(.002, .21, 1.38);
 float3 ice = float3(.025, .94, 2.6);
@@ -48,6 +57,9 @@ if (IS_RISING)
     bool raised = UV.y > 1.5;
     float v = raised ? UV.y-2. : UV.y;
     float life = (1.-smoothstep(.042,.168,age))*(1.-smoothstep(.286,.355,t));
+#ifdef SKETCH_FADE
+    life = shine;
+#endif
     // 挥过后焰根脱离刃口。焰尖按同样的方向继续散开，再逐渐变薄。
     float lift = smoothstep(.035,.152,age);
     float reach = .15+.85*lens;
@@ -96,6 +108,10 @@ float radial = underside ? UV.y-2. : UV.y;
 float held = clamp(t-.15,0.,.083)*.60*smoothstep(.116,.145,t-age);
 float life = (1.-smoothstep(.024,.127,age-held))*(1.-smoothstep(.263,.342,t));
 float width = (.038+.962*lens) * (.58+.42*life);
+#ifdef SKETCH_FADE
+life = shine;
+width = (.055+.945*lens)*(.54+.46*life);
+#endif
 float v = radial/width;
 float angle = phase*11. - t*22.;
 float streak = sin(angle*.41+v*2.6) + .56*sin(angle+.31*sin(3.*angle)+v*3.6);
@@ -112,5 +128,13 @@ color *= band*(underside ? .43 : .96);
 color += ice*exp2(-v*14.)*1.74 + white*exp2(-abs(v-.041)*72.);
 color += azure*exp2(-abs(v-.82)*69.)*.56;
 float energy = life*endFade*smoothstep(0.,.00065,local);
+#ifdef SKETCH_FADE
+color += ice*tip*band*.72;
+#endif
 Coverage = .955*band*energy;
+#ifdef SKETCH_FADE
+#undef SKETCH_START
+#undef SKETCH_END
+#undef SKETCH_FADE
+#endif
 return color*energy;

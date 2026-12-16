@@ -87,12 +87,12 @@ def stack(name, count):
     return work + [phase, basis, launch, motion, render]
 
 
-def build(meshes, materials):
+def build(meshes, materials, folder=FX, make_stack=stack):
     group = NS.rstrip('.')
-    path = FX + '/' + NAME
+    path = folder + '/' + NAME
     system = assets['load_owned'](path)
     if not system:
-        tool(group, 'CreateNiagaraSystem', assetName=NAME, assetPath=FX, templateSystem={'refPath':DEFAULT_SYSTEM})
+        tool(group, 'CreateNiagaraSystem', assetName=NAME, assetPath=folder, templateSystem={'refPath':DEFAULT_SYSTEM})
         system = ue.load_asset(path)
     ref = {'refPath':system.get_path_name()}
     for old in tool(group, 'GetSystemSummary', system=ref)['emitters']:
@@ -105,7 +105,7 @@ def build(meshes, materials):
         if name == 'Ember':
             props['AttributesToPreserve'] = ['Particles.UniqueID']
         checked(LIB.authoring_set_emitter_data(system,name,json.dumps(props)))
-        work += stack(name,count)
+        work += make_stack(name,count)
     status = tool('GGYGOEditor.GGYGONiagaraCompileLibrary','ApplyAuthoringStackBatch', system=ref, workItems=work)
     if not status.get('bApplied'):
         raise RuntimeError(status.get('error','模块写入失败'))
