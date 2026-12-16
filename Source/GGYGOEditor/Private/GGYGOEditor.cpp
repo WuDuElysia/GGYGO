@@ -2,6 +2,7 @@
 /** @file GGYGOEditor.cpp @brief 项目编辑器模块的原生工具注册与退役。 */
 
 #include "GGYGOEditor.h"
+#include "FXSketch/FXSketch.h"
 #include "GGYGONiagaraCompileLibrary.h"
 
 #include "Misc/CoreDelegates.h"
@@ -11,6 +12,10 @@ IMPLEMENT_MODULE(FGGYGOEditorModule, GGYGOEditor);
 
 void FGGYGOEditorModule::StartupModule()
 {
+	if (GIsEditor && !IsRunningCommandlet())
+	{
+		GGYGO::FXSketch::RegisterTab();
+	}
 	FCoreDelegates::OnAllModuleLoadingPhasesComplete.AddRaw(this, &FGGYGOEditorModule::RegisterNiagaraCompileTools);
 	FCoreDelegates::OnPreExit.AddRaw(this, &FGGYGOEditorModule::UnregisterNiagaraCompileTools);
 	RegisterNiagaraCompileTools();
@@ -18,6 +23,7 @@ void FGGYGOEditorModule::StartupModule()
 
 void FGGYGOEditorModule::ShutdownModule()
 {
+	GGYGO::FXSketch::UnregisterTab();
 	FCoreDelegates::OnAllModuleLoadingPhasesComplete.RemoveAll(this);
 	FCoreDelegates::OnPreExit.RemoveAll(this);
 	UnregisterNiagaraCompileTools();

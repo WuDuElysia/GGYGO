@@ -38,6 +38,9 @@ public class GGYGOEditor : ModuleRules
 			"GameplayTasks",           // Pose Observation 公开 KnownTasks 迭代器的直接链接依赖。
 			"Json",                       // Kevin 动作清单与生成配置
 			"SlateCore",                  // 只读 PIE World Tick 的原 Slate 节流条件。
+			"Slate",                      // 3D 特效草绘页签和画笔
+			"WorkspaceMenuStructure",     // 编辑器工具菜单
+			"EditorFramework",            // 草绘材质的逐帧渲染代理
 			"KismetCompiler",             // 生成后编译 ABP
 			"RHI",                        // GPU staging readback 与原表面格式转换
 			"RenderCore",                 // 原渲染命令队列，不阻塞 GT 等待 GPU

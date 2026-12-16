@@ -1,0 +1,360 @@
+/** @file FXSketch.cpp @brief 三维特效草绘工具、可涂写的 UV 展开图和草稿读写。 */
+#include "FXSketch.h"
+#include "SketchViewport.h"
+
+#include "Framework/Application/SlateApplication.h"
+#include "Framework/Docking/TabManager.h"
+#include "HAL/FileManager.h"
+#include "Rendering/DrawElements.h"
+#include "Widgets/Docking/SDockTab.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Input/SCheckBox.h"
+#include "Widgets/Input/SSlider.h"
+#include "Widgets/Input/SSpinBox.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/Text/STextBlock.h"
+#include "WorkspaceMenuStructure.h"
+#include "WorkspaceMenuStructureModule.h"
+
+namespace GGYGO::FXSketch
+{
+static const FName TabName(TEXT("GGYGO.FXSketch"));
+
+class SMask final : public SLeafWidget
+{
+public:
+	SLATE_BEGIN_ARGS(SMask) {}
+	SLATE_END_ARGS()
+	void Construct(const FArguments&, TSharedRef<FSketchClient> InClient) { C = InClient; }
+	virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(256,96); }
+
+	virtual int32 OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect&, FSlateWindowElementList& Out,
+		int32 Layer, const FWidgetStyle&, bool) const override
+	{
+		const auto& Mask = C->Sheet().Active().Mask;
+		if (Mask.IsEmpty())
+		{
+			return Layer;
+		}
+		const FVector2f Step = FVector2f(G.GetLocalSize()) / FVector2f(Columns,Rows);
+		for (int32 Y=0; Y<Rows; ++Y)
+		{
+			for (int32 X=0; X<Columns;)
+			{
+				const uint8 Value = Mask[Y*Columns + X];
+				int32 End = X+1;
+				while (End<Columns && Mask[Y*Columns+End]==Value)
+				{
+					++End;
+				}
+				const float V = Value/255.f;
+				FSlateDrawElement::MakeBox(Out,Layer,
+					G.ToPaintGeometry(Step*FVector2f(End-X,1),FSlateLayoutTransform(Step*FVector2f(X,Y))),
+					FCoreStyle::Get().GetBrush("WhiteBrush"),ESlateDrawEffect::None,FLinearColor(V,V,V));
+				X = End;
+			}
+		}
+		return Layer;
+	}
+
+	virtual FReply OnMouseButtonDown(const FGeometry& G, const FPointerEvent& E) override
+	{
+		if (C->MaxFrame <= 0 || (E.GetEffectingButton()!=EKeys::LeftMouseButton && E.GetEffectingButton()!=EKeys::RightMouseButton))
+		{
+			return FReply::Unhandled();
+		}
+		C->Sheet().Remember();
+		C->bTexture = true;
+		C->bOutline = C->bTimed = C->bPlaying = false;
+		C->Status.Reset();
+		Ink = E.GetEffectingButton()==EKeys::LeftMouseButton ? 0 : 255;
+		Paint(G,E,true);
+		return FReply::Handled().CaptureMouse(SharedThis(this));
+	}
+	virtual FReply OnMouseMove(const FGeometry& G, const FPointerEvent& E) override
+	{
+		if (HasMouseCapture())
+		{
+			Paint(G,E,false);
+		}
+		return FReply::Handled();
+	}
+	virtual FReply OnMouseButtonUp(const FGeometry&, const FPointerEvent&) override
+	{
+		return FReply::Handled().ReleaseMouseCapture();
+	}
+private:
+	void Paint(const FGeometry& G, const FPointerEvent& E, bool bFirst)
+	{
+		FVector2D At = FVector2D(G.AbsoluteToLocal(E.GetScreenSpacePosition())) / FVector2D(G.GetLocalSize()) * FVector2D(Columns,Rows);
+		At.X = FMath::Clamp(At.X,0.,double(Columns-1));
+		At.Y = FMath::Clamp(At.Y,0.,double(Rows-1));
+		if (bFirst)
+		{
+			Previous = At;
+		}
+		const int32 Steps = FMath::Max(1,FMath::CeilToInt((At-Previous).Size()));
+		for (int32 I=1; I<=Steps; ++I)
+		{
+			const FVector2D P = FMath::Lerp(Previous,At,double(I)/Steps);
+			for (int32 Y=-1; Y<=1; ++Y)
+			{
+				for (int32 X=-1; X<=1; ++X)
+				{
+					const int32 Row = FMath::Clamp(FMath::RoundToInt(P.Y)+Y,0,Rows-1);
+					const int32 Col = FMath::Clamp(FMath::RoundToInt(P.X)+X,0,Columns-1);
+					C->Sheet().Active().Mask[Row*Columns+Col] = Ink;
+				}
+			}
+		}
+		Previous = At;
+		C->Invalidate();
+		Invalidate(EInvalidateWidgetReason::Paint);
+	}
+	TSharedPtr<FSketchClient> C;
+	FVector2D Previous;
+	uint8 Ink = 0;
+};
+
+static FString Directory()
+{
+	return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("FXSketch"));
+}
+
+static void Save(FSketchClient& C)
+{
+	FString File;
+	if (C.Placing) { C.SetStatus(TEXT("请先完成或取消正在划的区域")); return; }
+	for (const auto& A:C.Sheet().Areas)
+	{
+		if (!A.IsValid()) { C.SetStatus(A.Name+TEXT(" 的轮廓或宽度无效，未保存")); return; }
+	}
+	C.SetStatus(C.Sheet().Save(Directory(), File)
+		? TEXT("已存到 Saved/FXSketch/") + FPaths::GetCleanFilename(File)
+		: FString(TEXT("未保存，请检查轮廓、宽度和目录权限")));
+}
+
+static void ReadLatest(FSketchClient& C)
+{
+	TArray<FString> Names;
+	IFileManager::Get().FindFiles(Names, *(Directory() / (C.Current ? TEXT("Ring_*.json") : TEXT("Arc_*.json"))),true,false);
+	Names.Sort();
+	if (Names.IsEmpty() || !C.Sheet().Load(Directory() / Names.Last(),C.MaxFrame))
+	{
+		C.SetStatus(TEXT("没有可用的同动作草稿，已保留当前内容"));
+		return;
+	}
+	C.bPlaying = C.bTimed = C.bOutline = false;
+	C.bTexture = C.bHandles = true;
+	C.Select(C.Sheet().Selected);
+	C.Seek(C.Sheet().Frame);
+	C.SetStatus(TEXT("已读取 ") + Names.Last());
+}
+
+static FText Message(const FSketchClient& C)
+{
+	if (!C.Status.IsEmpty() || C.MaxFrame<=0) { return FText::FromString(C.Status); }
+	const FArea& D=C.Sheet().Active();
+	if (!D.IsValid()) {return FText::FromString(TEXT("请检查名称、点位与带宽，宽度应小于半径"));}
+	FBand Band;
+	const FString Detail = D.IsBand() && Band.Fit(D,D.Shape==EArea::Ring) ?
+		FString::Printf(TEXT("半径 %.0f cm   圆心角 %.0f°"),Band.Radius,FMath::RadiansToDegrees(Band.Angle)) :
+		FString::Printf(TEXT("高度 %.0f cm"),D.Height);
+	return FText::FromString(D.Name + TEXT("   ·   ") + Detail);
+}
+
+static void Mark(FSketchClient& C, float FDraft::* Field)
+{
+	FSheet& S = C.Sheet();
+	FArea Next = S.Active();
+	Next.*Field = S.Frame;
+	if (!(Next.Start < Next.Finish && Next.Finish < Next.Fade))
+	{
+		C.SetStatus(TEXT("时间顺序应为起光 < 到位 < 消失。整体后移时先定消失帧。"));
+		return;
+	}
+	S.Remember();
+	S.Active() = MoveTemp(Next);
+	C.SetStatus(TEXT("已更新时点，点慢放查看"));
+}
+
+static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
+{
+	auto V = SNew(SSketchViewport);
+	auto C = V->Sketch.ToSharedRef();
+	if (C->MaxFrame<=0)
+	{
+		return SNew(SDockTab).TabRole(ETabRole::NomadTab)[SNew(STextBlock).Text(FText::FromString(C->Status))];
+	}
+	auto Sidebar = SNew(SVerticalBox);
+	auto Target=Sidebar;
+	auto Row = [&Target](TSharedRef<SWidget> Widget, float Gap=3.f)
+	{
+		Target->AddSlot().AutoHeight().Padding(0,Gap)[Widget];
+	};
+	auto Note = [&Row](const TCHAR* Text, bool bHeading=false)
+	{
+		Row(SNew(STextBlock).Text(FText::FromString(Text)).AutoWrapText(true)
+			.Font(FCoreStyle::GetDefaultFontStyle(bHeading ? "Bold" : "Regular",bHeading ? 11 : 9))
+			.ColorAndOpacity(bHeading ? FLinearColor(.23f,.8f,1) : FLinearColor(.69f,.76f,.82f)), bHeading ? 6 : 2);
+	};
+	auto Buttons = [&Row,C](std::initializer_list<TPair<const TCHAR*, TFunction<void(FSketchClient&)>>> List)
+	{
+		auto H = SNew(SHorizontalBox);
+		for (auto& Item : List)
+		{
+			H->AddSlot().FillWidth(1).Padding(1,0)
+			[SNew(SButton).ContentPadding(FMargin(3,3)).HAlign(HAlign_Center).Text(FText::FromString(Item.Key))
+				.OnClicked_Lambda([C,Action=Item.Value](){ Action(C.Get()); return FReply::Handled(); })];
+		}
+		Row(H);
+	};
+	auto Slider = [&Row,C](const TCHAR* Label, float FDraft::* Field, float Limit)
+	{
+		Row(SNew(SHorizontalBox)
+			+SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[SNew(SBox).WidthOverride(100)[SNew(STextBlock).Text_Lambda([C,Label,Field](){
+				return FText::FromString(FString::Printf(TEXT("%s  %.0f"),Label,C->Sheet().Active().*Field));})]]
+			+SHorizontalBox::Slot()
+			[SNew(SSlider).MinValue(1).MaxValue(Limit).StepSize(1)
+				.Value_Lambda([C,Field](){return C->Sheet().Active().*Field;})
+				.OnMouseCaptureBegin_Lambda([C](){C->Sheet().Remember(); C->Status.Reset();})
+				.OnValueChanged_Lambda([C,Field](float Value){C->Sheet().Active().*Field = FMath::RoundToFloat(Value); C->Invalidate();})]);
+	};
+
+	Buttons({{TEXT("普攻一 · 横劈"),[](auto& A){A.Open(0);}}, {TEXT("普攻三 · 砸地"),[](auto& A){A.Open(1);}}});
+	Note(TEXT("区域    选择一行，编辑它的名称和用途"),true);
+	auto Tree=SNew(SVerticalBox);
+	C->List=Tree;
+	C->RefreshList();
+	Row(SNew(SBox).MaxDesiredHeight(150)[SNew(SScrollBox)+SScrollBox::Slot()[Tree]]);
+	auto Field=[&](const TCHAR* Hint,FString FArea::* Member)
+	{
+		Row(SNew(SEditableTextBox).HintText(FText::FromString(Hint))
+			.Text_Lambda([C,Member](){return FText::FromString(C->Sheet().Active().*Member);})
+			.OnTextCommitted_Lambda([C,Member](const FText& Text,ETextCommit::Type){
+				auto& S=C->Sheet();
+				const FString Value=Text.ToString().TrimStartAndEnd();
+				if (Member==&FArea::Name && Value.IsEmpty()) {C->SetStatus(TEXT("区域需要名称"));return;}
+				if (S.Active().*Member!=Value)
+				{
+					S.Remember(); S.Active().*Member=Value; C->Status.Reset(); C->RefreshList();
+				}
+			}));
+	};
+	Field(TEXT("区域名称"),&FArea::Name);
+	Field(TEXT("用途，例如中心白亮，外层蓝焰向上散"),&FArea::Purpose);
+	Buttons({{TEXT("显示 / 隐藏整组"),[](auto& A){auto& S=A.Sheet(); S.Remember();
+			const bool Show=!S.IsShown(S.Selected);
+			S.Active().bVisible=Show;
+			if (Show) {for (int32 I=S.Active().Parent; I>=0; I=S.Areas[I].Parent) {S.Areas[I].bVisible=true;}}
+			A.Select(S.Selected);}},
+		{TEXT("删除整组"),[](auto& A){auto& S=A.Sheet(); if (!S.Selected){A.SetStatus(TEXT("初始示例可以隐藏，保留为参考"));return;}
+			S.RemoveTree(); A.Select(S.Selected);}}});
+	Row(SNew(SCheckBox).IsChecked_Lambda([C](){return C->bChild?ECheckBoxState::Checked:ECheckBoxState::Unchecked;})
+		.OnCheckStateChanged_Lambda([C](ECheckBoxState State){C->bChild=State==ECheckBoxState::Checked; C->CancelArea();})
+		[SNew(STextBlock).Text(FText::FromString(TEXT("画为选中区域的子区域（取消则独立）")))]);
+	Buttons({{TEXT("多边形"),[](auto& A){A.BeginArea(EArea::Polygon);}},
+		{TEXT("圆柱"),[](auto& A){A.BeginArea(EArea::Column);}}, {TEXT("方框"),[](auto& A){A.BeginArea(EArea::Box);}}});
+	Buttons({{TEXT("画环带"),[](auto& A){A.BeginArea(EArea::Ring);}}, {TEXT("画弧线"),[](auto& A){A.BeginArea(EArea::Arc);}}});
+	auto PlacingBox=SNew(SVerticalBox).Visibility_Lambda([C](){return C->Placing?EVisibility::Visible:EVisibility::Collapsed;});
+	Row(PlacingBox); Target=PlacingBox;
+	Buttons({{TEXT("退一点"),[](auto& A){if (!A.Pending.IsEmpty()){A.Pending.Pop();}}},
+		{TEXT("完成"),[](auto& A){A.FinishArea();}}, {TEXT("取消"),[](auto& A){A.CancelArea();}}});
+	Target=Sidebar;
+	auto Volume=SNew(SVerticalBox).Visibility_Lambda([C](){return C->Sheet().Active().IsBand()?EVisibility::Collapsed:EVisibility::Visible;});
+	Row(Volume); Target=Volume;
+	Row(SNew(SHorizontalBox)
+		+SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock).Text(FText::FromString(TEXT("高度 cm   ")))]
+		+SHorizontalBox::Slot()[SNew(SSpinBox<float>).MinValue(0).MaxValue(3000).Delta(1)
+			.Value_Lambda([C](){return C->Sheet().Active().Height;})
+			.OnBeginSliderMovement_Lambda([C](){C->Sheet().Remember();})
+			.OnValueChanged_Lambda([C](float H){C->Sheet().Active().Height=H; C->Status.Reset();})]);
+	Target=Sidebar;
+	Note(TEXT("拖点调整，绿色移动整组，橙色顶点调高。"));
+	Note(TEXT("Shift + 拖动升降。黄点是剑尖。"));
+	Note(TEXT("拖空白旋转，中键平移，滚轮缩放。"));
+	Buttons({{TEXT("斜俯"),[](auto& A){A.Focus=FVector(0,A.Current?92:30,48); A.Orbit(118,-44,A.Current?790:722);}},
+		{TEXT("顶视"),[](auto& A){A.Orbit(90,-89.9f,742);}}, {TEXT("侧视"),[](auto& A){A.Orbit(180,0,680);}}});
+	Buttons({{TEXT("线框"),[](auto& A){A.bOutline=true;}},
+		{TEXT("纯色"),[](auto& A){A.bOutline=A.bTexture=false;}},
+		{TEXT("纹理"),[](auto& A){A.bOutline=false; A.bTexture=true;}},
+		{TEXT("标记"),[](auto& A){A.bHandles=!A.bHandles;}}});
+	auto Brush=SNew(SVerticalBox).Visibility_Lambda([C](){return C->Sheet().Active().IsBand()?EVisibility::Visible:EVisibility::Collapsed;});
+	Row(Brush);Target=Brush;
+	Slider(TEXT("带宽 cm"),&FDraft::Width,200);
+	Note(TEXT("环带与月牙    画黑白遮罩"),true);
+	Note(TEXT("横向沿弧走，顶边是外沿。左键擦黑，右键补白，黑色挖空，白色留光。"));
+	Row(SNew(SMask,C));
+	Buttons({{TEXT("全白"),[](auto& A){A.Sheet().Remember(); A.Sheet().Active().Fill(false); A.bOutline=false; A.bTexture=true; A.Status.Reset();}},
+		{TEXT("火齿示例"),[](auto& A){A.Sheet().Remember(); A.Sheet().Active().Fill(true); A.bOutline=false; A.bTexture=true; A.Status.Reset();}}});
+	Slider(TEXT("平铺次数"),&FDraft::Repeat,8);
+	Target=Sidebar;
+	Note(TEXT("区域时序    将动作停在关键帧"),true);
+	Row(SNew(STextBlock).Text_Lambda([C](){
+		const FDraft& D = C->Sheet().Active();
+		return FText::FromString(FString::Printf(TEXT("起光 %.1f      到位 %.1f      消失 %.1f"),D.Start,D.Finish,D.Fade));}));
+	Buttons({{TEXT("定起光"),[](auto& A){Mark(A,&FDraft::Start);}},
+		{TEXT("定展开"),[](auto& A){Mark(A,&FDraft::Finish);}}, {TEXT("定消失"),[](auto& A){Mark(A,&FDraft::Fade);}}});
+	Buttons({{TEXT("完整草图"),[](auto& A){A.bPlaying=A.bTimed=false; A.Status.Reset();}},
+		{TEXT("随帧预览"),[](auto& A){A.bTimed=true; A.Status.Reset();}},
+		{TEXT("慢放 / 停"),[](auto& A){
+			if (!A.bPlaying) { float Start,End; A.Sheet().Range(Start,End); A.Seek(FMath::Max(0.f,Start-2)); }
+			A.bTimed=true; A.bPlaying=!A.bPlaying; A.Status.Reset();}}});
+	auto Footer=SNew(SVerticalBox);
+	Target=Footer;
+	Buttons({{TEXT("撤销"),[](auto& A){
+			auto& S=A.Sheet(); if (A.Placing){ A.CancelArea(); return; } if (!S.Undo.IsEmpty()) { S.Restore(); A.Select(S.Selected); }}},
+		{TEXT("读最近"),ReadLatest}, {TEXT("另存草图"),Save}});
+	Note(TEXT("保存在 Saved/FXSketch，关页前请另存。"));
+	Row(SNew(STextBlock).Text_Lambda([C](){return Message(C.Get());}).AutoWrapText(true).ColorAndOpacity(FLinearColor(1,.75f,.28f)));
+
+	auto Timeline = SNew(SHorizontalBox);
+	auto Step = [Timeline,C](const TCHAR* Text,float Amount){
+		Timeline->AddSlot().AutoWidth().Padding(2,0)
+		[SNew(SButton).Text(FText::FromString(Text)).OnClicked_Lambda([C,Amount](){
+			C->bPlaying=false; C->Seek(C->Sheet().Frame+Amount); return FReply::Handled();})];
+	};
+	Step(TEXT("-1"),-1); Step(TEXT("-0.1"),-.1f);
+	Timeline->AddSlot().FillWidth(1).Padding(6,0)
+	[SNew(SSlider).Value_Lambda([C](){return C->Sheet().Frame/FMath::Max(1.f,C->MaxFrame);})
+		.OnValueChanged_Lambda([C](float U){C->bPlaying=false; C->Seek(FMath::RoundToFloat(U*C->MaxFrame*10)/10);})];
+	Step(TEXT("+0.1"),.1f); Step(TEXT("+1"),1);
+	Timeline->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(6,0)
+	[SNew(SSpinBox<float>).MinValue(0).Delta(.1f).MaxFractionalDigits(1)
+		.MaxValue_Lambda([C](){return TOptional<float>(C->MaxFrame);})
+		.Value_Lambda([C](){return C->Sheet().Frame;})
+		.OnValueChanged_Lambda([C](float F){C->bPlaying=false; C->Seek(F);})];
+	Timeline->AddSlot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock).Text(FText::FromString(TEXT("帧  /  60 Hz")))];
+
+	return SNew(SDockTab).TabRole(ETabRole::NomadTab)
+		[SNew(SHorizontalBox)
+			+SHorizontalBox::Slot().FillWidth(1)
+			[SNew(SVerticalBox)
+				+SVerticalBox::Slot().FillHeight(1)[V]
+				+SVerticalBox::Slot().AutoHeight().Padding(8,9)[Timeline]]
+			+SHorizontalBox::Slot().AutoWidth().Padding(10,5)
+			[SNew(SBox).WidthOverride(318)
+				[SNew(SVerticalBox)+SVerticalBox::Slot().FillHeight(1)[SNew(SScrollBox)+SScrollBox::Slot()[Sidebar]]+SVerticalBox::Slot().AutoHeight()[Footer]]]];
+}
+
+void RegisterTab()
+{
+	FTabManager::RegisterDefaultTabWindowSize(TabName,FVector2D(1190,812));
+	FGlobalTabmanager::Get()->RegisterNomadTabSpawner(TabName,FOnSpawnTab::CreateStatic(&Spawn))
+		.SetDisplayName(FText::FromString(TEXT("3D 特效草绘")))
+		.SetGroup(WorkspaceMenu::GetMenuStructure().GetToolsCategory())
+		.SetIcon(FSlateIcon(FAppStyle::GetAppStyleSetName(), "ClassIcon.ParticleSystem"));
+}
+
+void UnregisterTab()
+{
+	if (FSlateApplication::IsInitialized())
+	{
+		FTabManager::UnregisterDefaultTabWindowSize(TabName);
+		FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(TabName);
+	}
+}
+}
