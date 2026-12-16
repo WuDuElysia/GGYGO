@@ -39,8 +39,17 @@ public:
 	/** @brief 拖动和数值框共享的轴约束。平面图形的 Z 控制整个底面。 */
 	void MoveOnAxis(int32 Axis,double Value,bool bRemember);
 	static FLinearColor AxisColor(int32 Axis);
-	/** @brief 求屏幕轴向和透视缩放，轴正对镜头时仅提供数值框。 */
-	bool AxisVector(FVector Origin,int32 Axis,FVector2D Size,FVector2D& Direction,double& Scale) const;
+	virtual UE::Widget::EWidgetMode GetWidgetMode() const override;
+	virtual FVector GetWidgetLocation() const override;
+	virtual FMatrix GetWidgetCoordSystem() const override {return FMatrix::Identity;}
+	virtual ECoordSystem GetWidgetCoordSystemSpace() const override {return COORD_World;}
+	/** @brief 仅取编辑器拾取的当前点和原生移动手柄，不选预览场景中的 Actor。 */
+	EAxisList::Type Pick(FVector2D Pixel,FVector2D Size,int32& OutHandle);
+	void DragWidget(EAxisList::Type Axis,FVector Origin,FVector2D Delta,bool& bMoved);
+	void EndDrag();
+	void StopRecording();
+	void CommitCoordinates();
+	TWeakPtr<SHorizontalBox> CoordinateRow;
 	void Seek(float NewFrame);
 	void Orbit(float NewYaw, float NewPitch, float NewDistance);
 	bool ShowSurface(const FArea& D) const;
@@ -104,15 +113,13 @@ public:
 	virtual FReply OnMouseMove(const FGeometry&, const FPointerEvent&) override;
 	virtual FReply OnMouseWheel(const FGeometry&, const FPointerEvent&) override;
 	virtual FReply OnMouseButtonUp(const FGeometry&, const FPointerEvent&) override;
-	virtual void OnMouseCaptureLost(const FCaptureLostEvent&) override { Button = EKeys::Invalid; Axis=HoverAxis=INDEX_NONE; }
-	virtual void OnMouseLeave(const FPointerEvent& E) override {HoverAxis=INDEX_NONE; SLeafWidget::OnMouseLeave(E);}
+	virtual void OnMouseCaptureLost(const FCaptureLostEvent&) override;
+	virtual void OnMouseLeave(const FPointerEvent& E) override;
 private:
 	TWeakPtr<FSketchClient> Weak;
 	FKey Button;
 	int32 Handle = FSketchClient::NoHandle;
-	int32 Axis=INDEX_NONE, HoverAxis=INDEX_NONE;
-	FVector2D AxisDirection;
-	double AxisScale=0;
+	EAxisList::Type Axis=EAxisList::None;
 	FVector Origin, Anchor;
 	FVector2D Press;
 	bool bVertical = false, bMoved = false;

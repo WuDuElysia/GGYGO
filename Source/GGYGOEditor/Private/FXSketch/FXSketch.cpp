@@ -217,13 +217,14 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 		[SNew(STextBlock).Text_Lambda([C](){return FText::FromString(*C->Actions[C->Current]);})
 			.ToolTipText_Lambda([C](){return FText::FromString(C->Sheet().Sequence);})];
 	auto Coordinates=SNew(SHorizontalBox);
+	C->CoordinateRow=Coordinates;
 	for (int32 Axis=0;Axis<3;++Axis)
 	{
 		Coordinates->AddSlot().AutoWidth().Padding(3,0).VAlign(VAlign_Center)
 		[SNew(STextBlock).Text(FText::FromString(FString::Chr(TEXT("XYZ")[Axis])))
 			.ColorAndOpacity(FSketchClient::AxisColor(Axis)).Font(FCoreStyle::GetDefaultFontStyle("Bold",10))];
 		Coordinates->AddSlot().FillWidth(1).Padding(1,0)
-		[SNew(SNumericEntryBox<double>)
+		[SNew(SNumericEntryBox<double>).Tag(FName(*FString::Printf(TEXT("SketchCoordinate%d"),Axis)))
 			.AllowSpin(false).MaxFractionalDigits(3).UndeterminedString(FText::FromString(TEXT("—")))
 			.IsEnabled_Lambda([C,Axis](){
 				FVector Point;
@@ -236,6 +237,8 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 			})
 			.OnValueCommitted_Lambda([C,Axis](double Value,ETextCommit::Type Commit){
 				if (Commit!=ETextCommit::OnCleared) {C->MoveOnAxis(Axis,Value,true);}
+				// 数字框默认回车后继续持有文本，切换帧点前让它回到读取选中坐标的状态。
+				if (Commit==ETextCommit::OnEnter) {C->CommitCoordinates();}
 			})];
 	}
 	auto Sidebar = SNew(SVerticalBox);
@@ -327,7 +330,7 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 			.OnBeginSliderMovement_Lambda([C](){C->Sheet().Remember();})
 			.OnValueChanged_Lambda([C](float H){C->Sheet().Active().Height=H; C->Status.Reset();})]);
 	Target=Sidebar;
-	Note(TEXT("拖点调整，绿色移动整组，橙色顶点调高。"));
+	Note(TEXT("点选后拖轴或两轴之间的直角。绿点移动整组。"));
 	Note(TEXT("Shift + 拖动升降。黄点是剑尖。"));
 	Note(TEXT("右键转视角，中键平移，滚轮缩放。结束落点后也可左拖空白处转视角。"));
 	Buttons({{TEXT("斜俯"),[](auto& A){A.Focus=FVector(0,A.Sheet().bRing?92:30,48); A.Orbit(118,-44,A.Sheet().bRing?790:722);}},
@@ -335,7 +338,7 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 	Buttons({{TEXT("线框"),[](auto& A){A.bOutline=true;}},
 		{TEXT("纯色"),[](auto& A){A.bOutline=A.bTexture=false;}},
 		{TEXT("纹理"),[](auto& A){A.bOutline=false; A.bTexture=true;}},
-		{TEXT("标记"),[](auto& A){A.bHandles=!A.bHandles;}}});
+		{TEXT("标记"),[](auto& A){if (A.bRecording) {A.StopRecording();} A.bHandles=!A.bHandles; A.Invalidate();}}});
 	auto Brush=SNew(SVerticalBox).Visibility_Lambda([C](){return C->Sheet().HasArea() && C->Sheet().Active().IsBand()?EVisibility::Visible:EVisibility::Collapsed;});
 	Row(Brush);Target=Brush;
 	Slider(TEXT("带宽 cm"),&FDraft::Width,200);
@@ -387,8 +390,8 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 		{
 			const int32 Frame=FMath::Min(FMath::RoundToInt(C->Sheet().Frame),FMath::FloorToInt(C->MaxFrame));
 			const bool bExisting=C->EditingTrail() && C->Sheet().Active().KeyAt(Frame)!=INDEX_NONE;
-			Line=FString::Printf(TEXT("F%d  %s    左键按剑尖高度落点，右键转视角。结束落点后可拖点。"),
-				Frame,bExisting?TEXT("已有点，再点会替换"):TEXT("等待落点"));
+			Line=FString::Printf(TEXT("F%d  %s   点空白处落点，点已有点直接编辑。Ctrl + 单击可重叠落点。"),
+				Frame,bExisting?TEXT("已有点，落点会替换"):TEXT("等待落点"));
 		}
 		else if (C->SecondKey!=INDEX_NONE) {Line=FString::Printf(TEXT("已选  F%d  →  F%d     补帧保留已有点，点其他帧号可重选。"),C->FirstKey,C->SecondKey);}
 		else if (C->FirstKey!=INDEX_NONE) {Line=FString::Printf(TEXT("已选 F%d    再点一个帧号选择区间，或点「删除此帧」"),C->FirstKey);}
@@ -400,10 +403,20 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 	[SNew(SButton).Text_Lambda([C](){return FText::FromString(C->bRecording ? TEXT("结束落点"):TEXT("继续落点"));})
 		.ButtonColorAndOpacity_Lambda([C](){return C->bRecording?FLinearColor(.05f,.44f,.65f):FLinearColor(.25f,.29f,.31f);})
 		.OnClicked_Lambda([C](){
-			const bool bBegin=!C->bRecording;
-			C->Select(C->Sheet().Selected);
-			C->bRecording=bBegin;
-			if (bBegin) {C->Seek(FMath::RoundToFloat(C->Sheet().Frame));}
+			if (C->bRecording) {C->StopRecording();}
+			else
+			{
+				C->Select(C->Sheet().Selected);
+				C->bRecording=true;
+				const auto& D=C->Sheet().Active();
+				int32 Frame=FMath::RoundToInt(C->Sheet().Frame);
+				// 从旧点继续时接在末尾，避免按下一次就覆盖刚校过的点。
+				if (C->Step>0 && D.KeyAt(Frame)!=INDEX_NONE && D.Keys.Last().Frame<FMath::FloorToInt(C->MaxFrame))
+				{
+					Frame=FMath::Min(D.Keys.Last().Frame+C->Step,FMath::FloorToInt(C->MaxFrame));
+				}
+				C->Seek(Frame);
+			}
 			return FReply::Handled();
 		})];
 	Control->AddSlot().AutoWidth().Padding(8,0,4,0).VAlign(VAlign_Center)[SNew(STextBlock).Text(FText::FromString(TEXT("步长")))];
@@ -458,7 +471,7 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 					+SVerticalBox::Slot().AutoHeight().Padding(0,6,0,3)
 					[SNew(STextBlock).Text_Lambda([C](){
 						FVector Point;
-						if (!C->SelectedPosition(Point)) {return FText::FromString(TEXT("选点后拖彩色轴，或输入坐标  ·  cm"));}
+						if (!C->SelectedPosition(Point)) {return FText::FromString(TEXT("单击点选，拖 UE 移动手柄或输入坐标  ·  cm"));}
 						const auto& D=C->Sheet().Active();
 						if (C->SelectedHandle==-2) {return FText::FromString(TEXT("顶点高度  ·  仅 Z 轴  ·  cm"));}
 						if (C->SelectedHandle==-1) {return FText::FromString(TEXT("整组位置  ·  cm"));}

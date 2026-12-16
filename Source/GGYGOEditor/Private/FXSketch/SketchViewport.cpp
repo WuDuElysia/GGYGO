@@ -7,8 +7,12 @@
 #include "Misc/PackageName.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "DynamicMeshBuilder.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Engine/Engine.h"
 #include "EditorModes.h"
+#include "EditorModeManager.h"
+#include "MouseDeltaTracker.h"
+#include "UnrealWidget.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SWrapBox.h"
 #include "Widgets/Text/STextBlock.h"
@@ -47,6 +51,11 @@ FSketchClient::FSketchClient(TSharedRef<FPreviewScene> InScene, const TSharedRef
 {
 	bSetListenerPosition = false;
 	bDrawAxes = false;
+	// 本视口由 FEditorViewportClient 创建独立的资产编辑器模式管理器。
+	// 使用其 FWidget，避免关卡编辑器的 Actor 选择或变换工具接管草图。
+	ModeTools->SetSupportsViewportITF(false);
+	bUsesDrawHelper=false;
+	EngineShowFlags.SetModeWidgets(true);
 	SetViewMode(VMI_Lit);
 	SetFOVAngle(52);
 	SetRealtime(true);
@@ -171,6 +180,8 @@ void FSketchClient::Seek(float NewFrame)
 		const int32 Key=S.Active().KeyAt(FMath::RoundToInt(S.Frame));
 		SelectedHandle=Key>=0 && S.Frame==S.Active().Keys[Key].Frame ? Key : NoHandle;
 	}
+	// FSceneViewport 默认延到下一次 Tick 才失效。同一帧内切换控制点并拖轴时需要立即拾取新位置。
+	if (Viewport) {Viewport->InvalidateHitProxy();}
 	Body->SetPosition(S.Frame / FramesPerSecond, false);
 	Body->TickAnimation(0, false);
 	Body->RefreshBoneTransforms();
@@ -227,12 +238,14 @@ void FSketchClient::Select(int32 Index)
 	CancelArea();
 	Sheet().Selected=Index;
 	SelectedHandle=NoHandle;
+	if (Viewport) {Viewport->InvalidateHitProxy();}
 	if (!Sheet().HasArea()) {bChild=false;}
 	FirstKey=SecondKey=INDEX_NONE;
 	RefreshKeys();
 	bTimed=bPlaying=false;
 	bHandles=true;
 	RefreshList();
+	Invalidate();
 }
 
 void FSketchClient::RefreshList()
@@ -294,8 +307,30 @@ void FSketchClient::PutKey(FVector Point)
 	FirstKey=SecondKey=INDEX_NONE;
 	RefreshKeys();
 	Seek(FMath::Min(Last,Frame+Step));
+	// 连续落点时播放头已移到下一帧，刚画的点仍可直接修改。
+	SelectedHandle=S.Active().KeyAt(Frame);
 	if (Frame==Last && Step>0) {bRecording=false;}
 	Status=FString::Printf(TEXT("已记录 F%d"),Frame);
+}
+
+void FSketchClient::CommitCoordinates()
+{
+	if (auto Row=CoordinateRow.Pin();Row && Row->HasFocusedDescendants())
+	{
+		FSlateApplication::Get().ClearKeyboardFocus(EFocusCause::Mouse);
+	}
+}
+
+void FSketchClient::StopRecording()
+{
+	bRecording=false;
+	if (EditingTrail() && Sheet().Active().Keys.IsValidIndex(SelectedHandle))
+	{
+		Seek(Sheet().Active().Keys[SelectedHandle].Frame);
+	}
+	Status.Reset();
+	if (Viewport) {Viewport->InvalidateHitProxy();}
+	Invalidate();
 }
 
 void FSketchClient::PickKey(int32 Frame,bool bExtend)
@@ -332,7 +367,7 @@ void FSketchClient::FillKeys()
 void FSketchClient::DeleteKey()
 {
 	FSheet& S=Sheet();
-	const int32 I=S.Active().KeyAt(FMath::RoundToInt(S.Frame));
+	const int32 I=SelectedHandle>=0 ? SelectedHandle : S.Active().KeyAt(FMath::RoundToInt(S.Frame));
 	if (I==INDEX_NONE) {SetStatus(TEXT("请先点要删除的帧号"));return;}
 	S.Remember();
 	S.Active().DeleteKey(I,MaxFrame);
@@ -417,10 +452,35 @@ void FSketchClient::FinishArea()
 	Select(S.Selected);
 }
 
+struct HSketchPoint final : public HHitProxy
+{
+	DECLARE_HIT_PROXY();
+	explicit HSketchPoint(int32 InHandle) : HHitProxy(HPP_UI), Handle(InHandle) {}
+	int32 Handle;
+};
+IMPLEMENT_HIT_PROXY(HSketchPoint,HHitProxy);
+
+static void EachHandle(const FArea& D,TFunctionRef<void(int32,FVector,const TCHAR*,FLinearColor)> Visit);
+
 void FSketchClient::Draw(const FSceneView* View, FPrimitiveDrawInterface* PDI)
 {
 	Rect = View->UnscaledViewRect;
 	WorldToClip = View->ViewMatrices.GetWorldToClip();
+	if (PDI->IsHitTesting())
+	{
+		const FSheet& S=Sheet();
+		if (S.HasArea() && bHandles && !Placing && !bPlaying && !bTimed && S.IsShown(S.Selected))
+		{
+			EachHandle(S.Active(),[&](int32 Handle,FVector Point,const TCHAR*,FLinearColor){
+				PDI->SetHitProxy(new HSketchPoint(Handle));
+				PDI->DrawPoint(Point,FLinearColor::White,14.f,SDPG_Foreground);
+				PDI->SetHitProxy(nullptr);
+			});
+		}
+		FEditorViewportClient::Draw(View,PDI);
+		return;
+	}
+	FEditorViewportClient::Draw(View,PDI);
 	const FLinearColor Grid(.038f,.052f,.078f);
 	for (int32 K=-8; K<=8; ++K)
 	{
@@ -629,7 +689,7 @@ static void EachHandle(const FArea& D,TFunctionRef<void(int32,FVector,const TCHA
 bool FSketchClient::SelectedPosition(FVector& Out) const
 {
 	const FSheet& S=Sheet();
-	if (SelectedHandle==NoHandle || !S.HasArea() || Placing || bRecording || bTimed || bPlaying ||
+	if (SelectedHandle==NoHandle || !S.HasArea() || Placing || bTimed || bPlaying ||
 		!bHandles || !S.IsShown(S.Selected)) {return false;}
 	const FArea& D=S.Active();
 	if (SelectedHandle<0)
@@ -657,7 +717,11 @@ void FSketchClient::MoveOnAxis(int32 Axis,double Value,bool bRemember)
 		return;
 	}
 	FSheet& S=Sheet();
-	if (bRemember) {S.Remember();}
+	if (bRemember)
+	{
+		S.Remember();
+		if (bRecording) {StopRecording();}
+	}
 	Status.Reset();
 	if (Axis==2 && SelectedHandle>=0 && S.Active().Shape!=EArea::Arc && !EditingTrail())
 	{
@@ -669,7 +733,11 @@ void FSketchClient::MoveOnAxis(int32 Axis,double Value,bool bRemember)
 		Point[Axis]=Value;
 		S.Move(SelectedHandle,Point);
 	}
-	if (bRemember && EditingTrail()) {RefreshKeys();}
+	if (bRemember)
+	{
+		if (EditingTrail()) {RefreshKeys();}
+		if (Viewport) {Viewport->InvalidateHitProxy();}
+	}
 	Invalidate();
 }
 
@@ -679,42 +747,92 @@ FLinearColor FSketchClient::AxisColor(int32 Axis)
 	return Colors[Axis];
 }
 
-static constexpr double AxisLength=78;
-static constexpr double AxisRoot=14;
-
-bool FSketchClient::AxisVector(FVector Origin,int32 Axis,FVector2D Size,FVector2D& Direction,double& Scale) const
-{
-	if (SelectedHandle==-2 && Axis!=2) {return false;}
-	const FVector Forward=GetViewRotation().Vector();
-	const double Depth=(Origin-GetViewLocation())|Forward;
-	if (Depth<2 || FMath::Abs(Forward[Axis])>.992) {return false;}
-	FVector Unit(0);
-	Unit[Axis]=1;
-	const FVector2D Offset=Project(Origin+Unit,Size)-Project(Origin,Size);
-	// 从单位位移的投影还原起点处的像素/厘米，鼠标移动时再按当前深度修正。
-	Scale=Offset.Size()*(Depth+Forward[Axis])/Depth;
-	Direction=Offset.GetSafeNormal();
-	return Scale>UE_SMALL_NUMBER;
-}
-
-static int32 HitAxis(const FSketchClient& C,FVector2D Mouse,FVector2D Size)
+UE::Widget::EWidgetMode FSketchClient::GetWidgetMode() const
 {
 	FVector P;
-	if (!C.SelectedPosition(P)) {return INDEX_NONE;}
-	const FVector2D Offset=Mouse-C.Project(P,Size);
-	int32 Best=INDEX_NONE;
-	double Distance=8;
-	for (int32 Axis=0;Axis<3;++Axis)
+	return Body.IsValid() && SelectedPosition(P) ? UE::Widget::WM_Translate : UE::Widget::WM_None;
+}
+
+FVector FSketchClient::GetWidgetLocation() const
+{
+	FVector P=FVector::ZeroVector;
+	if (Body.IsValid()) {SelectedPosition(P);}
+	return P;
+}
+
+EAxisList::Type FSketchClient::Pick(FVector2D Pixel,FVector2D Size,int32& OutHandle)
+{
+	OutHandle=NoHandle;
+	const auto& S=Sheet();
+	if (!Viewport || !S.HasArea() || !S.IsShown(S.Selected) || !bHandles || bTimed || bPlaying || Placing) {return EAxisList::None;}
+	const FVector2D Screen=Pixel*FVector2D(Viewport->GetSizeXY())/Size;
+	HHitProxy* Hit=Viewport->GetHitProxy(FMath::RoundToInt(Screen.X),FMath::RoundToInt(Screen.Y));
+	// Slate 标记覆盖在手柄上方，近处优先点选标记。重叠帧可用下方帧号精确选中。
+	double Best=Hit && Hit->IsA(HWidgetAxis::StaticGetType()) ? 7. : 12.;
+	EachHandle(S.Active(),[&](int32 I,FVector P,const TCHAR*,FLinearColor){
+		const double DistanceToPoint=(Project(P,Size)-Pixel).Size();
+		if (DistanceToPoint<Best || (I==SelectedHandle && DistanceToPoint<7 && FMath::IsNearlyEqual(DistanceToPoint,Best,.5)))
+		{
+			Best=DistanceToPoint;
+			OutHandle=I;
+		}
+	});
+	if (OutHandle!=NoHandle) {return EAxisList::None;}
+	if (!Hit || (!Hit->IsA(HSketchPoint::StaticGetType()) && !Hit->IsA(HWidgetAxis::StaticGetType())))
 	{
-		FVector2D Dir;
-		double Scale;
-		if (!C.AxisVector(P,Axis,Size,Dir,Scale)) {continue;}
-		const double Along=Offset|Dir;
-		if (Along<AxisRoot || Along>AxisLength+6) {continue;}
-		const double Miss=(Offset-Dir*Along).Size();
-		if (Miss<Distance) {Best=Axis; Distance=Miss;}
+		// 视口中的文字也可直接选中，尤其适用于标记靠近、只露出帧号的情况。
+		EachHandle(S.Active(),[&](int32 I,FVector P,const TCHAR* Label,FLinearColor){
+			if (!*Label || (S.Active().IsTrail() && I>=0 && S.Active().Keys.Num()>36 && I!=SelectedHandle)) {return;}
+			const FVector2D Offset=Pixel-Project(P,Size);
+			if (Offset.X>=8 && Offset.X<12+11*FCString::Strlen(Label) && FMath::Abs(Offset.Y)<10) {OutHandle=I;}
+		});
+		return EAxisList::None;
 	}
-	return Best;
+	if (Hit->IsA(HSketchPoint::StaticGetType()))
+	{
+		const int32 Index=static_cast<HSketchPoint*>(Hit)->Handle;
+		EachHandle(S.Active(),[&](int32 I,FVector P,const TCHAR*,FLinearColor){
+			if (I==Index && (Project(P,Size)-Pixel).Size()<18) {OutHandle=I;}
+		});
+	}
+	else if (Hit->IsA(HWidgetAxis::StaticGetType()))
+	{
+		const auto* AxisHit=static_cast<HWidgetAxis*>(Hit);
+		if (!AxisHit->bDisabled && AxisHit->Axis!=EAxisList::Screen && (SelectedHandle!=-2 || (AxisHit->Axis&EAxisList::Z)))
+		{
+			return AxisHit->Axis;
+		}
+	}
+	return EAxisList::None;
+}
+
+void FSketchClient::DragWidget(EAxisList::Type Axis,FVector Origin,FVector2D Delta,bool& bMoved)
+{
+	FVector Point;
+	if (!SelectedPosition(Point)) {return;}
+	SetCurrentWidgetAxis(Axis);
+	Widget->SetDragging(true);
+	FSceneViewFamilyContext Family(FSceneViewFamily::ConstructionValues(Viewport,GetScene(),EngineShowFlags).SetRealtimeUpdate(IsRealtime()));
+	FSceneView* View=CalcSceneView(&Family);
+	FVector Movement(Delta.X,-Delta.Y,0),Drag,Scale;
+	FRotator Rotation;
+	// 使用 UE 资产编辑器的投影和网格吸附。整段拖动相对于按下位置，避免小步移动被每次取整吃掉。
+	MouseDeltaTracker->ConvertMovementDeltaToDragRot(View,this,Movement,Drag,Rotation,Scale);
+	const FVector Target=Origin+Drag;
+	for (int32 I=0;I<3;++I)
+	{
+		if (!(Axis & (1<<I)) || (SelectedHandle==-2 && I!=2) || FMath::IsNearlyEqual(Point[I],Target[I])) {continue;}
+		MoveOnAxis(I,Target[I],!bMoved);
+		bMoved=true;
+	}
+}
+
+void FSketchClient::EndDrag()
+{
+	Widget->SetDragging(false);
+	if (Viewport) {Viewport->InvalidateHitProxy();}
+	SetCurrentWidgetAxis(EAxisList::None);
+	Invalidate();
 }
 
 int32 SSketchHandles::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect&, FSlateWindowElementList& Out,
@@ -744,12 +862,12 @@ int32 SSketchHandles::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlat
 			if (I>=0 && S.Active().IsTrail())
 			{
 				const auto& K=S.Active().Keys[I];
-				if (K.Frame==S.Frame || K.Frame==C->FirstKey || K.Frame==C->SecondKey)
+				if (I==C->SelectedHandle || K.Frame==C->FirstKey || K.Frame==C->SecondKey)
 				{
 					Marker(P,*FString::Printf(TEXT("F%d"),K.Frame),FLinearColor(1,.42f,.1f),7);
 					return;
 				}
-				if (K.bGenerated || S.Active().Keys.Num()>36) {Marker(P,TEXT(""),Color,K.bGenerated?2.5f:4); return;}
+				if (K.bGenerated || S.Active().Keys.Num()>36) {Marker(P,TEXT(""),Color,K.bGenerated?4.f:5.f); return;}
 			}
 			Marker(P,Text,Color,6);
 		});
@@ -763,35 +881,7 @@ int32 SSketchHandles::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlat
 			if ((At-S.Active().Pivot()).Size()>5) {Marker(At,*D.Name,FLinearColor(.8f,.86f,.98f),3);}
 		}
 	}
-	FVector Point;
-	if (C->SelectedPosition(Point))
-	{
-		const FVector2f Base(C->Project(Point,G.GetLocalSize()));
-		for (int32 I=0;I<3;++I)
-		{
-			FVector2D Direction;
-			double Scale;
-			if (!C->AxisVector(Point,I,G.GetLocalSize(),Direction,Scale)) {continue;}
-			const FVector2f Dir(Direction),Side(-Dir.Y,Dir.X);
-			const FVector2f End=Base+Dir*float(AxisLength);
-			const bool bHot=(Axis==INDEX_NONE ? HoverAxis : Axis)==I;
-			const FLinearColor Color=bHot?FLinearColor(1,.82f,.06f):C->AxisColor(I);
-			auto Line=[&](FVector2f A,FVector2f B,float Width)
-			{
-				FSlateDrawElement::MakeLines(Out,Layer+2,G.ToPaintGeometry(),TArray<FVector2f>{A,B},
-					ESlateDrawEffect::None,FLinearColor(.01f,.01f,.015f,.9f),true,Width+2);
-				FSlateDrawElement::MakeLines(Out,Layer+3,G.ToPaintGeometry(),TArray<FVector2f>{A,B},
-					ESlateDrawEffect::None,Color,true,Width);
-			};
-			Line(Base+Dir*float(AxisRoot),End,bHot?4:3);
-			Line(End,End-Dir*12.f+Side*6.f,4);
-			Line(End,End-Dir*12.f-Side*6.f,4);
-			const auto Label=G.ToPaintGeometry(FVector2f(16,20),FSlateLayoutTransform(End+Dir*13.f-FVector2f(5,9)));
-			FSlateDrawElement::MakeText(Out,Layer+4,Label,FString::Chr(TEXT("XYZ")[I]),
-				FCoreStyle::GetDefaultFontStyle("Bold",11),ESlateDrawEffect::None,Color);
-		}
-	}
-	return Layer+4;
+	return Layer+1;
 }
 
 FReply SSketchHandles::OnMouseButtonDown(const FGeometry& G, const FPointerEvent& E)
@@ -801,18 +891,12 @@ FReply SSketchHandles::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
 	{
 		return FReply::Handled();
 	}
+	C->CommitCoordinates();
 	Press = G.AbsoluteToLocal(E.GetScreenSpacePosition());
 	Handle = FSketchClient::NoHandle;
-	Axis=INDEX_NONE;
+	Axis=EAxisList::None;
 	bMoved=false;
 	Button = E.GetEffectingButton();
-	if (Button==EKeys::LeftMouseButton && C->bRecording && C->EditingTrail() && !C->bPlaying && !C->bTimed)
-	{
-		C->Seek(FMath::Min(FMath::RoundToFloat(C->Sheet().Frame),FMath::FloorToFloat(C->MaxFrame)));
-		C->PutKey(C->Cursor(Press,G.GetLocalSize(),C->Tip));
-		Button=EKeys::Invalid;
-		return FReply::Handled();
-	}
 	if (Button==EKeys::LeftMouseButton && C->Placing)
 	{
 		if (FMath::Abs(C->Pitch)<20)
@@ -828,33 +912,31 @@ FReply SSketchHandles::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
 	}
 	if (Button == EKeys::LeftMouseButton && C->bHandles && !C->bTimed && !C->bPlaying && C->Sheet().HasArea() && C->Sheet().IsShown(C->Sheet().Selected))
 	{
-		Axis=HitAxis(*C,Press,G.GetLocalSize());
-		if (Axis!=INDEX_NONE && C->SelectedPosition(Origin))
+		const bool bForcePlace=C->bRecording && E.IsControlDown();
+		if (!bForcePlace) {Axis=C->Pick(Press,G.GetLocalSize(),Handle);}
+		if (Axis!=EAxisList::None && C->SelectedPosition(Origin))
 		{
 			Handle=C->SelectedHandle;
-			C->AxisVector(Origin,Axis,G.GetLocalSize(),AxisDirection,AxisScale);
+			C->StopRecording();
+			C->SetCurrentWidgetAxis(Axis);
 			return FReply::Handled().CaptureMouse(SharedThis(this));
 		}
-		double Nearest = 14;
-		EachHandle(C->Sheet().Active(),[&](int32 I,FVector P,const TCHAR*,FLinearColor)
+		if (Handle!=FSketchClient::NoHandle)
 		{
-			const double Dist = (C->Project(P,G.GetLocalSize())-Press).Size();
-			const bool bCurrent=I>=0 && C->EditingTrail() && C->Sheet().Active().Keys[I].Frame==C->Sheet().Frame;
-			if (Dist < Nearest || (bCurrent && Dist<17 && FMath::IsNearlyEqual(Dist,Nearest,.5)))
-			{
-				Handle = I;
-				Nearest = Dist;
-				Origin = P;
-			}
-		});
-		C->SelectedHandle=Handle;
-		if (Handle != FSketchClient::NoHandle)
-		{
+			C->SelectedHandle=Handle;
 			if (Handle>=0 && C->EditingTrail()) {C->PickKey(C->Sheet().Active().Keys[Handle].Frame,true);}
-			C->bTimed = false;
+			else {C->StopRecording();}
+			if (!C->SelectedPosition(Origin)) {Button=EKeys::Invalid;return FReply::Handled();}
 			C->Status.Reset();
-			Anchor = C->Cursor(Press,G.GetLocalSize(),Origin);
-			bVertical = Handle==-2 || E.IsShiftDown();
+			Anchor=C->Cursor(Press,G.GetLocalSize(),Origin);
+			bVertical=Handle==-2 || E.IsShiftDown();
+		}
+		else if (C->bRecording && C->EditingTrail())
+		{
+			C->Seek(FMath::Min(FMath::RoundToFloat(C->Sheet().Frame),FMath::FloorToFloat(C->MaxFrame)));
+			C->PutKey(C->Cursor(Press,G.GetLocalSize(),C->Tip));
+			Button=EKeys::Invalid;
+			return FReply::Handled();
 		}
 	}
 	return FReply::Handled().CaptureMouse(SharedThis(this));
@@ -865,7 +947,15 @@ FReply SSketchHandles::OnMouseMove(const FGeometry& G, const FPointerEvent& E)
 	const auto C = Weak.Pin();
 	if (C && !HasMouseCapture())
 	{
-		HoverAxis=HitAxis(*C,G.AbsoluteToLocal(E.GetScreenSpacePosition()),G.GetLocalSize());
+		FVector Point;
+		if (C->SelectedPosition(Point))
+		{
+			const FVector2D Local=G.AbsoluteToLocal(E.GetScreenSpacePosition());
+			int32 HitHandle;
+			const EAxisList::Type Hover=(C->Project(Point,G.GetLocalSize())-Local).Size()<150 ?
+				C->Pick(Local,G.GetLocalSize(),HitHandle) : EAxisList::None;
+			if (Hover!=C->GetCurrentWidgetAxis()) {C->SetCurrentWidgetAxis(Hover); C->Invalidate(false,false);}
+		}
 	}
 	if (C && HasMouseCapture() && Button.IsValid())
 	{
@@ -873,22 +963,14 @@ FReply SSketchHandles::OnMouseMove(const FGeometry& G, const FPointerEvent& E)
 		const FVector2D Delta = Pos-Press;
 		if (Handle != FSketchClient::NoHandle)
 		{
-			if (Axis!=INDEX_NONE)
+			if (Axis!=EAxisList::None)
 			{
-				const FVector Forward=C->GetViewRotation().Vector();
-				const double Depth=(Origin-C->GetViewLocation())|Forward;
-				const double Along=Delta|AxisDirection;
-				const double Denominator=AxisScale-Along*Forward[Axis]/Depth;
-				if (Denominator>UE_SMALL_NUMBER && (bMoved || FMath::Abs(Along)>=1))
-				{
-					C->MoveOnAxis(Axis,Origin[Axis]+Along/Denominator,!bMoved);
-					bMoved=true;
-				}
+				C->DragWidget(Axis,Origin,Delta*FVector2D(C->Viewport->GetSizeXY())/FVector2D(G.GetLocalSize()),bMoved);
 				return FReply::Handled();
 			}
 			if (!bMoved)
 			{
-				if (Delta.SizeSquared()<1.) {return FReply::Handled();}
+				if (Delta.SizeSquared()<9.) {return FReply::Handled();}
 				bMoved=true;
 				C->Sheet().Remember();
 			}
@@ -927,13 +1009,27 @@ FReply SSketchHandles::OnMouseWheel(const FGeometry&, const FPointerEvent& E)
 	return FReply::Handled();
 }
 
+void SSketchHandles::OnMouseLeave(const FPointerEvent& E)
+{
+	if (auto C=Weak.Pin(); C && !HasMouseCapture()) {C->SetCurrentWidgetAxis(EAxisList::None);}
+	SLeafWidget::OnMouseLeave(E);
+}
+
+void SSketchHandles::OnMouseCaptureLost(const FCaptureLostEvent&)
+{
+	if (auto C=Weak.Pin(); C && Axis!=EAxisList::None) {C->EndDrag();}
+	Button=EKeys::Invalid;
+	Axis=EAxisList::None;
+}
+
 FReply SSketchHandles::OnMouseButtonUp(const FGeometry&, const FPointerEvent& E)
 {
 	if (E.GetEffectingButton() == Button)
 	{
 		if (auto C=Weak.Pin(); C && bMoved && C->EditingTrail()) {C->RefreshKeys();}
 		Button = EKeys::Invalid;
-		Axis=HoverAxis=INDEX_NONE;
+		if (auto C=Weak.Pin();C && Handle!=FSketchClient::NoHandle) {C->EndDrag();}
+		Axis=EAxisList::None;
 		return FReply::Handled().ReleaseMouseCapture();
 	}
 	return FReply::Handled();

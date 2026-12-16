@@ -10,9 +10,11 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Settings/LevelEditorViewportSettings.h"
+#include "UnrealWidget.h"
 #include "Widgets/Docking/SDockTab.h"
 #include "Widgets/Input/SSearchableComboBox.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SEditableText.h"
 #include "Widgets/Text/STextBlock.h"
 
 namespace GGYGO::FXSketch
@@ -140,6 +142,17 @@ static TSharedPtr<SWidget> FindWidget(TSharedRef<SWidget> Widget, const TCHAR* T
 	return nullptr;
 }
 
+static TSharedPtr<SWidget> FindCoordinate(TSharedRef<SWidget> Widget,FName Tag)
+{
+	if (Widget->GetTag()==Tag) {return FindWidget(Widget,TEXT("SEditableText"));}
+	FChildren* Nodes=Widget->GetChildren();
+	for (int32 I=0;I<Nodes->Num();++I)
+	{
+		if (auto Match=FindCoordinate(Nodes->GetChildAt(I),Tag)) {return Match;}
+	}
+	return nullptr;
+}
+
 static bool DragInViewport(const TSharedRef<SWidget>& Handles, const TSharedRef<SWindow>& Window,
 	const FKey& Button, FVector2D From, FVector2D Delta)
 {
@@ -189,6 +202,31 @@ static bool ClickLabel(TSharedRef<SWidget> Widget,const TCHAR* Text)
 		if (ClickLabel(Nodes->GetChildAt(I),Text)) {return true;}
 	}
 	return false;
+}
+
+// 从真实拾取缓冲找出 UE 渲染的轴或平面，不假定箭头在某个固定像素。
+static bool FindAxis(FSketchClient& C,EAxisList::Type Axis,FVector2D Size,FVector2D& Out)
+{
+	const FIntPoint Extent=C.Viewport->GetSizeXY();
+	const FVector2D At=C.Project(C.GetWidgetLocation(),FVector2D(Extent));
+	const FIntPoint Center=At.IntPoint();
+	const FIntRect Region(FMath::Max(Center.X-120,0),FMath::Max(Center.Y-120,0),
+		FMath::Min(Center.X+120,Extent.X),FMath::Min(Center.Y+120,Extent.Y));
+	TArray<HHitProxy*> Hits;
+	C.Viewport->GetHitProxyMap(Region,Hits);
+	double Best=0;
+	for (int32 I=0;I<Hits.Num();++I)
+	{
+		if (!Hits[I] || !Hits[I]->IsA(HWidgetAxis::StaticGetType()) || static_cast<HWidgetAxis*>(Hits[I])->Axis!=Axis) {continue;}
+		const FVector2D Pixel=FVector2D(Region.Min)+FVector2D(I%Region.Width()+.5,I/Region.Width()+.5);
+		const double Distance=(Pixel-At).Size();
+		if (Distance>Best)
+		{
+			Best=Distance;
+			Out=Pixel*Size/FVector2D(Extent);
+		}
+	}
+	return Best>0;
 }
 
 class FPreviewCheck : public IAutomationLatentCommand
@@ -262,19 +300,30 @@ public:
 				Test->TestTrue(TEXT("Slate 拖动起点"),FVector::Dist(P,S.Active().Points[0])>5);
 				Test->TestTrue(TEXT("拖点不转动视角"), C.GetViewRotation().Equals(Initial));
 				C.Sheet().Restore();
-				// 选点后从三根屏幕箭头发起拖动，加入垂直于轴的手抖量。
+				// 选点后直接命中 UE 的平移手柄，加入垂直于轴的手抖量。
 				for (int32 Axis=0;Axis<3;++Axis)
 				{
-					FVector2D Direction;
-					double Scale;
-					if (!Test->TestTrue(TEXT("斜俯三轴可用"),C.AxisVector(P,Axis,G.GetLocalSize(),Direction,Scale))) {continue;}
-					const FVector2D Mouse=G.LocalToAbsolute(C.Project(P,G.GetLocalSize())+Direction*53.);
+					C.Viewport->InvalidateHitProxy();
+					FVector2D Hit;
+					const EAxisList::Type Type=EAxisList::Type(1<<Axis);
+					if (!Test->TestTrue(TEXT("实际绘制 UE 平移轴"),FindAxis(C,Type,G.GetLocalSize(),Hit))) {continue;}
+					const FVector2D Direction=(Hit-C.Project(P,G.GetLocalSize())).GetSafeNormal();
+					const FVector2D Mouse=G.LocalToAbsolute(Hit);
 					const FVector2D Drag=Direction*22.+FVector2D(-Direction.Y,Direction.X)*9.;
 					Test->TestTrue(TEXT("命中平移轴"),DragInViewport(Surface,Window,EKeys::LeftMouseButton,Mouse,Drag));
 					const FVector Delta=S.Active().Points[0]-P;
 					Test->AddInfo(FString::Printf(TEXT("轴 %d 拖动位移 %s"),Axis,*Delta.ToString()));
 					Test->TestTrue(TEXT("仅沿所选轴正向移动，另两轴保持"),Delta[Axis]>1 &&
 						Delta[(Axis+1)%3]==0 && Delta[(Axis+2)%3]==0 && S.Undo.Num()==1);
+					C.Sheet().Restore();
+				}
+				C.Viewport->InvalidateHitProxy();
+				FVector2D Corner;
+				if (Test->TestTrue(TEXT("原生 XY 平面手柄"),FindAxis(C,EAxisList::XY,G.GetLocalSize(),Corner)))
+				{
+					DragInViewport(Surface,Window,EKeys::LeftMouseButton,G.LocalToAbsolute(Corner),FVector2D(42,-24));
+					const FVector Delta=S.Active().Points[0]-P;
+					Test->TestTrue(TEXT("平面只移动 XY 且可整体撤销"),Delta.X!=0 && Delta.Y!=0 && Delta.Z==0 && S.Undo.Num()==1);
 					C.Sheet().Restore();
 				}
 				C.MoveOnAxis(2,107.125,true);
@@ -419,10 +468,46 @@ public:
 				{
 					Tab->RequestCloseTab();return true;
 				}
+				FVector Selection;
+				Test->TestTrue(TEXT("放点后立即可编辑，步长预览不抢选中"),C.SelectedPosition(Selection) && Selection.Equals(Point,.1));
+			}
+			const FVector Old=S.Active().Keys[1].Position;
+			const FVector2D Target=G.LocalToAbsolute(C.Project(Old,G.GetLocalSize()));
+			const int32 UndoBefore=S.Undo.Num();
+			Test->TestTrue(TEXT("连续落点中点击旧点直接选中，没有多画或新增撤销"),DragInViewport(Handles.ToSharedRef(),Path.GetWindow(),EKeys::LeftMouseButton,Target,FVector2D::ZeroVector)
+				&& !C.bRecording && C.SelectedHandle==1 && S.Frame==8 && S.Active().Keys.Num()==6 && S.Undo.Num()==UndoBefore);
+			FVector2D Arrow;
+			if (Test->TestTrue(TEXT("选回 F8 即可获得原生 Z 轴"),FindAxis(C,EAxisList::Z,G.GetLocalSize(),Arrow)))
+			{
+				DragInViewport(Handles.ToSharedRef(),Path.GetWindow(),EKeys::LeftMouseButton,G.LocalToAbsolute(Arrow),FVector2D(3,-35));
+				const FVector Delta=S.Active().Keys[1].Position-Old;
+				Test->TestTrue(TEXT("真实 Z 轴抬升已选旧点，保留帧号和点数"),Delta.Z>0 && Delta.X==0 && Delta.Y==0 &&
+					S.Active().Keys.Num()==6 && S.Frame==8 && S.Undo.Num()==UndoBefore+1);
+				C.Sheet().Restore();
+				C.Invalidate();
 			}
 			return false;
 		}
 		if (Stage==9)
+		{
+			auto Entry=StaticCastSharedPtr<SEditableText>(FindCoordinate(Tab->GetContent(),TEXT("SketchCoordinate2")));
+			auto& App=FSlateApplication::Get();
+			if (Test->TestTrue(TEXT("选中旧点后 Z 坐标框可获取焦点"),Entry && Entry->IsEnabled() && App.SetKeyboardFocus(Entry)))
+			{
+				Entry->SelectAllText();
+				for (TCHAR Ch:FString(TEXT("73.125"))) {App.ProcessKeyCharEvent(FCharacterEvent(Ch,FModifierKeysState(),0u,false));}
+				const FKeyEvent Enter(EKeys::Enter,FModifierKeysState(),0u,false,13,13);
+				App.ProcessKeyDownEvent(Enter);
+				App.ProcessKeyUpEvent(Enter);
+				Test->TestTrue(TEXT("键入 Z 值回车只修改第八帧"),S.Active().Keys[1].Position.Z==73.125 && S.Active().Keys.Num()==6 && S.Frame==8);
+				Test->TestFalse(TEXT("回车后结束坐标录入"),Entry->HasKeyboardFocus());
+				if (S.Active().Keys[1].Position.Z==73.125) {C.Sheet().Restore();}
+			}
+			Test->TestTrue(TEXT("精调后续画自动跳过已有帧"),ClickLabel(Tab->GetContent(),TEXT("继续落点")) && C.bRecording && S.Frame==28);
+			// 重新进入落点后，等待帧号列表完成布局再走 Slate 命中。
+			return false;
+		}
+		if (Stage==10)
 		{
 			Test->TestTrue(TEXT("点击帧号和补点按钮"),ClickLabel(Tab->GetContent(),TEXT("F8")) &&
 				ClickLabel(Tab->GetContent(),TEXT("F12")) && ClickLabel(Tab->GetContent(),TEXT("平滑全部")) &&
@@ -434,8 +519,12 @@ public:
 				&& S.Active().bSmooth && S.Active().Start==4 && S.Active().Finish==24);
 			return false;
 		}
-		if (Stage==10)
+		if (Stage==11)
 		{
+			auto Entry=StaticCastSharedPtr<SEditableText>(FindCoordinate(Tab->GetContent(),TEXT("SketchCoordinate2")));
+			double Display=0;
+			Test->TestTrue(TEXT("从 F8 切换到 F12 后数值框显示对应高度"),Entry && LexTryParseString(Display,*Entry->GetText().ToString()) &&
+				FMath::IsNearlyEqual(Display,S.Active().Keys[S.Active().KeyAt(12)].Position.Z,.001));
 			C.PickKey(10,false);
 			const int32 K=S.Active().KeyAt(10);
 			if (!Test->TestTrue(TEXT("选中补帧点"),K!=INDEX_NONE && C.SelectedHandle==K)) {Tab->RequestCloseTab();return true;}
@@ -449,12 +538,12 @@ public:
 			Test->TestTrue(TEXT("中间帧可见"),C.ShowSurface(S.Active()));
 			return false;
 		}
-		if (Stage==11)
+		if (Stage==12)
 		{
 			C.Seek(22);
 			return false;
 		}
-		if (Stage==12)
+		if (Stage==13)
 		{
 			const int32 Index=C.Current;
 			C.Open(0);
