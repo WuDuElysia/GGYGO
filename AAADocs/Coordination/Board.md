@@ -44,7 +44,7 @@
 | 输入请求：组占用排队与截止 | Input 原会话（Codex） | 验收完成并分仓推送：共享构建成功，四项机制＋两项 D3D12 生产输入链 PIE 全通过，原截止前一次重试、过期零激活及重按正控成立，自有 UE 已退出。PIE 使用临时占组夹具；预输入、设备／失焦及默认多能力玩法未签完成。[测试提交](https://github.com/WuDuElysia/GGYGO_Source/commit/a7a2534)、[验收记录](https://github.com/WuDuElysia/GGYGO/commit/29b260b)、[Input 笔记](https://github.com/WuDuElysia/Lyra_Learn_note/commit/4c8d33a) | [refactor_and_squad_switch](../需求文档/refactor_and_squad_switch.md)、[规格](../../.kiro/specs/abilitysystem-input-request/tasks.md) |
 | Avatar 绑定：第三端观察换人 | AbilitySystem 原会话（Codex） | Requirement 7.4 缺口已补齐、已分仓推送：增量构建、同一 Editor 真实三端 D3D12 专项通过；客户端 0→1→0 后三端角色／可见性／ASC 绑定一致，服务器和另一客户端六图已核收，原 Slot／ASC 保持，自有 UE 已退出。范围为两个 Pyrios 实例；不同角色、独立进程和网络扰动未验，复活仍未实现。[测试提交](https://github.com/WuDuElysia/GGYGO_Source/commit/a3716a6)、[验收记录](https://github.com/WuDuElysia/GGYGO/commit/72b2c71) | [refactor_and_squad_switch](../需求文档/refactor_and_squad_switch.md)、[规格](../../.kiro/specs/combatants-avatar-binding/tasks.md) |
 | 旧 ZZZ 动画 spec 残余任务 | Kiro | 已完成：用户 11-10 决定不管，三个旧 spec 关闭 | [zzz_legacy_anim_spec_closeout](../需求文档/zzz_legacy_anim_spec_closeout.md) |
-| 协作流程精简 | 统筹 | [已调整](https://github.com/WuDuElysia/GGYGO/commit/e00f70924d187c0331ca341a6e1aa95912fc6cdf)。按风险选验证方式。[只读排期查询](../Scripts/Get-GGYGOWork.ps1) 两版 PowerShell 各通过 32 项。 | [协作规则](../Rules/TaskWorkflow.md) |
+| 协作流程精简 | 统筹 | 已切换到[新统筹](Module_Conversation_Routing.md)。原组长独立交付，遇到阻塞再协调，默认不轮询。 | [协作规则](../Rules/TaskWorkflow.md#沟通) · [只读排期查询](../Scripts/Get-GGYGOWork.ps1) |
 
 ## 占用表
 
