@@ -60,25 +60,31 @@ def stack(name, count):
     if arc:
         return work + [assign(PU, Color=('LinearColor','float4(Particles.NormalizedAge,0.,0.,1.)'))]
 
-    # 角度与弧面相同，余火从已经扫过的区域向上飞散。
+    # 每个火星在扫到该角度时出现，从外刃向外飞，沿切线稍微落后于剑。
     curve = assets['arc']
+    origin, x, y, normal = (curve['vec'](curve[k]) for k in ('ORIGIN','X','Y','N'))
     start = math.radians(curve['START'])
     span = math.radians(curve['SPAN'])
     birth = curve['ramp']('Particles.Seed.x', True)
-    phase = assign(PU, Angle=('Float',f'{start:.7f}+{span:.7f}*Particles.Seed.x'),
-        Elapsed=('Float',f'Particles.Age-{birth}-.017*Particles.Seed.w'),
-        Drift=('Float','max(Particles.Elapsed,0.)'))
-    motion = assign(PU, Radius=('Float',f"{curve['RADIUS']:.4f}-34.*Particles.Seed.z+Particles.Drift*(Particles.Seed.y*294.-120.)"),
-        Phi=('Float','Particles.Angle+Particles.Drift*(1.+Particles.Seed.w*3.)'),
-        Bright=('Float','saturate(Particles.Elapsed/.016)*(1.-saturate((Particles.Elapsed-.035)/(.065+.14*Particles.Seed.z)))'),
-        Length=('Float','(5.+Particles.Seed.y*Particles.Seed.y*19.)*(.22+Particles.Bright)'),
-        XArc=('Float','Particles.Radius*cos(Particles.Phi)'),
-        YArc=('Float','Particles.Radius*sin(Particles.Phi)'))
-    render = assign(PU, Position=('Position',curve['ember_position']()),
-        SpriteSize=('Vector2', 'float2(.52,1.25)*Particles.Length'),
-        SpriteRotation=('Float','(Particles.Seed.z-.5)*105.+Particles.Drift*135.'),
+    phase = assign(PS, Angle=('Float',f'{start:.7f}+{span:.7f}*Particles.Seed.x'),
+        Start=('Float',f'{birth}+.013*Particles.Seed.w'))
+    basis = assign(PS,
+        Radial=('Vector',f'cos(Particles.Angle)*{x}+sin(Particles.Angle)*{y}'),
+        Tangent=('Vector',f'cos(Particles.Angle)*{y}-sin(Particles.Angle)*{x}'))
+    launch = assign(PS,
+        Origin=('Vector',f"{origin}+Particles.Radial*({curve['RADIUS']:.4f}-6.+12.*Particles.Seed.z)"),
+        Scatter=('Vector',f"""Particles.Radial*(430.+650.*Particles.Seed.y)
+            -Particles.Tangent*(115.+380.*Particles.Seed.w)+{normal}*(65.+425.*Particles.Seed.z)"""))
+    motion = assign(PU,
+        Drift=('Float','max(Particles.Age-Particles.Start,0.)'),
+        Bright=('Float','saturate(Particles.Drift/.01)*(1.-saturate((Particles.Drift-.024)/(.058+.125*Particles.Seed.z)))*saturate((.38-Particles.Age)/.045)'),
+        Length=('Float','(7.+Particles.Seed.y*Particles.Seed.y*26.)*(.22+Particles.Bright)'))
+    render = assign(PU,
+        Position=('Position','Particles.Origin+Particles.Scatter*Particles.Drift*(1.-1.9*Particles.Drift)'),
+        SpriteSize=('Vector2', 'float2(.44,1.34)*Particles.Length'),
+        SpriteAlignment=('Vector','normalize(Particles.Scatter)'),
         Color=('LinearColor','float4(Particles.Seed.x,Particles.Seed.y,Particles.Seed.z,Particles.Bright)'))
-    return work + [phase, motion, render]
+    return work + [phase, basis, launch, motion, render]
 
 
 def build(meshes, materials):
@@ -91,7 +97,7 @@ def build(meshes, materials):
     ref = {'refPath':system.get_path_name()}
     for old in tool(group, 'GetSystemSummary', system=ref)['emitters']:
         tool(group, 'RemoveEmitter', emitterRef=dict(system=ref, emitterName=old['emitterName'],rendererIndex=-1))
-    layers = [('Edge',1),('Wake',1),('Ember',105)]
+    layers = [('Edge',1),('Wake',1),('Ember',146)]
     work = []
     for name, count in layers:
         checked(LIB.authoring_add_emitter(system,ue.load_asset(EMPTY_EMITTER),name))
@@ -113,16 +119,26 @@ def build(meshes, materials):
         else:
             renderer = checked(LIB.authoring_add_renderer(system,name,ue.NiagaraSpriteRendererProperties))
             bind = NiagaraBuilder.attribute_binding
-            configure(dict(Material=materials[name].get_path_name(), FacingMode='FaceCameraPlane', Alignment='Unaligned',
+            configure(dict(Material=materials[name].get_path_name(), FacingMode='FaceCamera', Alignment='CustomAlignment',
                 PositionBinding=bind('Particles.Position'), ColorBinding=bind('Particles.Color'),
-                SpriteSizeBinding=bind('Particles.SpriteSize'), SpriteRotationBinding=bind('Particles.SpriteRotation')))
+                SpriteSizeBinding=bind('Particles.SpriteSize'), SpriteAlignmentBinding=bind('Particles.SpriteAlignment')))
     state = LIB.force_compile(system)
     if not state.native_ready or not state.system_valid:
         raise RuntimeError(LIB.read_system_compile_diagnostics(system).export_text())
     return assets['save'](system)
 
 
-def author():
+def author(wake_only=False):
+    if wake_only:
+        # 调整外焰时原样复用已验收的月牙，不重新保存刃面或共享材质。
+        current = {name:assets['load_owned'](FX+'/'+name) for name in (
+            'SM_BlueArc_Edge', 'M_BlueArc_Edge', 'M_BlueArc_Ember', 'SM_BlueArc_Wake', 'M_BlueArc_Wake', NAME)}
+        missing = [name for name,obj in current.items() if not obj]
+        if missing:
+            raise RuntimeError('更新首刀外焰缺少资产 '+', '.join(missing))
+        meshes = {'Edge':current['SM_BlueArc_Edge'], 'Wake':assets['surface'](True)}
+        mats = {'Edge':current['M_BlueArc_Edge'], 'Wake':assets['material']('Wake'), 'Ember':current['M_BlueArc_Ember']}
+        return build(meshes,mats)
     meshes = {k:assets['surface'](k=='Wake') for k in ('Edge','Wake')}
     mats = {k:assets['material'](k) for k in ('Edge','Wake')}
     # 其余五招也在使用这份火屑材质，仅在首次创建时写入。

@@ -33,10 +33,10 @@ def surface(rising):
     path = FX + ('/SM_BlueArc_Wake' if rising else '/SM_BlueArc_Edge')
     saved = load_owned(path)
     vertices, uv, indices = [], [], []
-    for side in ([0] if rising else [1, -1, 2]):
-        offset = {0:0, 1:0, -1:2, 2:4}[side]
-        for i in range(257):
-            u = i/256
+    for side in ([0, 3] if rising else [1, -1, 2]):
+        offset = {0:0, 3:2, 1:0, -1:2, 2:4}[side]
+        for i in range(337):
+            u = i/336
             for j in range(13):
                 v = j/12
                 vertices.append(ue.Vector(*arc['point'](u,v,side)))
@@ -79,6 +79,7 @@ def material(kind):
     source = (HERE/('Ember.hlsl' if kind == 'Ember' else 'Crescent.hlsl')).read_text(encoding='utf8')
     source = source.replace('IS_RISING', 'true' if kind=='Wake' else 'false')
     source = source.replace('SWEEP_FRONT',arc['ramp']('t')).replace('SWEEP_TIME',arc['ramp']('u',True))
+    source = source.replace('VISIBLE_FRACTION',f"{arc['VISIBLE_ANGLE']/arc['SPAN']:.8f}")
     configure_native_custom(ue, code, inputs, source, 'CMOT_Float3',
                             '蓝火横斩 / ' + kind, native_sync=lambda _, call: call(),
                             additional_outputs=[] if kind=='Ember' else [('Coverage','CMOT_Float1')])
