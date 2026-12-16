@@ -1867,7 +1867,7 @@ namespace
 		Staged->ClearFlags(RF_Public | RF_Standalone | RF_Transactional);
 		TArray<FName> WrittenNames;
 		// 沿当前原 provider 的公开实现保留权限、blocklist、JSON/对象/枚举/类型转换，不另建解析器。
-		if (!UToolsetLibrary::SetObjectProperties(Staged.Get(), PropertyValues, WrittenNames, EBypassContainerCheck::Yes))
+		if (!UToolsetLibrary::SetObjectProperties(Staged.Get(), PropertyValues, WrittenNames, ESetObjectPropertiesFlags::BypassContainerCheck))
 		{ Error = TEXT("Renderer 批属性校验失败；原对象尚未写入，请查原 Toolset 属性诊断。"); return false; }
 		TArray<FProperty*> Properties;
 		FProperty* SourceRefreshProperty = nullptr;

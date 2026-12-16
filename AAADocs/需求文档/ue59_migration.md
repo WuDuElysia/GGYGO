@@ -6,7 +6,7 @@
 
 ## 方案要点
 
-- 副本为 `F:/ue_project/GGYGO_UE59`；实际引擎为 `F:/UE5.9/UE_5.9`，UE 5.9.0、Changelist 60351404、Release-5.9。只向副本写迁移实现，原工程仅维护本需求记录和看板。
+- 副本为 `F:/ue_project/GGYGO_UE59`；实际引擎为 `F:/UE5.9/UE_5.9`，UE 5.9.0、Changelist 61469031、Release-5.9。只向副本写迁移实现，原工程仅维护本需求记录和看板。
 - 副本包含复制时已落盘的未提交工作、忽略的本地 Content、World Partition 外部包和四个项目插件；父子仓均独立，没有共享 Git 对象、资产硬链接或目录联接。已授权的初始副本约 11.6 GiB，旧 Binaries／Intermediate／DDC／Saved 和外部原始解包库未复制。
 - 父子仓都在 `codex/ue59-migration` 提交；只提交迁移差分，保留其它用户改动。父仓 `Source/GGYGO` gitlink 按统筹决定承接复制时已经提交的源码基线 `a3716a6e` 并指向本次新子仓提交；不回退或重拣父仓旧引用 `0616e3f7` 与该基线的既有差异。推送由统筹处理。
 - 唯一记录为原工程本文件；副本同名文档只同步，不维护第二套进度。原工程及 Obsidian 的 5.8 说明不因独立迁移支线而改成已切换。
@@ -15,6 +15,12 @@
 - 已验收的运行载体是本机完整副本；迁移分支保存源码、脚本和文档差分，本地素材及复制时的既有未提交工作继续保留在副本中。远端分支不包含全部可运行素材。
 
 ## 当前状态
+
+- **5.9.0 正式版已验证。** 本机用 Epic 原安装更新，保留 `GGYGO.uproject` 的 `EngineAssociation=5.9`。正式版要求返回已写字段的 `UToolsetLibrary::SetObjectProperties` 重载使用 `ESetObjectPropertiesFlags::BypassContainerCheck`。项目 Niagara 制作工具已切换到这个等价参数。GGYGOEditor Win64 Development 增量构建通过，四个项目模块及四个项目插件的模块版本均与引擎一致。
+- **双击启动。** Epic 已完成安装，但 UnrealVersionSelector 报 `Installation Not Found`。在本机当前用户的 `HKCU\Software\Epic Games\Unreal Engine\Builds` 下补齐缺失的 `5.9` 字符串，指向 `F:\UE5.9\UE_5.9`。使用 Windows 的 .uproject 打开命令进入 D3D12 编辑器，MCP 读回 `/Game/Map/Untitled.Untitled` 和 Niagara 制作库。退出前脏包为空。注册表映射只在本机生效。
+- **验收范围。** ToolsetRegistry 的 5 项 `BypassContainerCheck` 测试通过。新旧版启动阶段各有 13 条 `LogAutomationTest: Error: Condition failed`，来源未定位。本轮未重测正式特效写包、战斗、联机或 Cook。本机日志在 `Saved/Codex/UE59Release_20261216/`，其中 `Build.log` 保留首次失败，`Rebuild.log` 记录构建通过，`Entry.log`、`ProjectOpen.log` 和 `PreviousStartup.log` 分别记录打开入口、本次启动与测试、旧版启动对照。
+
+### 更新前的迁移验收
 
 - **Windows 交互启动。** 桌面「GGYGO（UE 5.9）」直接打开 `F:/ue_project/GGYGO_UE59/GGYGO.uproject`。也可双击该工程文件。实测已进入关卡编辑器，并在月坑环站开始 PIE。桌面原有「Unreal Engine」快捷方式使用 `-DisablePlugins=Fab` 打开 UE 5.9 项目浏览器，已在独立进程验证。11 月 26 日用户启动失败的日志来自空参数的引擎进程，Fab 的二进制版本与当前引擎不匹配，浏览器在工程选择前退出。工程自身也禁用了 Fab。直接运行裸引擎程序或由 Launcher 无参数启动仍依赖匹配的 Fab 安装。当前用户的“启动时打开上次工程”保持关闭。启动日志见 `Saved/Codex/UE59Open_20261126/{ProjectBrowserBefore,ProjectBrowserAfter,ProjectOpen}.log`。
 - **普通启动返修通过**：Game／Editor 两份 Target 均改为 `DefaultBuildSettings = BuildSettingsVersion.V8`，Editor 增量构建成功，生成的 receipt 为 `V8 / Shared`。5.9 的 Editor Target 原生保留 Tests，项目无模块根 Tests 目录；59 个现有测试源文件的编译输入前后完全一致，无需额外覆盖设置。旧的 Unattended 运行绕过交互启动门槛，原验收因此漏掉用户遇到的 Target Upgrade Required；本次仅带独立日志参数普通启动 Editor，实际进入 Untitled 工程主窗口，升级弹窗未再出现，已截图并正常退出。未改引擎或使用 Unique；本次没有重跑既往战斗，也没有构建 Game 独立可执行文件。统筹已核对差分、构建结果、编译输入和启动截图；[修复提交](https://github.com/WuDuElysia/GGYGO/commit/fdf1e76)已推送 `codex/ue59-migration`，无 UE／UBT 在途。
