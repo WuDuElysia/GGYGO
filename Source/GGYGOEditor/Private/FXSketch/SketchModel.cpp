@@ -107,8 +107,22 @@ bool FSheet::Configure(bool bInRing)
 	Initial.Fill(bRing);
 	Initial.Name = bRing ? TEXT("落地冲击") : TEXT("挥剑月牙");
 	Initial.Shape = bRing ? EArea::Ring : EArea::Arc;
+	FilePrefix = bRing ? TEXT("Ring") : TEXT("Arc");
 	Areas = {Initial};
+	Selected = 0;
 	return true;
+}
+
+void FSheet::SetSequence(const FString& Path, float Last)
+{
+	Sequence = Path;
+	FilePrefix = FSoftObjectPath(Path).GetAssetName();
+	Frame = Initial.Start = 0;
+	Initial.Finish = Last * .8f;
+	Initial.Fade = Last;
+	Areas.Reset();
+	Selected = INDEX_NONE;
+	Undo.Reset();
 }
 
 void FSheet::Remember()
@@ -139,6 +153,12 @@ FVector FArea::Pivot() const
 	{
 		return (Points[0]+Points[1])/2.;
 	}
+	if (IsTrail())
+	{
+		FVector Total(0);
+		for (const auto& Key : Keys) { Total += Key.Position; }
+		return Total / FMath::Max(1,Keys.Num());
+	}
 	if (Shape == EArea::Polygon)
 	{
 		FVector Total(0);
@@ -152,11 +172,18 @@ void FArea::Translate(FVector Delta)
 {
 	for (auto& P : Points) { P+=Delta; }
 	for (auto& P : Outline) { P+=Delta; }
+	for (auto& Key : Keys) { Key.Position+=Delta; }
 }
 
 bool FArea::IsValid() const
 {
-	if (Name.TrimStartAndEnd().IsEmpty() || Height < 0 || Height > 3000 || !Valid(*this,MAX_flt)) {return false;}
+	if (Name.TrimStartAndEnd().IsEmpty() || Height < 0 || Height > 3000) {return false;}
+	if (IsTrail())
+	{
+		return Width >= 1 && Width <= 200 && Repeat >= 1 && Repeat <= 8 && (Keys.IsEmpty() ||
+			(!Keys[0].bGenerated && !Keys.Last().bGenerated && Start == Keys[0].Frame && Finish == Keys.Last().Frame && Fade >= Finish));
+	}
+	if (!Valid(*this,MAX_flt)) {return false;}
 	if (IsBand())
 	{
 		FBand Band;
@@ -214,6 +241,13 @@ void FSheet::Move(int32 Index,FVector Point)
 		D.Height=FMath::Clamp(float(Point.Z-D.Pivot().Z),0.f,3000.f);
 		return;
 	}
+	if (D.IsTrail())
+	{
+		D.Keys[Index].Position=Point;
+		D.Keys[Index].bGenerated=false;
+		D.RefreshTrail(D.Fade);
+		return;
+	}
 	if (D.Shape!=EArea::Arc) { Point.Z=D.Pivot().Z; }
 	if (D.Shape==EArea::Polygon) { D.Outline[Index]=Point; }
 	else { D.Points[Index]=Point; }
@@ -225,12 +259,14 @@ void FSheet::AddArea(EArea Shape, int32 Parent, const TArray<FVector>& Points, f
 	Next.Shape=Shape;
 	Next.Parent=Parent;
 	Next.Height=Height;
-	Next.Start=Active().Start;
-	Next.Finish=Active().Finish;
-	Next.Fade=Active().Fade;
-	const TCHAR* Names[] = { TEXT("月牙"),TEXT("环带"),TEXT("圆柱"),TEXT("方框"),TEXT("自绘区域") };
+	const FArea& Timing=HasArea() && Active().Start<Active().Finish && Active().Finish<Active().Fade ? Active() : Initial;
+	Next.Start=Timing.Start;
+	Next.Finish=Timing.Finish;
+	Next.Fade=Timing.Fade;
+	const TCHAR* Names[] = { TEXT("月牙"),TEXT("环带"),TEXT("圆柱"),TEXT("方框"),TEXT("自绘区域"),TEXT("逐帧轨迹") };
 	Next.Name=FString::Printf(TEXT("%s %d"),Names[int32(Shape)],Areas.Num()+1);
-	if (Shape==EArea::Polygon) { Next.Outline=Points; }
+	if (Shape==EArea::Trail) { Next.Start=Next.Finish=Next.Fade=0; }
+	else if (Shape==EArea::Polygon) { Next.Outline=Points; }
 	else
 	{
 		for (int32 I=0; I<Points.Num(); ++I) { Next.Points[I]=Points[I]; }
@@ -241,36 +277,38 @@ void FSheet::AddArea(EArea Shape, int32 Parent, const TArray<FVector>& Points, f
 	Selected=Areas.Add(MoveTemp(Next));
 }
 
-void FSheet::RemoveTree()
+void FSheet::RemoveTree(bool bKeepChildren)
 {
-	if (Selected==0) {return;}
+	if (!HasArea()) {return;}
 	Remember();
 	const int32 Parent=Active().Parent;
 	TArray<int32> Map;
 	TArray<FArea> Kept;
 	for (int32 I=0; I<Areas.Num(); ++I)
 	{
-		if (Under(I,Selected)) { Map.Add(INDEX_NONE); continue; }
+		if (I==Selected || (!bKeepChildren && Under(I,Selected))) { Map.Add(INDEX_NONE); continue; }
 		FArea Copy = Areas[I];
+		if (Copy.Parent==Selected) { Copy.Parent=Parent; }
 		if (Copy.Parent!=INDEX_NONE) {Copy.Parent=Map[Copy.Parent];}
 		Map.Add(Kept.Add(MoveTemp(Copy)));
 	}
 	Areas=MoveTemp(Kept);
-	Selected=Parent!=INDEX_NONE ? Parent : 0;
+	Selected=Parent!=INDEX_NONE ? Map[Parent] : (Areas.IsEmpty() ? INDEX_NONE : 0);
 }
 
-void FSheet::Range(float& Start,float& End) const
+void FSheet::Range(float& Start,float& End,float Last) const
 {
-	Start=Active().Start;
-	End=Active().Fade;
+	Start=Last;
+	End=0;
 	for (int32 I=0; I<Areas.Num(); ++I)
 	{
-		if (IsShown(I))
+		if (IsShown(I) && (!Areas[I].IsTrail() || Areas[I].Keys.Num()>=2))
 		{
 			Start=FMath::Min(Start,Areas[I].Start);
 			End=FMath::Max(End,Areas[I].Fade);
 		}
 	}
+	if (Start>=End) { Start=0; End=Last; }
 }
 
 static TSharedRef<FJsonValue> VectorValue(const FVector& P)
@@ -279,7 +317,7 @@ static TSharedRef<FJsonValue> VectorValue(const FVector& P)
 	return MakeShared<FJsonValueArray>(V);
 }
 
-static const TCHAR* Shapes[]={TEXT("Arc"),TEXT("Ring"),TEXT("Cylinder"),TEXT("Box"),TEXT("Polygon")};
+static const TCHAR* Shapes[]={TEXT("Arc"),TEXT("Ring"),TEXT("Cylinder"),TEXT("Box"),TEXT("Polygon"),TEXT("Trail")};
 
 bool FSheet::Save(const FString& Directory, FString& OutPath) const
 {
@@ -306,7 +344,19 @@ bool FSheet::Save(const FString& Directory, FString& OutPath) const
 		A->SetNumberField(TEXT("finish"),D.Finish);
 		A->SetNumberField(TEXT("fade"),D.Fade);
 		TArray<TSharedPtr<FJsonValue>> Points;
-		if (D.Shape==EArea::Polygon)
+		if (D.IsTrail())
+		{
+			A->SetBoolField(TEXT("smooth"),D.bSmooth);
+			for (const auto& Key : D.Keys)
+			{
+				auto Entry=MakeShared<FJsonObject>();
+				Entry->SetNumberField(TEXT("frame"),Key.Frame);
+				Entry->SetField(TEXT("position"),VectorValue(Key.Position));
+				Entry->SetBoolField(TEXT("generated"),Key.bGenerated);
+				Points.Add(MakeShared<FJsonValueObject>(Entry));
+			}
+		}
+		else if (D.Shape==EArea::Polygon)
 		{
 			for (const FVector& P:D.Outline) { Points.Add(VectorValue(P)); }
 		}
@@ -335,7 +385,7 @@ bool FSheet::Save(const FString& Directory, FString& OutPath) const
 	{
 		return false;
 	}
-	OutPath = Directory / FString::Printf(TEXT("%s_%lld.json"), bRing ? TEXT("Ring") : TEXT("Arc"), FDateTime::Now().GetTicks());
+	OutPath = Directory / FString::Printf(TEXT("%s_%lld.json"), *FilePrefix, FDateTime::Now().GetTicks());
 	return FFileHelper::SaveStringToFile(Json, *OutPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 }
 
@@ -348,22 +398,40 @@ static bool ReadArea(const FJsonObject& A, FArea& D, int32 Index, float Last)
 		|| D.Parent<INDEX_NONE || D.Parent>=Index || !A.TryGetBoolField(TEXT("visible"),D.bVisible)
 		|| !A.TryGetNumberField(TEXT("height"),D.Height) || !A.TryGetNumberField(TEXT("start"),D.Start)
 		|| !A.TryGetNumberField(TEXT("finish"),D.Finish) || !A.TryGetNumberField(TEXT("fade"),D.Fade)
-		|| !A.TryGetArrayField(TEXT("points"),Points) || Points->Num()<2) {return false;}
+		|| !A.TryGetArrayField(TEXT("points"),Points)) {return false;}
 	int32 Type=0;
 	while (Type<UE_ARRAY_COUNT(Shapes) && Shape!=Shapes[Type]) { ++Type; }
 	if (Type==UE_ARRAY_COUNT(Shapes)) { return false; }
 	D.Shape=EArea(Type);
-	if (D.Shape!=EArea::Polygon && Points->Num()!=(D.Shape==EArea::Arc ? 3:2)) {return false;}
+	if (D.IsTrail())
+	{
+		if (!A.TryGetBoolField(TEXT("smooth"),D.bSmooth) || D.Start<0 || D.Fade>Last) {return false;}
+	}
+	else if (D.Shape==EArea::Polygon ? Points->Num()<3 : Points->Num()!=(D.Shape==EArea::Arc ? 3:2)) {return false;}
 	for (int32 I=0; I<Points->Num(); ++I)
 	{
 		const TArray<TSharedPtr<FJsonValue>>* V=nullptr;
-		if (!(*Points)[I]->TryGetArray(V) || V->Num()!=3) {return false;}
+		auto Value=(*Points)[I];
+		if (D.IsTrail())
+		{
+			const TSharedPtr<FJsonObject>* Entry=nullptr;
+			double Frame;
+			bool bGenerated;
+			if (!Value->TryGetObject(Entry) || !Entry || !(*Entry)->TryGetNumberField(TEXT("frame"),Frame)
+				|| Frame<0 || Frame>Last || Frame!=FMath::FloorToDouble(Frame) || (I && Frame<=D.Keys.Last().Frame)
+				|| !(*Entry)->TryGetBoolField(TEXT("generated"),bGenerated)
+				|| !(*Entry)->TryGetArrayField(TEXT("position"),V)) {return false;}
+			D.Keys.Add({int32(Frame),FVector::ZeroVector,bGenerated});
+		}
+		else if (!Value->TryGetArray(V)) {return false;}
+		if (V->Num()!=3) {return false;}
 		FVector P;
 		for (int32 Axis=0; Axis<3; ++Axis)
 		{
 			if (!(*V)[Axis]->TryGetNumber(P[Axis]) || FMath::Abs(P[Axis])>100000) {return false;}
 		}
-		if (D.Shape==EArea::Polygon) { D.Outline.Add(P); }
+		if (D.IsTrail()) { D.Keys.Last().Position=P; }
+		else if (D.Shape==EArea::Polygon) { D.Outline.Add(P); }
 		else { D.Points[I]=P; }
 	}
 	D.Fill(false);
@@ -382,7 +450,9 @@ static bool ReadArea(const FJsonObject& A, FArea& D, int32 Index, float Last)
 			HexToBytes(Line,D.Mask.GetData()+J*Columns);
 		}
 	}
-	return Valid(D,Last) && D.IsValid();
+	if (!D.IsValid()) {return false;}
+	if (D.IsTrail()) {D.RefreshTrail(Last); return true;}
+	return Valid(D,Last);
 }
 
 bool FSheet::Load(const FString& Path, float MaxFrame)
@@ -401,7 +471,7 @@ bool FSheet::Load(const FString& Path, float MaxFrame)
 		|| !Data->TryGetNumberField(TEXT("fps"), FPS) || FPS != FramesPerSecond
 		|| !Data->TryGetNumberField(TEXT("frame"), Time) || Time < 0 || Time > MaxFrame
 		|| !Data->TryGetNumberField(TEXT("selected"),Next.Selected)
-		|| !Data->TryGetArrayField(TEXT("areas"),Items) || !Items->IsValidIndex(Next.Selected)) {return false;}
+		|| !Data->TryGetArrayField(TEXT("areas"),Items) || (Items->IsEmpty() ? Next.Selected!=INDEX_NONE : !Items->IsValidIndex(Next.Selected))) {return false;}
 	for (const auto& Item:*Items)
 	{
 		const TSharedPtr<FJsonObject>* Obj=nullptr;

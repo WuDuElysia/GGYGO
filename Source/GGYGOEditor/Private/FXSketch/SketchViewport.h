@@ -16,7 +16,22 @@ public:
 	using FEditorViewportClient::Draw;
 	virtual FLinearColor GetBackgroundColor() const override { return FLinearColor(.018f,.026f,.046f); }
 	virtual void Tick(float DeltaSeconds) override;
+	void DiscoverActions();
 	bool Open(int32 Which);
+	/** @brief 在选中轨迹的当前整数帧落点，独立于动画播放状态。 */
+	void PutKey(FVector Point);
+	void PickKey(int32 Frame,bool bExtend);
+	void FillKeys();
+	void DeleteKey();
+	void Smooth();
+	void NewTrail();
+	void RefreshKeys();
+	void RemoveSelected(bool bKeepChildren);
+	bool EditingTrail() const { return Sheet().HasArea() && Sheet().Active().IsTrail(); }
+	int32 Step=4;
+	int32 FirstKey=INDEX_NONE, SecondKey=INDEX_NONE;
+	bool bRecording=false;
+	TWeakPtr<SVerticalBox> KeyList;
 	void Seek(float NewFrame);
 	void Orbit(float NewYaw, float NewPitch, float NewDistance);
 	bool ShowSurface(const FArea& D) const;
@@ -36,7 +51,9 @@ public:
 	FVector Cursor(FVector2D Pixel, FVector2D Size, FVector Base) const;
 	void SetStatus(FString Text) { Status = MoveTemp(Text); Invalidate(); }
 
-	FSheet Sheets[2];
+	// 页签持有每个动作的独立草图和撤销栈，按需加载选中动画。
+	TArray<FSheet> Sheets;
+	TArray<TSharedPtr<FString>> Actions;
 	int32 Current = 0;
 	FSheet& Sheet() { return Sheets[Current]; }
 	const FSheet& Sheet() const { return Sheets[Current]; }
@@ -85,6 +102,6 @@ private:
 	int32 Handle = -3;
 	FVector Origin, Anchor;
 	FVector2D Press;
-	bool bVertical = false;
+	bool bVertical = false, bMoved = false;
 };
 }

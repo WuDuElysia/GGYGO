@@ -36,7 +36,15 @@ struct FBand
 	FVector Position(double U, double Inset) const;
 };
 
-enum class EArea : uint8 { Arc, Ring, Column, Box, Polygon };
+enum class EArea : uint8 { Arc, Ring, Column, Box, Polygon, Trail };
+
+struct FTrailKey
+{
+	int32 Frame;
+	FVector Position;
+	// 插帧点随两侧手绘点重新计算，手动移动后成为新的手绘点。
+	bool bGenerated = false;
+};
 
 struct FArea : FDraft
 {
@@ -46,8 +54,18 @@ struct FArea : FDraft
 	bool bVisible = true;
 	float Height = 0;
 	TArray<FVector> Outline;
+	TArray<FTrailKey> Keys;
+	bool bSmooth = false;
+	bool IsTrail() const { return Shape==EArea::Trail; }
+	int32 KeyAt(int32 Frame) const;
+	/** @brief 按 60 Hz 帧号在手绘点之间求值，平滑曲线始终穿过原点位。 */
+	FVector Evaluate(float Frame) const;
+	void RefreshTrail(float Last);
+	void SetKey(int32 Frame, FVector Point, float Last);
+	int32 FillBetween(int32 From, int32 To);
+	void DeleteKey(int32 Index, float Last);
 	FVector Pivot() const;
-	bool IsBand() const { return Shape==EArea::Arc || Shape==EArea::Ring; }
+	bool IsBand() const { return Shape==EArea::Arc || Shape==EArea::Ring || IsTrail(); }
 	bool IsValid() const;
 	void Translate(FVector Delta);
 };
@@ -55,13 +73,14 @@ struct FArea : FDraft
 struct FLayout
 {
 	TArray<FArea> Areas;
-	int32 Selected = 0;
+	int32 Selected = INDEX_NONE;
+	bool HasArea() const { return Areas.IsValidIndex(Selected); }
 };
 
 struct FSheet : FLayout
 {
 	bool bRing = false;
-	FString Mesh, Sequence;
+	FString Mesh, Sequence, FilePrefix;
 	FName TipBone;
 	FVector TipOffset;
 	float Frame = 0;
@@ -74,12 +93,13 @@ struct FSheet : FLayout
 	bool IsShown(int32 Index) const;
 	void TranslateTree(FVector Delta);
 	void AddArea(EArea Shape, int32 Parent, const TArray<FVector>& Points, float Height);
-	void RemoveTree();
+	void RemoveTree(bool bKeepChildren=false);
 	void Restore();
-	void Range(float& Start, float& End) const;
+	void Range(float& Start, float& End, float Last) const;
 
 	/** @brief 预设只提供样例数据，草绘不写回配置和内容资产。 */
 	bool Configure(bool bInRing);
+	void SetSequence(const FString& Path, float Last);
 	void Remember();
 	void Move(int32 Index, FVector Point);
 	/** @brief 每次另存一份模型空间草图，含位置、时间、笔画以及动画来源。 */

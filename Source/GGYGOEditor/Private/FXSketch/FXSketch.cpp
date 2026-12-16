@@ -10,6 +10,7 @@
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SCheckBox.h"
+#include "Widgets/Input/SSearchableComboBox.h"
 #include "Widgets/Input/SSlider.h"
 #include "Widgets/Input/SSpinBox.h"
 #include "Widgets/Layout/SBox.h"
@@ -33,6 +34,7 @@ public:
 	virtual int32 OnPaint(const FPaintArgs&, const FGeometry& G, const FSlateRect&, FSlateWindowElementList& Out,
 		int32 Layer, const FWidgetStyle&, bool) const override
 	{
+		if (!C->Sheet().HasArea()) {return Layer;}
 		const auto& Mask = C->Sheet().Active().Mask;
 		if (Mask.IsEmpty())
 		{
@@ -61,13 +63,13 @@ public:
 
 	virtual FReply OnMouseButtonDown(const FGeometry& G, const FPointerEvent& E) override
 	{
-		if (C->MaxFrame <= 0 || (E.GetEffectingButton()!=EKeys::LeftMouseButton && E.GetEffectingButton()!=EKeys::RightMouseButton))
+		if (!C->Sheet().HasArea() || C->MaxFrame <= 0 || (E.GetEffectingButton()!=EKeys::LeftMouseButton && E.GetEffectingButton()!=EKeys::RightMouseButton))
 		{
 			return FReply::Unhandled();
 		}
 		C->Sheet().Remember();
 		C->bTexture = true;
-		C->bOutline = C->bTimed = C->bPlaying = false;
+		C->bRecording = C->bOutline = C->bTimed = C->bPlaying = false;
 		C->Status.Reset();
 		Ink = E.GetEffectingButton()==EKeys::LeftMouseButton ? 0 : 255;
 		Paint(G,E,true);
@@ -139,7 +141,10 @@ static void Save(FSketchClient& C)
 static void ReadLatest(FSketchClient& C)
 {
 	TArray<FString> Names;
-	IFileManager::Get().FindFiles(Names, *(Directory() / (C.Current ? TEXT("Ring_*.json") : TEXT("Arc_*.json"))),true,false);
+	if (C.Placing) {C.SetStatus(TEXT("请先完成或取消正在划的区域"));return;}
+	const FString Prefix=C.Sheet().FilePrefix+TEXT("_");
+	IFileManager::Get().FindFiles(Names, *(Directory() / (Prefix+TEXT("*.json"))),true,false);
+	Names.RemoveAll([&](const FString& Name){return !FPaths::GetBaseFilename(Name).RightChop(Prefix.Len()).IsNumeric();});
 	Names.Sort();
 	if (Names.IsEmpty() || !C.Sheet().Load(Directory() / Names.Last(),C.MaxFrame))
 	{
@@ -156,7 +161,13 @@ static void ReadLatest(FSketchClient& C)
 static FText Message(const FSketchClient& C)
 {
 	if (!C.Status.IsEmpty() || C.MaxFrame<=0) { return FText::FromString(C.Status); }
+	if (!C.Sheet().HasArea()) {return FText::FromString(TEXT("空白草图，选择新建轨迹或画区域"));}
 	const FArea& D=C.Sheet().Active();
+	if (D.IsTrail())
+	{
+		return FText::FromString(FString::Printf(TEXT("%s   ·   %d 点   ·   %s"),*D.Name,D.Keys.Num(),
+			D.bSmooth?TEXT("平滑"):TEXT("折线")));
+	}
 	if (!D.IsValid()) {return FText::FromString(TEXT("请检查名称、点位与带宽，宽度应小于半径"));}
 	FBand Band;
 	const FString Detail = D.IsBand() && Band.Fit(D,D.Shape==EArea::Ring) ?
@@ -170,7 +181,7 @@ static void Mark(FSketchClient& C, float FDraft::* Field)
 	FSheet& S = C.Sheet();
 	FArea Next = S.Active();
 	Next.*Field = S.Frame;
-	if (!(Next.Start < Next.Finish && Next.Finish < Next.Fade))
+	if (!((Next.IsTrail() ? Next.Start<=Next.Finish : Next.Start<Next.Finish) && Next.Finish<Next.Fade))
 	{
 		C.SetStatus(TEXT("时间顺序应为起光 < 到位 < 消失。整体后移时先定消失帧。"));
 		return;
@@ -188,6 +199,22 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 	{
 		return SNew(SDockTab).TabRole(ETabRole::NomadTab)[SNew(STextBlock).Text(FText::FromString(C->Status))];
 	}
+	auto Picker=SNew(SSearchableComboBox)
+		.OptionsSource(&C->Actions)
+		.InitiallySelectedItem(C->Actions[C->Current])
+		.bAlwaysSelectItem(true)
+		.ContentPadding(FMargin(8,6))
+		.OnGenerateWidget_Lambda([](TSharedPtr<FString> Name){
+			return SNew(STextBlock).Text(FText::FromString(*Name));})
+		.OnSelectionChanged_Lambda([C](TSharedPtr<FString> Name,ESelectInfo::Type Type){
+			if (Type!=ESelectInfo::OnNavigation && Name)
+			{
+				const int32 Index=C->Actions.IndexOfByKey(Name);
+				if (Index!=C->Current) {C->Open(Index);}
+			}
+		})
+		[SNew(STextBlock).Text_Lambda([C](){return FText::FromString(*C->Actions[C->Current]);})
+			.ToolTipText_Lambda([C](){return FText::FromString(C->Sheet().Sequence);})];
 	auto Sidebar = SNew(SVerticalBox);
 	auto Target=Sidebar;
 	auto Row = [&Target](TSharedRef<SWidget> Widget, float Gap=3.f)
@@ -216,26 +243,28 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 		Row(SNew(SHorizontalBox)
 			+SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[SNew(SBox).WidthOverride(100)[SNew(STextBlock).Text_Lambda([C,Label,Field](){
-				return FText::FromString(FString::Printf(TEXT("%s  %.0f"),Label,C->Sheet().Active().*Field));})]]
+				return FText::FromString(FString::Printf(TEXT("%s  %.0f"),Label,C->Sheet().HasArea()?C->Sheet().Active().*Field:0.f));})]]
 			+SHorizontalBox::Slot()
 			[SNew(SSlider).MinValue(1).MaxValue(Limit).StepSize(1)
-				.Value_Lambda([C,Field](){return C->Sheet().Active().*Field;})
+				.Value_Lambda([C,Field](){return C->Sheet().HasArea()?C->Sheet().Active().*Field:1.f;})
 				.OnMouseCaptureBegin_Lambda([C](){C->Sheet().Remember(); C->Status.Reset();})
 				.OnValueChanged_Lambda([C,Field](float Value){C->Sheet().Active().*Field = FMath::RoundToFloat(Value); C->Invalidate();})]);
 	};
 
-	Buttons({{TEXT("普攻一 · 横劈"),[](auto& A){A.Open(0);}}, {TEXT("普攻三 · 砸地"),[](auto& A){A.Open(1);}}});
-	Note(TEXT("区域    选择一行，编辑它的名称和用途"),true);
+	Note(TEXT("区域    选择后可改名、标用途"),true);
 	auto Tree=SNew(SVerticalBox);
 	C->List=Tree;
 	C->RefreshList();
 	Row(SNew(SBox).MaxDesiredHeight(150)[SNew(SScrollBox)+SScrollBox::Slot()[Tree]]);
+	auto Selection=SNew(SVerticalBox).Visibility_Lambda([C](){return C->Sheet().HasArea()?EVisibility::Visible:EVisibility::Collapsed;});
+	Row(Selection); Target=Selection;
 	auto Field=[&](const TCHAR* Hint,FString FArea::* Member)
 	{
 		Row(SNew(SEditableTextBox).HintText(FText::FromString(Hint))
-			.Text_Lambda([C,Member](){return FText::FromString(C->Sheet().Active().*Member);})
+			.Text_Lambda([C,Member](){return C->Sheet().HasArea()?FText::FromString(C->Sheet().Active().*Member):FText::GetEmpty();})
 			.OnTextCommitted_Lambda([C,Member](const FText& Text,ETextCommit::Type){
 				auto& S=C->Sheet();
+				if (!S.HasArea()) {return;}
 				const FString Value=Text.ToString().TrimStartAndEnd();
 				if (Member==&FArea::Name && Value.IsEmpty()) {C->SetStatus(TEXT("区域需要名称"));return;}
 				if (S.Active().*Member!=Value)
@@ -246,16 +275,18 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 	};
 	Field(TEXT("区域名称"),&FArea::Name);
 	Field(TEXT("用途，例如中心白亮，外层蓝焰向上散"),&FArea::Purpose);
-	Buttons({{TEXT("显示 / 隐藏整组"),[](auto& A){auto& S=A.Sheet(); S.Remember();
+	Buttons({{TEXT("显示 / 隐藏"),[](auto& A){auto& S=A.Sheet(); S.Remember();
 			const bool Show=!S.IsShown(S.Selected);
 			S.Active().bVisible=Show;
 			if (Show) {for (int32 I=S.Active().Parent; I>=0; I=S.Areas[I].Parent) {S.Areas[I].bVisible=true;}}
 			A.Select(S.Selected);}},
-		{TEXT("删除整组"),[](auto& A){auto& S=A.Sheet(); if (!S.Selected){A.SetStatus(TEXT("初始示例可以隐藏，保留为参考"));return;}
-			S.RemoveTree(); A.Select(S.Selected);}}});
+		{TEXT("仅删此区"),[](auto& A){A.RemoveSelected(true);}},
+		{TEXT("删除整组"),[](auto& A){A.RemoveSelected(false);}}});
 	Row(SNew(SCheckBox).IsChecked_Lambda([C](){return C->bChild?ECheckBoxState::Checked:ECheckBoxState::Unchecked;})
 		.OnCheckStateChanged_Lambda([C](ECheckBoxState State){C->bChild=State==ECheckBoxState::Checked; C->CancelArea();})
 		[SNew(STextBlock).Text(FText::FromString(TEXT("画为选中区域的子区域（取消则独立）")))]);
+	Target=Sidebar;
+	Buttons({{TEXT("新建逐帧轨迹"),[](auto& A){A.NewTrail();}}});
 	Buttons({{TEXT("多边形"),[](auto& A){A.BeginArea(EArea::Polygon);}},
 		{TEXT("圆柱"),[](auto& A){A.BeginArea(EArea::Column);}}, {TEXT("方框"),[](auto& A){A.BeginArea(EArea::Box);}}});
 	Buttons({{TEXT("画环带"),[](auto& A){A.BeginArea(EArea::Ring);}}, {TEXT("画弧线"),[](auto& A){A.BeginArea(EArea::Arc);}}});
@@ -264,64 +295,122 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 	Buttons({{TEXT("退一点"),[](auto& A){if (!A.Pending.IsEmpty()){A.Pending.Pop();}}},
 		{TEXT("完成"),[](auto& A){A.FinishArea();}}, {TEXT("取消"),[](auto& A){A.CancelArea();}}});
 	Target=Sidebar;
-	auto Volume=SNew(SVerticalBox).Visibility_Lambda([C](){return C->Sheet().Active().IsBand()?EVisibility::Collapsed:EVisibility::Visible;});
+	auto Volume=SNew(SVerticalBox).Visibility_Lambda([C](){return !C->Sheet().HasArea() || C->Sheet().Active().IsBand()?EVisibility::Collapsed:EVisibility::Visible;});
 	Row(Volume); Target=Volume;
 	Row(SNew(SHorizontalBox)
 		+SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock).Text(FText::FromString(TEXT("高度 cm   ")))]
 		+SHorizontalBox::Slot()[SNew(SSpinBox<float>).MinValue(0).MaxValue(3000).Delta(1)
-			.Value_Lambda([C](){return C->Sheet().Active().Height;})
+			.Value_Lambda([C](){return C->Sheet().HasArea()?C->Sheet().Active().Height:0.f;})
 			.OnBeginSliderMovement_Lambda([C](){C->Sheet().Remember();})
 			.OnValueChanged_Lambda([C](float H){C->Sheet().Active().Height=H; C->Status.Reset();})]);
 	Target=Sidebar;
 	Note(TEXT("拖点调整，绿色移动整组，橙色顶点调高。"));
 	Note(TEXT("Shift + 拖动升降。黄点是剑尖。"));
-	Note(TEXT("按住右键或左拖空白处，视角跟随鼠标转动。中键平移，滚轮缩放。"));
-	Buttons({{TEXT("斜俯"),[](auto& A){A.Focus=FVector(0,A.Current?92:30,48); A.Orbit(118,-44,A.Current?790:722);}},
+	Note(TEXT("右键转视角，中键平移，滚轮缩放。结束落点后也可左拖空白处转视角。"));
+	Buttons({{TEXT("斜俯"),[](auto& A){A.Focus=FVector(0,A.Sheet().bRing?92:30,48); A.Orbit(118,-44,A.Sheet().bRing?790:722);}},
 		{TEXT("顶视"),[](auto& A){A.Orbit(90,-89.9f,742);}}, {TEXT("侧视"),[](auto& A){A.Orbit(180,0,680);}}});
 	Buttons({{TEXT("线框"),[](auto& A){A.bOutline=true;}},
 		{TEXT("纯色"),[](auto& A){A.bOutline=A.bTexture=false;}},
 		{TEXT("纹理"),[](auto& A){A.bOutline=false; A.bTexture=true;}},
 		{TEXT("标记"),[](auto& A){A.bHandles=!A.bHandles;}}});
-	auto Brush=SNew(SVerticalBox).Visibility_Lambda([C](){return C->Sheet().Active().IsBand()?EVisibility::Visible:EVisibility::Collapsed;});
+	auto Brush=SNew(SVerticalBox).Visibility_Lambda([C](){return C->Sheet().HasArea() && C->Sheet().Active().IsBand()?EVisibility::Visible:EVisibility::Collapsed;});
 	Row(Brush);Target=Brush;
 	Slider(TEXT("带宽 cm"),&FDraft::Width,200);
-	Note(TEXT("环带与月牙    画黑白遮罩"),true);
+	Note(TEXT("亮刃与环带    画黑白遮罩"),true);
 	Note(TEXT("横向沿弧走，顶边是外沿。左键擦黑，右键补白，黑色挖空，白色留光。"));
 	Row(SNew(SMask,C));
 	Buttons({{TEXT("全白"),[](auto& A){A.Sheet().Remember(); A.Sheet().Active().Fill(false); A.bOutline=false; A.bTexture=true; A.Status.Reset();}},
 		{TEXT("火齿示例"),[](auto& A){A.Sheet().Remember(); A.Sheet().Active().Fill(true); A.bOutline=false; A.bTexture=true; A.Status.Reset();}}});
 	Slider(TEXT("平铺次数"),&FDraft::Repeat,8);
+	auto Timing=SNew(SVerticalBox).Visibility_Lambda([C](){return C->Sheet().HasArea()?EVisibility::Visible:EVisibility::Collapsed;});
 	Target=Sidebar;
+	Row(Timing);
+	Target=Timing;
 	Note(TEXT("区域时序    将动作停在关键帧"),true);
 	Row(SNew(STextBlock).Text_Lambda([C](){
+		if (!C->Sheet().HasArea()) {return FText::GetEmpty();}
 		const FDraft& D = C->Sheet().Active();
 		return FText::FromString(FString::Printf(TEXT("起光 %.1f      到位 %.1f      消失 %.1f"),D.Start,D.Finish,D.Fade));}));
+	auto ManualTiming=SNew(SVerticalBox).Visibility_Lambda([C](){return C->EditingTrail()?EVisibility::Collapsed:EVisibility::Visible;});
+	Row(ManualTiming); Target=ManualTiming;
 	Buttons({{TEXT("定起光"),[](auto& A){Mark(A,&FDraft::Start);}},
 		{TEXT("定展开"),[](auto& A){Mark(A,&FDraft::Finish);}}, {TEXT("定消失"),[](auto& A){Mark(A,&FDraft::Fade);}}});
-	Buttons({{TEXT("完整草图"),[](auto& A){A.bPlaying=A.bTimed=false; A.Status.Reset();}},
-		{TEXT("随帧预览"),[](auto& A){A.bTimed=true; A.Status.Reset();}},
-		{TEXT("慢放 / 停"),[](auto& A){
-			if (!A.bPlaying) { float Start,End; A.Sheet().Range(Start,End); A.Seek(FMath::Max(0.f,Start-2)); }
-			A.bTimed=true; A.bPlaying=!A.bPlaying; A.Status.Reset();}}});
+	Target=Timing;
+	Row(SNew(SButton).Text(FText::FromString(TEXT("轨迹按首末点展开 · 定消失帧")))
+		.Visibility_Lambda([C](){return C->EditingTrail()?EVisibility::Visible:EVisibility::Collapsed;})
+		.OnClicked_Lambda([C](){Mark(C.Get(),&FDraft::Fade);return FReply::Handled();}));
 	auto Footer=SNew(SVerticalBox);
 	Target=Footer;
+	Buttons({{TEXT("完整草图"),[](auto& A){A.bRecording=A.bPlaying=A.bTimed=false; A.Status.Reset();}},
+		{TEXT("随帧预览"),[](auto& A){A.bRecording=false; A.bTimed=true; A.Status.Reset();}},
+		{TEXT("慢放 / 停"),[](auto& A){
+			if (!A.bPlaying) { float Start,End; A.Sheet().Range(Start,End,A.MaxFrame); A.Seek(FMath::Max(0.f,Start-2)); }
+			A.bRecording=false; A.bTimed=true; A.bPlaying=!A.bPlaying; A.Status.Reset();}}});
 	Buttons({{TEXT("撤销"),[](auto& A){
 			auto& S=A.Sheet(); if (A.Placing){ A.CancelArea(); return; } if (!S.Undo.IsEmpty()) { S.Restore(); A.Select(S.Selected); }}},
 		{TEXT("读最近"),ReadLatest}, {TEXT("另存草图"),Save}});
 	Note(TEXT("保存在 Saved/FXSketch，关页前请另存。"));
 	Row(SNew(STextBlock).Text_Lambda([C](){return Message(C.Get());}).AutoWrapText(true).ColorAndOpacity(FLinearColor(1,.75f,.28f)));
 
+	// 帧号和补点放在时间轴旁，切换右侧区域时仍能看见当前帧与操作模式。
+	auto TrailTools=SNew(SVerticalBox).Visibility_Lambda([C](){return C->EditingTrail()?EVisibility::Visible:EVisibility::Collapsed;});
+	Target=TrailTools;
+	auto Keys=SNew(SVerticalBox);
+	C->KeyList=Keys;
+	Row(SNew(SBox).MaxDesiredHeight(84)[SNew(SScrollBox)+SScrollBox::Slot()[Keys]]);
+	Row(SNew(STextBlock).Text_Lambda([C](){
+		FString Line;
+		if (C->bRecording)
+		{
+			const int32 Frame=FMath::Min(FMath::RoundToInt(C->Sheet().Frame),FMath::FloorToInt(C->MaxFrame));
+			const bool bExisting=C->EditingTrail() && C->Sheet().Active().KeyAt(Frame)!=INDEX_NONE;
+			Line=FString::Printf(TEXT("F%d  %s    左键按剑尖高度落点，右键转视角。结束落点后可拖点。"),
+				Frame,bExisting?TEXT("已有点，再点会替换"):TEXT("等待落点"));
+		}
+		else if (C->SecondKey!=INDEX_NONE) {Line=FString::Printf(TEXT("已选  F%d  →  F%d     补帧保留已有点，点其他帧号可重选。"),C->FirstKey,C->SecondKey);}
+		else if (C->FirstKey!=INDEX_NONE) {Line=FString::Printf(TEXT("已选 F%d    再点一个帧号选择区间，或点「删除此帧」"),C->FirstKey);}
+		else {Line=TEXT("依次点两个帧号，可补中间帧。蓝色为手绘点，灰色为补帧点。Shift 拖动升降。");}
+		return FText::FromString(Line);
+	}).AutoWrapText(true).ColorAndOpacity(FLinearColor(.37f,.81f,1.f)));
+	auto Control=SNew(SHorizontalBox);
+	Control->AddSlot().AutoWidth().Padding(1,0)
+	[SNew(SButton).Text_Lambda([C](){return FText::FromString(C->bRecording ? TEXT("结束落点"):TEXT("继续落点"));})
+		.ButtonColorAndOpacity_Lambda([C](){return C->bRecording?FLinearColor(.05f,.44f,.65f):FLinearColor(.25f,.29f,.31f);})
+		.OnClicked_Lambda([C](){
+			const bool bBegin=!C->bRecording;
+			C->Select(C->Sheet().Selected);
+			C->bRecording=bBegin;
+			if (bBegin) {C->Seek(FMath::RoundToFloat(C->Sheet().Frame));}
+			return FReply::Handled();
+		})];
+	Control->AddSlot().AutoWidth().Padding(8,0,4,0).VAlign(VAlign_Center)[SNew(STextBlock).Text(FText::FromString(TEXT("步长")))];
+	Control->AddSlot().AutoWidth()[SNew(SBox).WidthOverride(52)
+		[SNew(SSpinBox<int32>).MinValue(0).MaxValue(120).Delta(1).Value_Lambda([C](){return C->Step;})
+			.ToolTipText(FText::FromString(TEXT("每落一点自动前进的帧数，0 表示停在当前帧")))
+			.OnValueChanged_Lambda([C](int32 Step){C->Step=Step;})]];
+	Control->AddSlot().AutoWidth().Padding(4,0).VAlign(VAlign_Center)[SNew(STextBlock).Text(FText::FromString(TEXT("帧")))];
+	Control->AddSlot().FillWidth(1).Padding(2,0)
+	[SNew(SButton).HAlign(HAlign_Center).Text_Lambda([C](){
+		return FText::FromString(C->EditingTrail() && C->Sheet().Active().bSmooth?TEXT("恢复折线"):TEXT("平滑全部"));})
+		.OnClicked_Lambda([C](){C->Smooth();return FReply::Handled();})];
+	Control->AddSlot().FillWidth(1).Padding(2,0)
+	[SNew(SButton).HAlign(HAlign_Center).Text(FText::FromString(TEXT("补中间帧")))
+		.OnClicked_Lambda([C](){C->FillKeys();return FReply::Handled();})];
+	Control->AddSlot().FillWidth(1).Padding(2,0)
+	[SNew(SButton).HAlign(HAlign_Center).Text(FText::FromString(TEXT("删除此帧")))
+		.OnClicked_Lambda([C](){C->DeleteKey();return FReply::Handled();})];
+	Row(Control);
 	auto Timeline = SNew(SHorizontalBox);
 	auto Step = [Timeline,C](const TCHAR* Text,float Amount){
 		Timeline->AddSlot().AutoWidth().Padding(2,0)
 		[SNew(SButton).Text(FText::FromString(Text)).OnClicked_Lambda([C,Amount](){
 			C->bPlaying=false; C->Seek(C->Sheet().Frame+Amount); return FReply::Handled();})];
 	};
-	Step(TEXT("-1"),-1); Step(TEXT("-0.1"),-.1f);
+	Step(TEXT("-4"),-4); Step(TEXT("-1"),-1); Step(TEXT("-0.1"),-.1f);
 	Timeline->AddSlot().FillWidth(1).Padding(6,0)
 	[SNew(SSlider).Value_Lambda([C](){return C->Sheet().Frame/FMath::Max(1.f,C->MaxFrame);})
-		.OnValueChanged_Lambda([C](float U){C->bPlaying=false; C->Seek(FMath::RoundToFloat(U*C->MaxFrame*10)/10);})];
-	Step(TEXT("+0.1"),.1f); Step(TEXT("+1"),1);
+		.OnValueChanged_Lambda([C](float U){C->bPlaying=false; C->Seek(C->EditingTrail()?FMath::RoundToFloat(U*C->MaxFrame):FMath::RoundToFloat(U*C->MaxFrame*10)/10);})];
+	Step(TEXT("+0.1"),.1f); Step(TEXT("+1"),1); Step(TEXT("+4"),4);
 	Timeline->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(6,0)
 	[SNew(SSpinBox<float>).MinValue(0).Delta(.1f).MaxFractionalDigits(1)
 		.MaxValue_Lambda([C](){return TOptional<float>(C->MaxFrame);})
@@ -334,10 +423,16 @@ static TSharedRef<SDockTab> Spawn(const FSpawnTabArgs&)
 			+SHorizontalBox::Slot().FillWidth(1)
 			[SNew(SVerticalBox)
 				+SVerticalBox::Slot().FillHeight(1)[V]
+				+SVerticalBox::Slot().AutoHeight().Padding(8,2)[TrailTools]
 				+SVerticalBox::Slot().AutoHeight().Padding(8,9)[Timeline]]
 			+SHorizontalBox::Slot().AutoWidth().Padding(10,5)
-			[SNew(SBox).WidthOverride(318)
-				[SNew(SVerticalBox)+SVerticalBox::Slot().FillHeight(1)[SNew(SScrollBox)+SScrollBox::Slot()[Sidebar]]+SVerticalBox::Slot().AutoHeight()[Footer]]]];
+			[SNew(SBox).WidthOverride(332)
+				[SNew(SVerticalBox)
+					+SVerticalBox::Slot().AutoHeight().Padding(0,4)
+					[SNew(STextBlock).Text_Lambda([C](){return FText::FromString(FString::Printf(TEXT("选择动作    ·    %d 个动画，可搜索"),C->Actions.Num()));})
+						.Font(FCoreStyle::GetDefaultFontStyle("Bold",11)).ColorAndOpacity(FLinearColor(.23f,.8f,1))]
+					+SVerticalBox::Slot().AutoHeight()[Picker]
+					+SVerticalBox::Slot().FillHeight(1)[SNew(SScrollBox)+SScrollBox::Slot()[Sidebar]]+SVerticalBox::Slot().AutoHeight()[Footer]]]];
 }
 
 void RegisterTab()

@@ -11,6 +11,9 @@
 #include "Misc/FileHelper.h"
 #include "Settings/LevelEditorViewportSettings.h"
 #include "Widgets/Docking/SDockTab.h"
+#include "Widgets/Input/SSearchableComboBox.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Text/STextBlock.h"
 
 namespace GGYGO::FXSketch
 {
@@ -68,6 +71,61 @@ bool FSketchModelTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSketchTrailTest,"GGYGO.Editor.FXSketch.Trail",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSketchTrailTest::RunTest(const FString&)
+{
+	FSheet S;
+	if (!TestTrue(TEXT("载入初始示例"),S.Configure(false))) {return false;}
+	S.AddArea(EArea::Column,0,{{0,0,0},{30,0,0}},80);
+	S.AddArea(EArea::Box,1,{{0,0,0},{30,30,0}},20);
+	S.Selected=0;
+	S.RemoveTree(true);
+	if (!TestTrue(TEXT("只删示例，子级上移"),S.Areas.Num()==2 && S.Areas[0].Parent==-1 && S.Areas[1].Parent==0)) {return false;}
+	S.Restore();
+	S.RemoveTree();
+	TestTrue(TEXT("整组删至空白"),!S.HasArea() && S.Areas.IsEmpty());
+	const FString Root=FPaths::ProjectSavedDir()/TEXT("Automation/FXSketch");
+	FString File;
+	FSheet Reload;
+	if (!TestTrue(TEXT("空画布往返"),Reload.Configure(false) && S.Save(Root,File) && Reload.Load(File,80) && !Reload.HasArea())) {return false;}
+	S.AddArea(EArea::Trail,INDEX_NONE,{},0);
+	auto& Trail=S.Active();
+	for (int32 I=8;I>=0;--I)
+	{
+		Trail.SetKey(4*I,FVector(150,0,40).RotateAngleAxis(90.*I,FVector::UpVector),32);
+	}
+	TestTrue(TEXT("两圈同位不合并，尾帧可落点"),Trail.Keys.Num()==9 && Trail.Fade==32 &&
+		Trail.Evaluate(0).Equals(Trail.Evaluate(16),.001) && Trail.Evaluate(0).Equals(Trail.Evaluate(32),.001));
+	TestTrue(TEXT("线性取样"),Trail.Evaluate(2).Equals(FVector(75,75,40),.001));
+	TestEqual(TEXT("只补所选逆序区间"),Trail.FillBetween(8,4),3);
+	TestTrue(TEXT("区间外无新增"),Trail.KeyAt(2)==INDEX_NONE && Trail.KeyAt(10)==INDEX_NONE);
+	TestEqual(TEXT("重复补帧不覆盖"),Trail.FillBetween(4,8),0);
+	Trail.bSmooth=true;
+	Trail.RefreshTrail(32);
+	TestTrue(TEXT("平滑经过所有手绘帧并更新中间点"),Trail.Evaluate(4).Equals(FVector(0,150,40),.001)
+		&& Trail.Evaluate(6).Equals(FVector(-93.75,93.75,40),.001)
+		&& Trail.Keys[Trail.KeyAt(6)].Position.Equals(Trail.Evaluate(6)));
+	const FVector Fixed(-100,125,80);
+	S.Move(Trail.KeyAt(6),Fixed);
+	Trail.SetKey(8,FVector(-154,0,40),32);
+	TestTrue(TEXT("修改补帧点即锁为手绘帧"),Trail.Evaluate(6).Equals(Fixed) && !Trail.Keys[Trail.KeyAt(6)].bGenerated);
+	TestEqual(TEXT("跨多段只补缺帧"),Trail.FillBetween(0,32),21);
+	const FVector At=Trail.Evaluate(7);
+	Trail.Translate(FVector(16,2,12));
+	TestTrue(TEXT("平移含所有插值点"),Trail.Evaluate(7).Equals(At+FVector(16,2,12)));
+	TestTrue(TEXT("读回多圈、尾帧与补帧标识"),S.Save(Root,File) && Reload.Load(File,32) && Reload.Active().bSmooth
+		&& Reload.Active().Keys.Num()==33 && Reload.Active().Keys[7].bGenerated && Reload.Active().Evaluate(6).Equals(Fixed+FVector(16,2,12)));
+	TestFalse(TEXT("超时长草稿拒读"),Reload.Load(File,31));
+	TestEqual(TEXT("拒读后不改帧点"),Reload.Active().Keys.Num(),33);
+	Trail.DeleteKey(0,32);
+	TestTrue(TEXT("删除端点清理悬空补帧"),Trail.Start==4 && Trail.Keys[0].Frame==4);
+	Trail.SetKey(4,FVector(1,2,3),32);
+	TestTrue(TEXT("同帧只改一个点"),Trail.Keys.Num()==29 && Trail.Evaluate(4).Equals(FVector(1,2,3)));
+	return true;
+}
+
 static TSharedPtr<SWidget> FindWidget(TSharedRef<SWidget> Widget, const TCHAR* Type)
 {
 	if (Widget->GetTypeAsString().EndsWith(Type))
@@ -98,6 +156,39 @@ static bool DragInViewport(const TSharedRef<SWidget>& Handles, const TSharedRef<
 	App.RoutePointerMoveEvent(Hit, FPointerEvent(0, To, From, Pressed, EKeys::Invalid, 0, FModifierKeysState()), false);
 	App.RoutePointerUpEvent(Hit, FPointerEvent(0, To, To, Released, Button, 0, FModifierKeysState()));
 	return true;
+}
+
+// 从可见控件的实际文字定位按钮，走 Slate 命中与点击，避免跳过按钮绑定。
+static bool ClickLabel(TSharedRef<SWidget> Widget,const TCHAR* Text)
+{
+	if (!Widget->GetVisibility().IsVisible()) {return false;}
+	if (Widget->GetTypeAsString().EndsWith(TEXT("STextBlock")) &&
+		StaticCastSharedRef<STextBlock>(Widget)->GetText().ToString()==Text)
+	{
+		const FGeometry& G=Widget->GetCachedGeometry();
+		FWidgetPath Path;
+		if (!FSlateApplication::Get().GeneratePathToWidgetUnchecked(Widget,Path)) {return false;}
+		const FVector2D Pos=G.LocalToAbsolute(G.GetLocalSize()*.5f);
+		const FWidgetPath Hit=FSlateApplication::Get().LocateWindowUnderMouse(Pos,{Path.GetWindow()},false,0);
+		if (!Hit.IsValid()) {return false;}
+		for (int32 I=Hit.Widgets.Num()-1;I>=0;--I)
+		{
+			const auto& Item=Hit.Widgets[I].Widget;
+			if (Item->GetTypeAsString().EndsWith(TEXT("SButton")) && Path.ContainsWidget(&Item.Get()))
+			{
+				// 离屏实例不移动物理指针。命中同一按钮后由 Slate 触发其正式点击委托。
+				StaticCastSharedRef<SButton>(Item)->SimulateClick();
+				return true;
+			}
+		}
+		return false;
+	}
+	FChildren* Nodes=Widget->GetChildren();
+	for (int32 I=0;I<Nodes->Num();++I)
+	{
+		if (ClickLabel(Nodes->GetChildAt(I),Text)) {return true;}
+	}
+	return false;
 }
 
 class FPreviewCheck : public IAutomationLatentCommand
@@ -133,7 +224,8 @@ public:
 		if (Stage==0) {Test->TestTrue(TEXT("横劈全身姿态对照"),C.Tip.Equals(FVector(42.68,222.4,40.51),3));}
 		if (Stage==2) {Test->TestTrue(TEXT("砸地全身姿态对照"),C.Tip.Equals(FVector(4.92,129.81,-64.72),3));}
 		const FVector2D Size(C.Rect.Size());
-		const FVector P=S.Active().Shape==EArea::Polygon ? S.Active().Outline[0]:S.Active().Points[0];
+		const FVector P=!S.HasArea() ? C.Tip : S.Active().IsTrail() && S.Active().Keys.Num() ? S.Active().Keys[0].Position :
+			S.Active().Shape==EArea::Polygon ? S.Active().Outline[0]:S.Active().Points[0];
 		Test->TestTrue(TEXT("屏幕点还原到三维"),C.Cursor(C.Project(P,Size),Size,P).Equals(P,.05));
 		TArray<FColor> Pixels;
 		FIntVector Extent;
@@ -267,6 +359,90 @@ public:
 			C.bOutline=false;
 			C.bTexture=true;
 			C.Sheet().Active().Fill(true);
+			return false;
+		}
+		if (Stage==6)
+		{
+			auto Picker=StaticCastSharedPtr<SSearchableComboBox>(FindWidget(Tab->GetContent(),TEXT("SSearchableComboBox")));
+			const int32 Index=C.Actions.IndexOfByPredicate([](const auto& Name){return Name->EndsWith(TEXT("Attack_Normal_02"));});
+			Test->AddInfo(FString::Printf(TEXT("菜单发现 %d 段动画"),C.Actions.Num()));
+			if (!Test->TestTrue(TEXT("找到动作选择与第二段"),Picker && Index!=INDEX_NONE)) {Tab->RequestCloseTab();return true;}
+			Picker->SetSelectedItem(C.Actions[Index],ESelectInfo::Direct);
+			if (!Test->TestTrue(TEXT("通过菜单切换到无示例的第二段"),C.Current==Index && !C.Sheet().HasArea() && C.MaxFrame>28))
+			{
+				Tab->RequestCloseTab();return true;
+			}
+			C.Seek(4);
+			return false;
+		}
+		if (Stage==7)
+		{
+			if (!Test->TestTrue(TEXT("点击新建按钮进入落点模式"),ClickLabel(Tab->GetContent(),TEXT("新建逐帧轨迹")) && C.bRecording && C.EditingTrail()))
+			{
+				Tab->RequestCloseTab();return true;
+			}
+			return false;
+		}
+		if (Stage==8)
+		{
+			auto Handles=FindWidget(Tab->GetContent(),TEXT("SSketchHandles"));
+			FWidgetPath Path;
+			if (!Handles || !FSlateApplication::Get().GeneratePathToWidgetUnchecked(Handles.ToSharedRef(),Path))
+			{
+				Test->AddError(TEXT("找不到落点视口"));Tab->RequestCloseTab();return true;
+			}
+			const auto& G=Handles->GetCachedGeometry();
+			for (int32 I=0;I<6;++I)
+			{
+				const FVector Point=FVector(160,0,C.Tip.Z).RotateAngleAxis(I*90.,FVector::UpVector);
+				const FVector2D Screen=G.LocalToAbsolute(C.Project(Point,G.GetLocalSize()));
+				if (!Test->TestTrue(TEXT("路由草绘单击"),DragInViewport(Handles.ToSharedRef(),Path.GetWindow(),EKeys::LeftMouseButton,Screen,FVector2D::ZeroVector)
+					&& S.Active().Keys.Num()==I+1 && S.Active().Keys.Last().Position.Equals(Point,.1) && S.Frame==8+4*I))
+				{
+					Tab->RequestCloseTab();return true;
+				}
+			}
+			return false;
+		}
+		if (Stage==9)
+		{
+			Test->TestTrue(TEXT("点击帧号和补点按钮"),ClickLabel(Tab->GetContent(),TEXT("F8")) &&
+				ClickLabel(Tab->GetContent(),TEXT("F12")) && ClickLabel(Tab->GetContent(),TEXT("平滑全部")) &&
+				ClickLabel(Tab->GetContent(),TEXT("补中间帧")));
+			// 轨迹跨越头顶，退后查看完整第二圈。
+			C.Focus.Z=130;
+			C.Orbit(118,-44,885);
+			Test->TestTrue(TEXT("超过一圈，补 F9 至 F11"),S.Active().Keys.Num()==9 && S.Active().KeyAt(11)!=INDEX_NONE
+				&& S.Active().bSmooth && S.Active().Start==4 && S.Active().Finish==24);
+			return false;
+		}
+		if (Stage==10)
+		{
+			C.bTimed=true; C.Seek(10);
+			Test->TestTrue(TEXT("中间帧可见"),C.ShowSurface(S.Active()));
+			return false;
+		}
+		if (Stage==11)
+		{
+			C.Seek(22);
+			return false;
+		}
+		if (Stage==12)
+		{
+			const int32 Index=C.Current;
+			C.Open(0);
+			C.RemoveSelected(true);
+			Test->TestFalse(TEXT("删除横劈示例至空白"),C.Sheet().HasArea());
+			C.Open(Index);
+			if (!Test->TestTrue(TEXT("不同动作独立保留轨迹"),S.HasArea() && S.Active().Keys.Num()==9 && S.Frame==22)) {Tab->RequestCloseTab();return true;}
+			C.PickKey(10,false); C.DeleteKey();
+			Test->TestTrue(TEXT("删除中间帧"),S.Active().KeyAt(10)==INDEX_NONE);
+			C.Sheet().Restore(); C.Select(S.Selected);
+			Test->TestTrue(TEXT("撤销恢复中间帧"),S.Active().KeyAt(10)!=INDEX_NONE);
+			C.Open(0);
+			Test->TestFalse(TEXT("空白草图不会重建示例"),C.Sheet().HasArea());
+			C.Sheet().Restore(); C.Select(C.Sheet().Selected);
+			Test->TestTrue(TEXT("恢复原示例"),C.Sheet().HasArea());
 			return false;
 		}
 		C.bTimed=true;

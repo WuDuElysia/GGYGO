@@ -2,11 +2,16 @@
 #include "SketchViewport.h"
 
 #include "Animation/AnimSequence.h"
+#include "AssetRegistry/IAssetRegistry.h"
+#include "Misc/ConfigCacheIni.h"
+#include "Misc/PackageName.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "DynamicMeshBuilder.h"
 #include "Engine/Engine.h"
 #include "EditorModes.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Layout/SWrapBox.h"
+#include "Widgets/Text/STextBlock.h"
 #include "Engine/SkeletalMesh.h"
 #include "Materials/Material.h"
 #include "Rendering/DrawElements.h"
@@ -19,6 +24,7 @@ namespace GGYGO::FXSketch
 void SSketchViewport::Construct(const FArguments&)
 {
 	SEditorViewport::Construct(SEditorViewport::FArguments());
+	Sketch->DiscoverActions();
 	Sketch->Open(0);
 }
 
@@ -51,20 +57,77 @@ FSketchClient::FSketchClient(TSharedRef<FPreviewScene> InScene, const TSharedRef
 	Orbit(Yaw, Pitch, Distance);
 }
 
-bool FSketchClient::Open(int32 Which)
+void FSketchClient::DiscoverActions()
 {
-	FSheet& S = Sheets[Which];
-	if (S.Areas.IsEmpty() && !S.Configure(Which == 1))
+	Sheets.SetNum(2);
+	if (!Sheets[0].Configure(false) || !Sheets[1].Configure(true))
 	{
 		SetStatus(TEXT("预设无效，请检查 Config/FXSketch.ini"));
+		return;
+	}
+	FConfigFile Config;
+	Config.Read(FPaths::ProjectConfigDir()/TEXT("FXSketch.ini"));
+	FString Prefix;
+	Config.GetString(TEXT("Actions"),TEXT("StripPrefix"),Prefix);
+	auto Label=[&](const FString& Path)
+	{
+		FString Name=FSoftObjectPath(Path).GetAssetName();
+		if (!Prefix.IsEmpty()) {Name.RemoveFromStart(Prefix);}
+		FString Alias;
+		if (Config.GetString(TEXT("Actions"),*Name,Alias)) {Name=Alias+TEXT("   ")+Name;}
+		Actions.Add(MakeShared<FString>(Name));
+	};
+	Label(Sheets[0].Sequence);
+	Label(Sheets[1].Sequence);
+	FARFilter Filter;
+	Filter.PackagePaths.Add(FName(*FPackageName::GetLongPackagePath(FSoftObjectPath(Sheets[0].Sequence).GetLongPackageName())));
+	Filter.bRecursivePaths=true;
+	Filter.ClassPaths.Add(UAnimSequence::StaticClass()->GetClassPathName());
+	TArray<FAssetData> Assets;
+	if (!IAssetRegistry::Get() || !IAssetRegistry::Get()->GetAssets(Filter,Assets))
+	{
+		Actions.Reset();
+		SetStatus(TEXT("无法读取动画目录"));
+		return;
+	}
+	Assets.Sort([](const FAssetData& A,const FAssetData& B){return A.AssetName.LexicalLess(B.AssetName);});
+	for (const auto& Asset:Assets)
+	{
+		const FString Path=Asset.GetSoftObjectPath().ToString();
+		if (Path==Sheets[0].Sequence || Path==Sheets[1].Sequence) {continue;}
+		Sheets.AddDefaulted_GetRef().Sequence=Path;
+		Label(Path);
+	}
+}
+
+bool FSketchClient::Open(int32 Which)
+{
+	if (!Actions.IsValidIndex(Which)) {return false;}
+	if (Placing && Pending.Num())
+	{
+		SetStatus(TEXT("请先完成或取消正在绘制的区域"));
 		return false;
+	}
+	FSheet& S=Sheets[Which];
+	const bool bNew=S.Mesh.IsEmpty();
+	if (bNew)
+	{
+		S.Mesh=Sheets[0].Mesh;
+		S.TipBone=Sheets[0].TipBone;
+		S.TipOffset=Sheets[0].TipOffset;
+		S.PreviewOffset=Sheets[0].PreviewOffset;
+		S.Initial=Sheets[0].Initial;
 	}
 	USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, *S.Mesh);
 	UAnimSequence* Seq = LoadObject<UAnimSequence>(nullptr, *S.Sequence);
-	if (!Mesh || !Seq || Mesh->GetSkeleton() != Seq->GetSkeleton() || Mesh->GetRefSkeleton().FindBoneIndex(S.TipBone) < 0
-		|| S.Initial.Fade > Seq->GetPlayLength()*FramesPerSecond || S.Frame < 0 || S.Frame > Seq->GetPlayLength()*FramesPerSecond)
+	const float Length=Seq ? Seq->GetPlayLength()*FramesPerSecond : 0;
+	const float Last=FMath::IsNearlyEqual(Length,FMath::RoundToFloat(Length),.0001f) ? FMath::RoundToFloat(Length) : Length;
+	if (bNew && Last>0) {S.SetSequence(S.Sequence,Last);}
+	if (!Mesh || !Seq || Last<=0 || Mesh->GetSkeleton() != Seq->GetSkeleton() || Mesh->GetRefSkeleton().FindBoneIndex(S.TipBone) < 0
+		|| S.Initial.Fade > Last || S.Frame < 0 || S.Frame > Last)
 	{
-		SetStatus(TEXT("预览资源、骨骼或帧区间无效，检查 Config/FXSketch.ini"));
+		if (bNew) {S.Mesh.Reset();}
+		SetStatus(TEXT("预览资源、骨骼或帧区间无效  ")+*Actions[Which]);
 		return false;
 	}
 	if (!Body.IsValid())
@@ -84,11 +147,10 @@ bool FSketchClient::Open(int32 Which)
 		return false;
 	}
 	Current = Which;
-	MaxFrame = Seq->GetPlayLength() * FramesPerSecond;
+	MaxFrame = Last;
 	bPlaying = bTimed = false;
 	bHandles = true;
-	CancelArea();
-	RefreshList();
+	Select(S.Selected);
 	Focus = FVector(0,S.bRing ? 92 : 30,48);
 	Orbit(118,-44, S.bRing ? 790 : 722);
 	Seek(S.Frame);
@@ -118,7 +180,7 @@ void FSketchClient::Tick(float DeltaSeconds)
 	if (bPlaying)
 	{
 		float Start, End;
-		Sheet().Range(Start,End);
+		Sheet().Range(Start,End,MaxFrame);
 		End=FMath::Min(MaxFrame,End+2);
 		Seek(FMath::Min(End, Sheet().Frame + DeltaSeconds * FramesPerSecond * .2f));
 		bPlaying = Sheet().Frame < End;
@@ -139,6 +201,11 @@ void FSketchClient::Orbit(float NewYaw, float NewPitch, float NewDistance)
 
 bool FSketchClient::ShowSurface(const FArea& D) const
 {
+	if (D.IsTrail())
+	{
+		return D.Keys.Num()>=2 && (!bTimed || (Sheet().Frame>=D.Start &&
+			(Sheet().Frame<D.Fade || (D.Fade==D.Finish && Sheet().Frame==D.Finish))));
+	}
 	return !bTimed || (Sheet().Frame > D.Start && Sheet().Frame < D.Fade);
 }
 
@@ -146,6 +213,7 @@ void FSketchClient::CancelArea()
 {
 	Pending.Reset();
 	Placing.Reset();
+	bRecording=false;
 	Status.Reset();
 }
 
@@ -153,6 +221,9 @@ void FSketchClient::Select(int32 Index)
 {
 	CancelArea();
 	Sheet().Selected=Index;
+	if (!Sheet().HasArea()) {bChild=false;}
+	FirstKey=SecondKey=INDEX_NONE;
+	RefreshKeys();
 	bTimed=bPlaying=false;
 	bHandles=true;
 	RefreshList();
@@ -183,14 +254,130 @@ void FSketchClient::RefreshList()
 	Append(INDEX_NONE,0);
 }
 
+void FSketchClient::RemoveSelected(bool bKeepChildren)
+{
+	Sheet().RemoveTree(bKeepChildren);
+	Select(Sheet().Selected);
+	SetStatus(TEXT("已删除，可撤销"));
+}
+
+void FSketchClient::NewTrail()
+{
+	FSheet& S=Sheet();
+	S.AddArea(EArea::Trail,bChild && S.HasArea()?S.Selected:INDEX_NONE,{},0);
+	for (int32 I=S.Active().Parent;I>=0;I=S.Areas[I].Parent) {S.Areas[I].bVisible=true;}
+	Select(S.Selected);
+	bRecording=true;
+	Seek(FMath::RoundToFloat(S.Frame));
+}
+
+void FSketchClient::PutKey(FVector Point)
+{
+	FSheet& S=Sheet();
+	if (!EditingTrail() || !S.IsShown(S.Selected))
+	{
+		SetStatus(TEXT("请先显示要编辑的轨迹"));
+		return;
+	}
+	bPlaying=bTimed=false;
+	bHandles=true;
+	const int32 Last=FMath::FloorToInt(MaxFrame);
+	const int32 Frame=FMath::Min(FMath::RoundToInt(S.Frame),Last);
+	S.Remember();
+	S.Active().SetKey(Frame,Point,MaxFrame);
+	FirstKey=SecondKey=INDEX_NONE;
+	RefreshKeys();
+	Seek(FMath::Min(Last,Frame+Step));
+	if (Frame==Last && Step>0) {bRecording=false;}
+	Status=FString::Printf(TEXT("已记录 F%d"),Frame);
+}
+
+void FSketchClient::PickKey(int32 Frame,bool bExtend)
+{
+	bTimed=bPlaying=bRecording=false;
+	bHandles=true;
+	if (bExtend && FirstKey!=INDEX_NONE && SecondKey==INDEX_NONE && Frame!=FirstKey)
+	{
+		SecondKey=Frame;
+	}
+	else {FirstKey=Frame; SecondKey=INDEX_NONE;}
+	Status.Reset();
+	Seek(Frame);
+}
+
+void FSketchClient::FillKeys()
+{
+	if (FirstKey==INDEX_NONE || SecondKey==INDEX_NONE)
+	{
+		SetStatus(TEXT("请依次点两个帧号，再补中间帧"));
+		return;
+	}
+	FSheet& S=Sheet();
+	FArea Next=S.Active();
+	const int32 Count=Next.FillBetween(FirstKey,SecondKey);
+	if (!Count) {SetStatus(TEXT("这两点之间没有缺帧")); return;}
+	S.Remember();
+	S.Active()=MoveTemp(Next);
+	RefreshKeys();
+	SetStatus(FString::Printf(TEXT("已补 %d 帧，手绘点保持原位"),Count));
+}
+
+void FSketchClient::DeleteKey()
+{
+	FSheet& S=Sheet();
+	const int32 I=S.Active().KeyAt(FMath::RoundToInt(S.Frame));
+	if (I==INDEX_NONE) {SetStatus(TEXT("请先点要删除的帧号"));return;}
+	S.Remember();
+	S.Active().DeleteKey(I,MaxFrame);
+	Select(S.Selected);
+}
+
+void FSketchClient::Smooth()
+{
+	FSheet& S=Sheet();
+	S.Remember();
+	FArea& D=S.Active();
+	D.bSmooth=!D.bSmooth;
+	D.RefreshTrail(MaxFrame);
+	SetStatus(D.bSmooth ? TEXT("已平滑整条轨迹，保留手绘点和帧号") : TEXT("已恢复直线连接"));
+}
+
+void FSketchClient::RefreshKeys()
+{
+	auto Box=KeyList.Pin();
+	if (!Box) {return;}
+	Box->ClearChildren();
+	if (!EditingTrail()) {return;}
+	const TWeakPtr<FSketchClient> Weak=Self;
+	auto Wrap=SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(3,3));
+	Box->AddSlot().AutoHeight()[Wrap];
+	for (const auto& Key:Sheet().Active().Keys)
+	{
+		const int32 Frame=Key.Frame;
+		const bool bGenerated=Key.bGenerated;
+		Wrap->AddSlot()
+		[SNew(SButton).ContentPadding(FMargin(6,3)).Text(FText::FromString(FString::Printf(TEXT("F%d"),Frame)))
+			.ToolTipText(FText::FromString(bGenerated?TEXT("补帧点，拖动转为手绘点"):TEXT("手绘点")))
+			.ButtonColorAndOpacity_Lambda([Weak,Frame,bGenerated](){
+				if (auto C=Weak.Pin())
+				{
+					if (C->FirstKey==Frame || C->SecondKey==Frame) {return FLinearColor(.9f,.34f,.06f);}
+					if (C->Sheet().Frame==Frame) {return FLinearColor(.1f,.65f,.35f);}
+				}
+				return bGenerated?FLinearColor(.2f,.23f,.26f):FLinearColor(.04f,.38f,.62f);
+			})
+			.OnClicked_Lambda([Weak,Frame](){if (auto C=Weak.Pin()){C->PickKey(Frame,true);}return FReply::Handled();})];
+	}
+}
+
 void FSketchClient::BeginArea(EArea Shape)
 {
 	CancelArea();
 	Placing=Shape;
 	bTimed=bPlaying=false;
 	bHandles=true;
-	const FArea& A=Sheet().Active();
-	PlaneZ=bChild && A.Shape!=EArea::Arc ? A.Pivot().Z : Sheet().PreviewOffset.Z;
+	const FArea& A=Sheet().HasArea()?Sheet().Active():Sheet().Initial;
+	PlaneZ=bChild && Sheet().HasArea() && A.Shape!=EArea::Arc && !A.IsTrail() ? A.Pivot().Z : Sheet().PreviewOffset.Z;
 	if (FMath::Abs(Pitch)<20) {Orbit(Yaw,-46,Distance);}
 	Status= Shape==EArea::Polygon ? TEXT("依次点地面，再按完成闭合") :
 		Shape==EArea::Arc ? TEXT("依次点起点、弧顶和终点") :
@@ -208,7 +395,7 @@ void FSketchClient::FinishArea()
 		return;
 	}
 	FSheet& S=Sheet();
-	S.AddArea(Shape,bChild?S.Selected:INDEX_NONE,Pending,Shape==EArea::Column?240:Shape==EArea::Box?90:Shape==EArea::Polygon?40:0);
+	S.AddArea(Shape,bChild && S.HasArea()?S.Selected:INDEX_NONE,Pending,Shape==EArea::Column?240:Shape==EArea::Box?90:Shape==EArea::Polygon?40:0);
 	if (!S.Active().IsValid())
 	{
 		S.Restore();
@@ -251,8 +438,9 @@ void FSketchClient::DrawArea(const FArea& D,int32 Index,FPrimitiveDrawInterface*
 	const FSheet& S=Sheet();
 	const bool bRing=D.Shape==EArea::Ring;
 	// 预览进度只裁切弧面或扩张半径，草图控制点始终保留在完整轮廓上。
+	if (D.IsTrail() && D.Keys.Num()<2) {return;}
 	const float Progress = bTimed ? FMath::Clamp((S.Frame-D.Start)/(D.Finish-D.Start),0.f,1.f) : 1;
-	const float Light = bTimed ? FMath::Clamp((D.Fade-S.Frame)/(D.Fade-D.Finish),0.f,1.f) : 1;
+	const float Light = bTimed && D.Fade>D.Finish ? FMath::Clamp((D.Fade-S.Frame)/(D.Fade-D.Finish),0.f,1.f) : 1;
 	const FLinearColor Tint=(Index==S.Selected ? FLinearColor(.1f,.78f,1.f) :
 		FLinearColor::MakeFromHSV8(uint8(148+Index*60),157,224))*Light;
 	if (!D.IsBand())
@@ -285,18 +473,56 @@ void FSketchClient::DrawArea(const FArea& D,int32 Index,FPrimitiveDrawInterface*
 		return;
 	}
 	FBand Band;
-	if (!Band.Fit(D,bRing) || D.Width>=Band.Radius) {return;}
+	if (!D.IsTrail() && (!Band.Fit(D,bRing) || D.Width>=Band.Radius)) {return;}
 	const float Scale = bRing ? Progress : 1;
-	const int32 Steps = FMath::CeilToInt(Columns * D.Repeat * 2);
+	const int32 TextureSteps=FMath::CeilToInt(Columns * D.Repeat * 2);
+	// 逐段穿过每个手绘点。即使绕回相同坐标，U 也按帧号递增，播放头停在当前帧。
+	TArray<float> Samples;
+	if (D.IsTrail())
+	{
+		const float Head=bTimed ? FMath::Min(S.Frame,D.Finish) : D.Finish;
+		const float Span=D.Finish-D.Start;
+		float Previous=D.Start;
+		Samples.Add(0);
+		for (const auto& K:D.Keys)
+		{
+			if (K.bGenerated || K.Frame<=Previous) {continue;}
+			const float End=FMath::Min(float(K.Frame),Head);
+			const int32 Steps=FMath::Max(6,FMath::CeilToInt(TextureSteps*(End-Previous)/Span));
+			for (int32 I=1; I<=Steps; ++I)
+			{
+				Samples.Add(FMath::Clamp((FMath::Lerp(Previous,End,float(I)/Steps)-D.Start)/Span,0.f,1.f));
+			}
+			if (End>=Head) {break;}
+			Previous=End;
+		}
+		PDI->DrawPoint(D.Evaluate(Head),Tint,8,SDPG_Foreground);
+		if (Head<=D.Start) {return;}
+	}
+	else
+	{
+		for (int32 I=0; I<=TextureSteps; ++I) {Samples.Add(float(I)/TextureSteps*(bRing?1:Progress));}
+	}
 	// 按灰度分组并使用 UE 编辑器的无光照着色代理，遮罩的空白格不产生三角形。
 	TUniquePtr<FDynamicMeshBuilder> Groups[8];
 	FVector Last[2]{};
-	for (int32 I=0; I<=Steps; ++I)
+	for (int32 I=0; I<Samples.Num(); ++I)
 	{
-		const float U=float(I)/Steps*(bRing?1:Progress);
+		const float U=Samples[I];
 		const double Width=D.Width*(bRing?1:FMath::Sin(UE_DOUBLE_PI*U));
-		const FVector Outer=Band.Position(U,(1-Scale)*Band.Radius);
-		const FVector Inner=Band.Position(U,(1-Scale)*Band.Radius+Width*Scale);
+		FVector Outer,Inner;
+		if (D.IsTrail())
+		{
+			Outer=D.Evaluate(FMath::Lerp(D.Start,D.Finish,U));
+			// 手绘的是亮刃外沿。带宽向角色竖轴内收，时间跨度和空间弧长互不约束。
+			const FVector Radial=(Outer-S.PreviewOffset).GetSafeNormal2D();
+			Inner=Outer-Radial*Width;
+		}
+		else
+		{
+			Outer=Band.Position(U,(1-Scale)*Band.Radius);
+			Inner=Band.Position(U,(1-Scale)*Band.Radius+Width*Scale);
+		}
 		if (I && bOutline)
 		{
 			PDI->DrawLine(Last[0],Outer,Tint,SDPG_World,2);
@@ -305,7 +531,7 @@ void FSketchClient::DrawArea(const FArea& D,int32 Index,FPrimitiveDrawInterface*
 		}
 		else if (I)
 		{
-			const float Mid=U-(bRing?1:Progress)*.5f/Steps;
+			const float Mid=(U+Samples[I-1])*.5f;
 			for (int32 J=0; J<Rows; ++J)
 			{
 				const float V=(J+.5f)/Rows;
@@ -363,7 +589,17 @@ FVector FSketchClient::Cursor(FVector2D Pixel, FVector2D Size, FVector Base) con
 static void EachHandle(const FArea& D,TFunctionRef<void(int32,FVector,const TCHAR*,FLinearColor)> Visit)
 {
 	const FLinearColor Green(.18f,1,.52f), Blue(.22f,.8f,1), Orange(1,.39f,.24f);
-	if (D.Shape==EArea::Polygon)
+	if (D.IsTrail())
+	{
+		for (int32 I=0; I<D.Keys.Num(); ++I)
+		{
+			const auto& K=D.Keys[I];
+			const FString Label=K.bGenerated?FString():FString::Printf(TEXT("F%d"),K.Frame);
+			Visit(I,K.Position,*Label,K.bGenerated?FLinearColor(.56f,.63f,.72f):Blue);
+		}
+		if (D.Keys.Num()<2) {return;}
+	}
+	else if (D.Shape==EArea::Polygon)
 	{
 		for (int32 I=0; I<D.Outline.Num(); ++I) {Visit(I,D.Outline[I],TEXT(""),Blue);}
 	}
@@ -404,9 +640,21 @@ int32 SSketchHandles::OnPaint(const FPaintArgs&, const FGeometry& G, const FSlat
 	};
 	Marker(C->Tip,TEXT("剑尖"),FLinearColor(1,.8f,.16f),4);
 	if (C->bTimed) { return Layer+1; }
-	if (!C->Placing && S.IsShown(S.Selected))
+	if (!C->Placing && S.HasArea() && S.IsShown(S.Selected))
 	{
-		EachHandle(S.Active(),[&](int32,FVector P,const TCHAR* Text,FLinearColor Color){Marker(P,Text,Color,6);});
+		EachHandle(S.Active(),[&](int32 I,FVector P,const TCHAR* Text,FLinearColor Color){
+			if (I>=0 && S.Active().IsTrail())
+			{
+				const auto& K=S.Active().Keys[I];
+				if (K.Frame==S.Frame || K.Frame==C->FirstKey || K.Frame==C->SecondKey)
+				{
+					Marker(P,*FString::Printf(TEXT("F%d"),K.Frame),FLinearColor(1,.42f,.1f),7);
+					return;
+				}
+				if (K.bGenerated || S.Active().Keys.Num()>36) {Marker(P,TEXT(""),Color,K.bGenerated?2.5f:4); return;}
+			}
+			Marker(P,Text,Color,6);
+		});
 	}
 	for (int32 I=0; I<S.Areas.Num(); ++I)
 	{
@@ -429,7 +677,15 @@ FReply SSketchHandles::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
 	}
 	Press = G.AbsoluteToLocal(E.GetScreenSpacePosition());
 	Handle = -3;
+	bMoved=false;
 	Button = E.GetEffectingButton();
+	if (Button==EKeys::LeftMouseButton && C->bRecording && C->EditingTrail() && !C->bPlaying && !C->bTimed)
+	{
+		C->Seek(FMath::Min(FMath::RoundToFloat(C->Sheet().Frame),FMath::FloorToFloat(C->MaxFrame)));
+		C->PutKey(C->Cursor(Press,G.GetLocalSize(),C->Tip));
+		Button=EKeys::Invalid;
+		return FReply::Handled();
+	}
 	if (Button==EKeys::LeftMouseButton && C->Placing)
 	{
 		if (FMath::Abs(C->Pitch)<20)
@@ -443,13 +699,14 @@ FReply SSketchHandles::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
 		Button=EKeys::Invalid;
 		return FReply::Handled();
 	}
-	if (Button == EKeys::LeftMouseButton && C->bHandles && !C->bTimed && !C->bPlaying && C->Sheet().IsShown(C->Sheet().Selected))
+	if (Button == EKeys::LeftMouseButton && C->bHandles && !C->bTimed && !C->bPlaying && C->Sheet().HasArea() && C->Sheet().IsShown(C->Sheet().Selected))
 	{
 		double Nearest = 17;
 		EachHandle(C->Sheet().Active(),[&](int32 I,FVector P,const TCHAR*,FLinearColor)
 		{
 			const double Dist = (C->Project(P,G.GetLocalSize())-Press).Size();
-			if (Dist < Nearest)
+			const bool bCurrent=I>=0 && C->EditingTrail() && C->Sheet().Active().Keys[I].Frame==C->Sheet().Frame;
+			if (Dist < Nearest || (bCurrent && Dist<17 && FMath::IsNearlyEqual(Dist,Nearest,.5)))
 			{
 				Handle = I;
 				Nearest = Dist;
@@ -458,7 +715,7 @@ FReply SSketchHandles::OnMouseButtonDown(const FGeometry& G, const FPointerEvent
 		});
 		if (Handle != -3)
 		{
-			C->Sheet().Remember();
+			if (Handle>=0 && C->EditingTrail()) {C->PickKey(C->Sheet().Active().Keys[Handle].Frame,true);}
 			C->bTimed = false;
 			C->Status.Reset();
 			Anchor = C->Cursor(Press,G.GetLocalSize(),Origin);
@@ -477,6 +734,12 @@ FReply SSketchHandles::OnMouseMove(const FGeometry& G, const FPointerEvent& E)
 		const FVector2D Delta = Pos-Press;
 		if (Handle != -3)
 		{
+			if (!bMoved)
+			{
+				if (Delta.SizeSquared()<1.) {return FReply::Handled();}
+				bMoved=true;
+				C->Sheet().Remember();
+			}
 			const FVector Change = bVertical ? FVector(0,0,-Delta.Y*C->Distance/G.GetLocalSize().X)
 				: C->Cursor(Pos,G.GetLocalSize(),Origin)-Anchor;
 			C->Sheet().Move(Handle, Origin + Change);
@@ -516,6 +779,7 @@ FReply SSketchHandles::OnMouseButtonUp(const FGeometry&, const FPointerEvent& E)
 {
 	if (E.GetEffectingButton() == Button)
 	{
+		if (auto C=Weak.Pin(); C && bMoved && C->EditingTrail()) {C->RefreshKeys();}
 		Button = EKeys::Invalid;
 		return FReply::Handled().ReleaseMouseCapture();
 	}
