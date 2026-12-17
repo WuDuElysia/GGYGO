@@ -4,14 +4,14 @@
 
 ## 在工程里找什么
 
-在 UE 内容浏览器的「集合」展开 **GGYGO_工程入口**。试玩从「可玩地图」进入月坑环站或 Kevin 场地，移动测试图另放。「输入与相机」可分别打开动作映射、改键界面和相机模式。「角色制作」放骨架、动画蓝图和角色技能配置。「特效制作」按角色及技能实际引用区分 Niagara。
+在 UE 内容浏览器的「集合」展开 **GGYGO_工程入口**。从「可玩地图」打开月坑环站、Kevin 场地或[伊甸星庭](需求文档/伊甸星庭.md)。试玩星庭时打开主图 `L_Eden`，庭园子关卡 `L_Eden_Garden` 随行程加载。移动测试图在「测试地图」中。「输入与相机」可分别打开动作映射、改键界面和相机模式。「角色制作」放骨架、动画蓝图和角色技能配置。「特效制作」按角色及技能实际引用区分 Niagara。
 
 | 想做的事 | 工程位置 |
 | --- | --- |
 | 改默认体验、角色装配或玩家控制器 | `Content/System/Experiences`、`Content/BP/Character`、`Content/BP/GamePlay` |
 | 改键位、菜单、镜头 | `Content/Input/Actions`、`Mappings`、`Widgets`，以及 `Content/Camera/Modes` |
 | 调角色技能、伤害或 Boss 选招 | `Content/Characters` 下的对应角色、`Content/GameplayEffects`、`Content/GameplayCues`、`Content/AI/Boss` |
-| 改关卡或布景 | `Content/Map/LunarStation`、`Content/Map/BH3` 和 `Content/Environments/BH3/Stage` |
+| 改关卡或布景 | 月坑环站在 `Content/Map/LunarStation`，Kevin 场地在 `Content/Map/BH3` 和 `Content/Environments/BH3/Stage`，伊甸星庭在 [Content/Map/Eden](../Content/Map/Eden) |
 | 查通用机制或编辑器工具 | `Source/GGYGO` 按 AbilitySystem、Combat、Character 等职责分目录，编辑器专用工具在 `Source/GGYGOEditor` |
 | 制作关卡、检查动画、验证联机 | [关卡工具](Scripts/Levels)、[动画检查](Scripts/Animation/Inspection)、[联机工具](Scripts/Network)。现有单机和联机 PowerShell 入口均在 `Scripts` |
 | 拆看 NTE 055 的特效 | `Content/Characters/Player/055_kuhara/FX/Study`，从 `L_055_FXStudy` 或集合「055分层研究」进入。[制作与覆盖范围](需求文档/工程整理与055特效.md) |

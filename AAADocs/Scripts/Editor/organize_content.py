@@ -43,7 +43,12 @@ def group(label, members=(), parent=None):
 def build():
     project = group("工程入口")
     maps = assets("Map", classes=("World",))
-    group("可玩地图", {p for p in maps if p.rsplit("/",1)[-1].startswith(("L_LunarStation.", "L_KevinBoss_"))}, project)
+    playable = {
+        path for path in maps
+        if path == "/Game/Map/Eden/L_Eden.L_Eden"
+        or path.rsplit("/", 1)[-1].startswith(("L_LunarStation.", "L_KevinBoss_"))
+    }
+    group("可玩地图", playable, project)
     group("测试地图", {p for p in maps if p.endswith(".L_Movement_Test")}, project)
     group("启动与玩家装配", assets("System", "BP/GamePlay", "BP/Character"), project)
     controls = group("输入与相机", parent=project)
