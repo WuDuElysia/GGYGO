@@ -4,7 +4,7 @@ from pathlib import Path
 import unreal as ue
 from zzz_fx_material_ue import configure_native_custom
 
-FX = '/Game/FX/BlueArc'
+FX = runpy.run_path(str(Path(__file__).resolve().parent / "asset_set.py"))["FX"]
 TAG = 'GGYGO.BlueArc'
 ASSETS = ue.EditorAssetLibrary
 EDIT = ue.MaterialEditingLibrary
