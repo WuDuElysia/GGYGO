@@ -9,7 +9,7 @@ TAG = 'GGYGO.BlueArc'
 ASSETS = ue.EditorAssetLibrary
 EDIT = ue.MaterialEditingLibrary
 HERE = Path(__file__).parent
-arc = runpy.run_path(str(HERE/'crescent.py'))
+Crescent = runpy.run_path(str(HERE/'crescent.py'))['Crescent']
 
 
 def load_owned(package):
@@ -33,11 +33,11 @@ def surface(rising, folder=FX, trail=None):
     path = folder + ('/SM_BlueArc_Wake' if rising else '/SM_BlueArc_Edge')
     saved = load_owned(path)
     vertices, uv, indices = [], [], []
-    sides = [0, 3] if rising else ([1, -1] if trail else [1, -1, 2])
-    steps = trail.steps if trail else 336
-    point = trail.point if trail else arc['point']
+    sides = [0, 3] if rising else [1, -1]
+    trail = trail or Crescent()
+    steps, point = trail.steps, trail.point
     for side in sides:
-        offset = {0:0, 3:2, 1:0, -1:2, 2:4}[side]
+        offset = {0:0, 3:2, 1:0, -1:2}[side]
         for i in range(steps+1):
             u = i/steps
             for j in range(13):
@@ -78,12 +78,12 @@ def material(kind, folder=FX, trail=None):
     uv = EDIT.create_material_expression(mat, ue.MaterialExpressionTextureCoordinate, -770, -100)
     code = EDIT.create_material_expression(mat, ue.MaterialExpressionCustom, -375, 0)
     inputs = ['UV','Particle']
-    source = (HERE/('Ember.hlsl' if kind == 'Ember' else 'Crescent.hlsl')).read_text(encoding='utf8')
-    source = source.replace('IS_RISING', 'true' if kind=='Wake' else 'false')
-    if trail:
-        source = trail.shader(source)
-    source = source.replace('SWEEP_FRONT',arc['ramp']('t')).replace('SWEEP_TIME',arc['ramp']('u',True))
-    source = source.replace('VISIBLE_FRACTION',f"{arc['VISIBLE_ANGLE']/arc['SPAN']:.8f}")
+    if kind == 'Ember':
+        source = (HERE/'Ember.hlsl').read_text(encoding='utf8')
+    else:
+        trail = trail or Crescent()
+        source = trail.shader((HERE/trail.shader_file).read_text(encoding='utf8'))
+        source = source.replace('IS_RISING', 'true' if kind=='Wake' else 'false')
     configure_native_custom(ue, code, inputs, source, 'CMOT_Float3',
                             '蓝火横斩 / ' + kind, native_sync=lambda _, call: call(),
                             additional_outputs=[] if kind=='Ember' else [('Coverage','CMOT_Float1')])

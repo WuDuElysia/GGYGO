@@ -19,6 +19,8 @@ def fit_circle(points):
 
 
 class Trail:
+    shader_file = "Crescent.hlsl"
+
     def __init__(self, path):
         self.data = d = json.loads(Path(path).read_text(encoding='utf-8-sig'))
         if d['space'] != 'MeshLocal_cm' or d['fps'] != 60 or not d['sequence'].endswith('_Attack_Normal_01'):

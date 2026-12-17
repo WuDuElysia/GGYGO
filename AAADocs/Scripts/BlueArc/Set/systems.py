@@ -21,7 +21,7 @@ def vector(v):
 
 
 def stack(name, count, strokes):
-    work=base['stack'](name,count)[:4]
+    work=base['stack'](name,count)
     lifetime=max(s.end+.26*s.burn for s in strokes)+.03
     work[0]['inputs'][-1]['inputData']=NiagaraBuilder.num('Float',lifetime+.01)
     for field in work[2]['assignments']:
