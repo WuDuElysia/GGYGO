@@ -174,7 +174,7 @@ def layout():
         label(card, "Agent"+j, 40, 13, 172, 44, "", 20, PAPER, 0, True)
     plate(panel, "DividerBottom", 46, 562, 948, 2, "30394B")
     label(panel, "Notice", 46, 600, 714, 48, "", 16, PAPER, 0, True)
-    button(panel, "Apply", 765, 585, 228, 62, "保存编队", True)
+    button(panel, "Apply", 765, 585, 228, 62, "保存并应用", True)
 
 
 def clear():
@@ -310,7 +310,7 @@ def functions():
     can = g.call("CanEditDraft",3600,330)
     step = g.set(step,"Apply","enable",(can,"ReturnValue"),3910,0)
     valid = g.branch(step,(can,"ReturnValue"),4270,0)
-    g.set(valid,"Notice","text","保存后下次进场生效，本局队伍和生命值保持不变。",4630,0)
+    g.set(valid,"Notice","text","保存后立即生效。保留队员的生命值和冷却。",4630,0)
     g.set((valid,"else"),"Notice","text","仅主机的首位本地玩家可保存，请检查编队存档。",4630,445)
 
     g = Graph("ReadChoices")
@@ -361,8 +361,8 @@ def events():
     step = g.click("Apply",0,3080)
     step = g.call("SaveDraft",400,3080,step)
     step = g.branch(step,(step,"ReturnValue"),790,3080)
-    g.set(step,"Notice","text","已保存。下次进入游戏时按此顺序出战。",1190,3080)
-    g.set((step,"else"),"Notice","text","未保存。请至少选择一位可用角色，并检查存档。",1190,3520)
+    g.set(step,"Notice","text","已保存并应用。返回游戏即可切换队员。",1190,3080)
+    g.set((step,"else"),"Notice","text","未应用。请保留可出战角色，待动作和冷却结束后重试。",1190,3520)
     for i, event in enumerate(["ClosePanel","OnCancelRequested","Bindings"]):
         y = 3020+i*385
         step = g.event(event,2440,y) if i == 1 else g.click(event,2440,y)
